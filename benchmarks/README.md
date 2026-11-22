@@ -129,6 +129,15 @@ The JSON result is
 shapes are asserted without timing in
 `blender/tests/headless/test_scale_shapes.py` (part of `scripts/test-blender`).
 
+**2026-11-22 T12 re-run** ([`results/2026-11-22-scale.json`](results/2026-11-22-scale.json)):
+the same **38/38** structural checks in 4.40 s with 515.9 MiB peak RSS.
+Vectorizing the instance row cloud moved the 10k repeated apply from
+**81.88 / 91.93 ms** to **8.40 / 16.94 ms** and the first apply from 84.30 ms to
+11.97 ms. The other shapes stayed within the 2026-11-19 spread (100k read
+4.98 ms, fresh apply 8.94 ms, in-place 2.18 ms; 10k prefix 13.59 ms). The crease
+write is not part of this runner; its before/after probe is recorded in
+[`../docs/performance-ledger.md`](../docs/performance-ledger.md) (T12).
+
 ## Churn soak (T10d)
 
 `scripts/soak` is the dedicated 1-hour soak. It is not one of the scenarios

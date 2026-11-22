@@ -409,6 +409,13 @@ def write_colors(mesh, colors):
     write_color_attribute(mesh, colors, "mesh.colors")
 
 
+def _edge_keys(pairs):
+    """The undirected edge of each vertex pair as one sortable int64 key."""
+    lo = np.minimum(pairs[:, 0], pairs[:, 1]).astype(np.int64)
+    hi = np.maximum(pairs[:, 0], pairs[:, 1]).astype(np.int64)
+    return (lo << 32) | hi
+
+
 def write_creases(mesh, creases, notes=None):
     """Create or update the crease attribute. ``creases`` is (edges, values) or None,
     in which case a zeroed attribute is still created so the mesh is explicitly
@@ -416,7 +423,9 @@ def write_creases(mesh, creases, notes=None):
 
     Edges named by the frame that no longer exist on the rebuilt mesh are
     dropped; ``notes`` receives their count instead of hiding the loss in the
-    console.
+    console. The edge lookup sorts the mesh's vertex-pair keys once and uses
+    ``searchsorted``: the dict loop this replaced made a large creased mesh cost
+    a Python iteration per edge.
     """
     attr = mesh.attributes.get(CREASE_ATTRIBUTE)
     if attr is None or attr.domain != "EDGE" or attr.data_type != "FLOAT":
@@ -430,21 +439,24 @@ def write_creases(mesh, creases, notes=None):
         if len(edges) != len(cv):
             raise GeometryIOError("crease_edges and crease_values differ in length")
         # Map the section's vertex pairs to edge indices.
-        lookup = {}
         edge_verts = np.empty(len(mesh.edges) * 2, dtype=np.uint32)
         mesh.edges.foreach_get("vertices", edge_verts)
-        edge_verts = edge_verts.reshape(-1, 2)
-        for i in range(len(edge_verts)):
-            a, b = int(edge_verts[i][0]), int(edge_verts[i][1])
-            lookup[(min(a, b), max(a, b))] = i
-        missing = 0
-        for k in range(len(edges)):
-            a, b = int(edges[k][0]), int(edges[k][1])
-            idx = lookup.get((min(a, b), max(a, b)))
-            if idx is not None:
-                values[idx] = cv[k]
-            else:
-                missing += 1
+        mesh_keys = _edge_keys(edge_verts.reshape(-1, 2))
+        order = np.argsort(mesh_keys)
+        sorted_keys = mesh_keys[order]
+        keys = _edge_keys(edges)
+        # A repeated pair kept its last value in the loop this replaced; keep
+        # that rule by dropping every occurrence but the last before assigning.
+        last = np.unique(keys[::-1], return_index=True)[1]
+        keep = (len(keys) - 1) - last
+        keys = keys[keep]
+        cv = cv[keep]
+        found = np.searchsorted(sorted_keys, keys)
+        matched = found < len(sorted_keys)
+        matched[matched] = sorted_keys[found[matched]] == keys[matched]
+        at = found[matched]
+        values[order[at]] = cv[matched]
+        missing = int((~matched).sum())
         _count_note(notes, missing,
                     "crease edge did not match the rebuilt mesh and was dropped",
                     "crease edges did not match the rebuilt mesh and were dropped")

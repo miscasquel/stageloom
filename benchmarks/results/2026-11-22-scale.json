@@ -1,0 +1,638 @@
+{
+  "format": "stageloom-scale-report/1",
+  "meta": {
+    "timestamp": "2026-11-22T22:58:50",
+    "blender": "5.3.0",
+    "python": "3.13.13",
+    "os": "Linux",
+    "arch": "x86_64",
+    "platform": "Linux-7.3.5-2-cachyos-x86_64-with-glibc2.44",
+    "processor": "AMD Ryzen 7 7700X 8-Core Processor",
+    "quick": false,
+    "args": {
+      "out": "/tmp/opencode/scale-final.json",
+      "quick": false,
+      "timeout": 600.0
+    }
+  },
+  "shapes": {
+    "stages": 200,
+    "triangles": 100000,
+    "instances": 10000
+  },
+  "ok": true,
+  "stages": {
+    "stage_count": 200,
+    "object_count": 1,
+    "modifier_count": 200,
+    "label_order": [
+      "Scale 001",
+      "Scale 002",
+      "Scale 003",
+      "Scale 004",
+      "Scale 005",
+      "Scale 006",
+      "Scale 007",
+      "Scale 008",
+      "Scale 009",
+      "Scale 010",
+      "Scale 011",
+      "Scale 012",
+      "Scale 013",
+      "Scale 014",
+      "Scale 015",
+      "Scale 016",
+      "Scale 017",
+      "Scale 018",
+      "Scale 019",
+      "Scale 020",
+      "Scale 021",
+      "Scale 022",
+      "Scale 023",
+      "Scale 024",
+      "Scale 025",
+      "Scale 026",
+      "Scale 027",
+      "Scale 028",
+      "Scale 029",
+      "Scale 030",
+      "Scale 031",
+      "Scale 032",
+      "Scale 033",
+      "Scale 034",
+      "Scale 035",
+      "Scale 036",
+      "Scale 037",
+      "Scale 038",
+      "Scale 039",
+      "Scale 040",
+      "Scale 041",
+      "Scale 042",
+      "Scale 043",
+      "Scale 044",
+      "Scale 045",
+      "Scale 046",
+      "Scale 047",
+      "Scale 048",
+      "Scale 049",
+      "Scale 050",
+      "Scale 051",
+      "Scale 052",
+      "Scale 053",
+      "Scale 054",
+      "Scale 055",
+      "Scale 056",
+      "Scale 057",
+      "Scale 058",
+      "Scale 059",
+      "Scale 060",
+      "Scale 061",
+      "Scale 062",
+      "Scale 063",
+      "Scale 064",
+      "Scale 065",
+      "Scale 066",
+      "Scale 067",
+      "Scale 068",
+      "Scale 069",
+      "Scale 070",
+      "Scale 071",
+      "Scale 072",
+      "Scale 073",
+      "Scale 074",
+      "Scale 075",
+      "Scale 076",
+      "Scale 077",
+      "Scale 078",
+      "Scale 079",
+      "Scale 080",
+      "Scale 081",
+      "Scale 082",
+      "Scale 083",
+      "Scale 084",
+      "Scale 085",
+      "Scale 086",
+      "Scale 087",
+      "Scale 088",
+      "Scale 089",
+      "Scale 090",
+      "Scale 091",
+      "Scale 092",
+      "Scale 093",
+      "Scale 094",
+      "Scale 095",
+      "Scale 096",
+      "Scale 097",
+      "Scale 098",
+      "Scale 099",
+      "Scale 100",
+      "Scale 101",
+      "Scale 102",
+      "Scale 103",
+      "Scale 104",
+      "Scale 105",
+      "Scale 106",
+      "Scale 107",
+      "Scale 108",
+      "Scale 109",
+      "Scale 110",
+      "Scale 111",
+      "Scale 112",
+      "Scale 113",
+      "Scale 114",
+      "Scale 115",
+      "Scale 116",
+      "Scale 117",
+      "Scale 118",
+      "Scale 119",
+      "Scale 120",
+      "Scale 121",
+      "Scale 122",
+      "Scale 123",
+      "Scale 124",
+      "Scale 125",
+      "Scale 126",
+      "Scale 127",
+      "Scale 128",
+      "Scale 129",
+      "Scale 130",
+      "Scale 131",
+      "Scale 132",
+      "Scale 133",
+      "Scale 134",
+      "Scale 135",
+      "Scale 136",
+      "Scale 137",
+      "Scale 138",
+      "Scale 139",
+      "Scale 140",
+      "Scale 141",
+      "Scale 142",
+      "Scale 143",
+      "Scale 144",
+      "Scale 145",
+      "Scale 146",
+      "Scale 147",
+      "Scale 148",
+      "Scale 149",
+      "Scale 150",
+      "Scale 151",
+      "Scale 152",
+      "Scale 153",
+      "Scale 154",
+      "Scale 155",
+      "Scale 156",
+      "Scale 157",
+      "Scale 158",
+      "Scale 159",
+      "Scale 160",
+      "Scale 161",
+      "Scale 162",
+      "Scale 163",
+      "Scale 164",
+      "Scale 165",
+      "Scale 166",
+      "Scale 167",
+      "Scale 168",
+      "Scale 169",
+      "Scale 170",
+      "Scale 171",
+      "Scale 172",
+      "Scale 173",
+      "Scale 174",
+      "Scale 175",
+      "Scale 176",
+      "Scale 177",
+      "Scale 178",
+      "Scale 179",
+      "Scale 180",
+      "Scale 181",
+      "Scale 182",
+      "Scale 183",
+      "Scale 184",
+      "Scale 185",
+      "Scale 186",
+      "Scale 187",
+      "Scale 188",
+      "Scale 189",
+      "Scale 190",
+      "Scale 191",
+      "Scale 192",
+      "Scale 193",
+      "Scale 194",
+      "Scale 195",
+      "Scale 196",
+      "Scale 197",
+      "Scale 198",
+      "Scale 199",
+      "Scale 200"
+    ],
+    "build_ms": 3284.7722829974373,
+    "index_rebuild_ms": {
+      "min": 1.4200030054780655,
+      "p50": 1.4299719987320714,
+      "median": 1.4299719987320714,
+      "p95": 1.5035325995995663,
+      "max": 1.520999998319894,
+      "samples": [
+        1.520999998319894,
+        1.4200030054780655,
+        1.4336630047182553,
+        1.4299719987320714,
+        1.4219630029401742
+      ]
+    },
+    "ordered_stages_ms": {
+      "min": 7.546881002781447,
+      "p50": 7.568018998426851,
+      "median": 7.568018998426851,
+      "p95": 7.5873858004342765,
+      "max": 7.588460000988562,
+      "samples": [
+        7.583088998217136,
+        7.546881002781447,
+        7.561209000414237,
+        7.588460000988562,
+        7.568018998426851
+      ]
+    },
+    "panel_draw_ms": {
+      "min": 9.647151004173793,
+      "p50": 9.862683997198474,
+      "median": 9.862683997198474,
+      "p95": 9.917170199332759,
+      "max": 9.930571999575477,
+      "samples": [
+        9.930571999575477,
+        9.73364800302079,
+        9.862683997198474,
+        9.863562998361886,
+        9.647151004173793
+      ]
+    },
+    "engine_pass_ms": {
+      "min": 34.68890200019814,
+      "p50": 34.80486899934476,
+      "median": 34.80486899934476,
+      "p95": 34.96073400019668,
+      "max": 34.962723999342415,
+      "samples": [
+        34.962723999342415,
+        34.80486899934476,
+        34.716092006419785,
+        34.95277400361374,
+        34.68890200019814
+      ]
+    },
+    "engine_pass_first_ms": 35.11056900606491,
+    "index": {
+      "keys": 200,
+      "stack_objects": 1,
+      "owners": 200,
+      "claims": 200,
+      "conflicts": 0
+    },
+    "panel": {
+      "labels": 802,
+      "operators": 802,
+      "props": 201,
+      "pull_rows": 200
+    },
+    "engine_pass": {
+      "busy": false,
+      "prefix_clones_delta": 0,
+      "states": [
+        "unbound"
+      ]
+    },
+    "rss_mb_before": 345.46875,
+    "rss_mb_after": 475.63671875
+  },
+  "triangles": {
+    "requested": 100000,
+    "actual": 100000,
+    "vertices": 50451,
+    "polygons": 50000,
+    "loop_triangles": 100000,
+    "sections": [
+      "mesh.verts",
+      "mesh.face_counts",
+      "mesh.face_indices"
+    ],
+    "read_ms": {
+      "min": 4.966884996974841,
+      "p50": 4.97646599978907,
+      "median": 4.97646599978907,
+      "p95": 4.991716999211349,
+      "max": 4.993495000235271,
+      "samples": [
+        4.966884996974841,
+        4.97646599978907,
+        4.970305002643727,
+        4.993495000235271,
+        4.98460499511566
+      ]
+    },
+    "apply_fresh_ms": {
+      "min": 8.923884997784626,
+      "p50": 8.935334997659083,
+      "median": 8.935334997659083,
+      "p95": 8.945990000211168,
+      "max": 8.946223999373615,
+      "samples": [
+        8.930993993999436,
+        8.935334997659083,
+        8.946223999373615,
+        8.923884997784626,
+        8.945054003561381
+      ]
+    },
+    "apply_inplace_ms": {
+      "min": 2.16405899845995,
+      "p50": 2.1770780003862455,
+      "median": 2.1770780003862455,
+      "p95": 2.2034691981389187,
+      "max": 2.239776003989391,
+      "samples": [
+        2.239776003989391,
+        2.181658004701603,
+        2.1901579966652207,
+        2.1780579991173,
+        2.1823579954798333,
+        2.174779001506977,
+        2.17210799746681,
+        2.178327995352447,
+        2.179798000724986,
+        2.1743280012742616,
+        2.174547997128684,
+        2.174688001105096,
+        2.176368005166296,
+        2.1663880033884197,
+        2.1840879999217577,
+        2.1790180035168305,
+        2.170277999539394,
+        2.1770780003862455,
+        2.16405899845995,
+        2.168218001315836,
+        2.1815879954374395,
+        2.176187997974921,
+        2.179967996198684,
+        2.2067969985073432,
+        2.1766580030089244
+      ]
+    },
+    "rss_mb_before": 498.79296875,
+    "rss_mb_after": 506.91796875
+  },
+  "instances": {
+    "instances": 10000,
+    "definitions": 1,
+    "definition_name": "scale-definition",
+    "definition_triangles": 2,
+    "sections": [
+      "idef.0.mesh.verts",
+      "idef.0.mesh.face_counts",
+      "idef.0.mesh.face_indices",
+      "inst.ref_def",
+      "inst.transforms"
+    ],
+    "prefix_ms": {
+      "min": 13.272311000037007,
+      "p50": 13.594429998192936,
+      "median": 13.594429998192936,
+      "p95": 13.666884198028129,
+      "max": 13.673627996467985,
+      "samples": [
+        13.542540997150354,
+        13.673627996467985,
+        13.272311000037007,
+        13.639909004268702,
+        13.594429998192936
+      ]
+    },
+    "apply_first_ms": {
+      "min": 11.965953999606427,
+      "p50": 11.965953999606427,
+      "median": 11.965953999606427,
+      "p95": 11.965953999606427,
+      "max": 11.965953999606427,
+      "samples": [
+        11.965953999606427
+      ]
+    },
+    "apply_repeat_ms": {
+      "min": 8.249617007095367,
+      "p50": 8.397482000873424,
+      "median": 8.397482000873424,
+      "p95": 16.939264800748788,
+      "max": 19.013320001249667,
+      "samples": [
+        8.397482000873424,
+        19.013320001249667,
+        8.64304399874527,
+        8.341234002728015,
+        8.249617007095367
+      ]
+    },
+    "group_reused": true,
+    "evaluated_instances": 10000,
+    "evaluated_references": 1,
+    "rss_mb_before": 507.72265625,
+    "rss_mb_after": 510.0078125
+  },
+  "checks": [
+    {
+      "name": "200 stage records",
+      "ok": true,
+      "detail": "found 200"
+    },
+    {
+      "name": "stage labels and creation order",
+      "ok": true,
+      "detail": "record labels differ from the creation order"
+    },
+    {
+      "name": "stage keys are unique",
+      "ok": true,
+      "detail": "200 unique"
+    },
+    {
+      "name": "one modifier per stage",
+      "ok": true,
+      "detail": "200 modifiers"
+    },
+    {
+      "name": "index contains every stage key",
+      "ok": true,
+      "detail": "200 keys"
+    },
+    {
+      "name": "index has only the one stack object",
+      "ok": true,
+      "detail": "1 stack objects"
+    },
+    {
+      "name": "each key has one owner and no conflict",
+      "ok": true,
+      "detail": "200 owners, 200 claims, 0 conflicts"
+    },
+    {
+      "name": "ordered stages follow the modifier/record order",
+      "ok": true,
+      "detail": "ordered order differs from the record order"
+    },
+    {
+      "name": "panel draws every stage key",
+      "ok": true,
+      "detail": "a stage key is missing from the panel labels"
+    },
+    {
+      "name": "panel draws no failure row",
+      "ok": true,
+      "detail": "the panel reported a failed stage"
+    },
+    {
+      "name": "panel emits one Pull row per stage",
+      "ok": true,
+      "detail": "200 Pull rows"
+    },
+    {
+      "name": "panel draw does not rebuild the stage index",
+      "ok": true,
+      "detail": "index rebuilds 209 -> 209"
+    },
+    {
+      "name": "a no-client pass reports no work",
+      "ok": true,
+      "detail": "the pass reported busy"
+    },
+    {
+      "name": "a no-client pass reads no prefix",
+      "ok": true,
+      "detail": "0 prefix clones"
+    },
+    {
+      "name": "a no-client pass leaves every stage unbound/disconnected",
+      "ok": true,
+      "detail": "states ['unbound']"
+    },
+    {
+      "name": "100000 triangles in the source mesh",
+      "ok": true,
+      "detail": "100000 grid triangles, 100000 mesh loop triangles"
+    },
+    {
+      "name": "exact quad grid shape",
+      "ok": true,
+      "detail": "50000 quads, 50451 vertices"
+    },
+    {
+      "name": "mesh read preserves the vertex table",
+      "ok": true,
+      "detail": "(50451, 3)"
+    },
+    {
+      "name": "mesh read preserves every quad",
+      "ok": true,
+      "detail": "50000 faces, 200000 loop indices"
+    },
+    {
+      "name": "fresh apply preserves the 100000-triangle shape",
+      "ok": true,
+      "detail": "50451 vertices, 50000 polygons, 100000 loop triangles"
+    },
+    {
+      "name": "in-place apply reads no topology arrays",
+      "ok": true,
+      "detail": "the guarded call completed"
+    },
+    {
+      "name": "in-place apply moves positions and keeps the faces",
+      "ok": true,
+      "detail": "50000 polygons, 100000 loop triangles, first x 0.500000"
+    },
+    {
+      "name": "definition is a two-triangle mesh",
+      "ok": true,
+      "detail": "2 triangles"
+    },
+    {
+      "name": "one instance definition",
+      "ok": true,
+      "detail": "[{'name': 'scale-definition'}]"
+    },
+    {
+      "name": "10000 instance rows",
+      "ok": true,
+      "detail": "10000 rows"
+    },
+    {
+      "name": "every row references definition 0",
+      "ok": true,
+      "detail": "references [0]"
+    },
+    {
+      "name": "one 4x4 transform per instance row",
+      "ok": true,
+      "detail": "(10000, 16)"
+    },
+    {
+      "name": "row transforms carry the point translations",
+      "ok": true,
+      "detail": "first [0.0, 0.0, 0.0] last [198.0, 198.0, 0.0]"
+    },
+    {
+      "name": "definition sections are present",
+      "ok": true,
+      "detail": "definition mesh sections are missing"
+    },
+    {
+      "name": "single-part definitions have no nested row namespace",
+      "ok": true,
+      "detail": "a nested row namespace appeared"
+    },
+    {
+      "name": "first apply stores the topology token",
+      "ok": true,
+      "detail": "returned 'sha256:0000000000000000000000000000000000000000000000000000000000000000'"
+    },
+    {
+      "name": "apply builds one 10000-point row cloud",
+      "ok": true,
+      "detail": "clouds {0: 10000}"
+    },
+    {
+      "name": "apply builds one definition collection",
+      "ok": true,
+      "detail": "definitions [0]"
+    },
+    {
+      "name": "definition helper keeps the mesh",
+      "ok": true,
+      "detail": "definition helper is missing"
+    },
+    {
+      "name": "repeated apply reuses the node group",
+      "ok": true,
+      "detail": "the node group was rebuilt"
+    },
+    {
+      "name": "repeated apply moves the existing rows",
+      "ok": true,
+      "detail": "first row x is 1.0"
+    },
+    {
+      "name": "evaluation shows 10000 instances",
+      "ok": true,
+      "detail": "10000 points"
+    },
+    {
+      "name": "evaluation shows one instance reference",
+      "ok": true,
+      "detail": "1 references"
+    }
+  ],
+  "failed_checks": [],
+  "elapsed_ms": 4402.493992005475,
+  "peak_rss_mb": 515.90625
+}

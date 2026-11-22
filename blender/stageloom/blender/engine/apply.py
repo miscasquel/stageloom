@@ -668,16 +668,132 @@ def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows):
             )
 
 
+def _quaternions_from_basis(basis):
+    """Unit quaternions ``(w, x, y, z)`` for a batch of 3x3 rotation bases.
+
+    Shepperd's method, vectorized, with the ``w >= 0`` sign convention
+    ``mathutils.Matrix.to_quaternion`` uses. ``basis`` must be a rotation (the
+    caller folds a negative determinant into the sign, as ``to_scale`` does).
+    """
+    n = basis.shape[0]
+    q = np.zeros((n, 4), dtype=np.float32)
+    m00 = basis[:, 0, 0]
+    m01 = basis[:, 0, 1]
+    m02 = basis[:, 0, 2]
+    m10 = basis[:, 1, 0]
+    m11 = basis[:, 1, 1]
+    m12 = basis[:, 1, 2]
+    m20 = basis[:, 2, 0]
+    m21 = basis[:, 2, 1]
+    m22 = basis[:, 2, 2]
+    trace = m00 + m11 + m22
+
+    # One row per branch. np.select would evaluate every branch for every row;
+    # boolean masks keep the work proportional to the rows each case owns.
+    c0 = trace > 0.0
+    c1 = (~c0) & (m00 >= m11) & (m00 >= m22)
+    c2 = (~c0) & (~c1) & (m11 >= m22)
+    c3 = (~c0) & (~c1) & (~c2)
+    if c0.any():
+        s = np.sqrt(np.maximum(trace[c0] + 1.0, 0.0)) * 2.0
+        q[c0, 0] = 0.25 * s
+        q[c0, 1] = (m21[c0] - m12[c0]) / s
+        q[c0, 2] = (m02[c0] - m20[c0]) / s
+        q[c0, 3] = (m10[c0] - m01[c0]) / s
+    if c1.any():
+        s = np.sqrt(np.maximum(1.0 + m00[c1] - m11[c1] - m22[c1], 0.0)) * 2.0
+        q[c1, 0] = (m21[c1] - m12[c1]) / s
+        q[c1, 1] = 0.25 * s
+        q[c1, 2] = (m01[c1] + m10[c1]) / s
+        q[c1, 3] = (m02[c1] + m20[c1]) / s
+    if c2.any():
+        s = np.sqrt(np.maximum(1.0 + m11[c2] - m00[c2] - m22[c2], 0.0)) * 2.0
+        q[c2, 0] = (m02[c2] - m20[c2]) / s
+        q[c2, 1] = (m01[c2] + m10[c2]) / s
+        q[c2, 2] = 0.25 * s
+        q[c2, 3] = (m12[c2] + m21[c2]) / s
+    if c3.any():
+        s = np.sqrt(np.maximum(1.0 + m22[c3] - m00[c3] - m11[c3], 0.0)) * 2.0
+        q[c3, 0] = (m10[c3] - m01[c3]) / s
+        q[c3, 1] = (m02[c3] + m20[c3]) / s
+        q[c3, 2] = (m12[c3] + m21[c3]) / s
+        q[c3, 3] = 0.25 * s
+    q /= np.linalg.norm(q, axis=1, keepdims=True)
+    q[q[:, 0] < 0.0] *= -1.0
+    return q
+
+
+def _quaternion_matrices(q):
+    """The 3x3 rotation matrix of each quaternion, row-major."""
+    w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+    m = np.empty((q.shape[0], 3, 3), dtype=np.float32)
+    m[:, 0, 0] = 1.0 - 2.0 * (y * y + z * z)
+    m[:, 0, 1] = 2.0 * (x * y - w * z)
+    m[:, 0, 2] = 2.0 * (x * z + w * y)
+    m[:, 1, 0] = 2.0 * (x * y + w * z)
+    m[:, 1, 1] = 1.0 - 2.0 * (x * x + z * z)
+    m[:, 1, 2] = 2.0 * (y * z - w * x)
+    m[:, 2, 0] = 2.0 * (x * z - w * y)
+    m[:, 2, 1] = 2.0 * (y * z + w * x)
+    m[:, 2, 2] = 1.0 - 2.0 * (x * x + y * y)
+    return m
+
+
+def _decompose_rows(matrices):
+    """Positions, quaternions, scales and the shear mask of one row batch.
+
+    Mirrors ``Matrix.to_translation`` / ``to_quaternion`` / ``to_scale``:
+    the scale is each column's length with a global sign from the determinant,
+    and the rotation is Shepperd's method over the sign-normalized basis. The
+    shear mask flags every row whose position/rotation/scale cannot rebuild its
+    matrix, the same ``1e-4`` test the per-row path used.
+
+    A determinant within f32 noise of zero has no stable sign: numpy's and
+    Blender's determinants can disagree about it. Those rows take the mathutils
+    path one at a time, so a degenerate transform keeps the exact output it
+    had before this batch path existed.
+    """
+    m = matrices.reshape(-1, 4, 4)
+    positions = m[:, :3, 3].copy()
+    basis = m[:, :3, :3]
+    norms = np.linalg.norm(basis, axis=1)
+    det = np.linalg.det(basis)
+    sign = np.where(det < 0.0, -1.0, 1.0).astype(np.float32)
+    scale = norms * sign[:, None]
+    divisor = np.where(norms > 0.0, norms, 1.0) * sign[:, None]
+    quaternions = _quaternions_from_basis(basis / divisor[:, None, :])
+
+    unstable = ~np.isfinite(det) | (
+        np.abs(det) <= 1e-6 * np.maximum(np.prod(norms, axis=1), 1e-30)
+    )
+    for row in np.nonzero(unstable)[0]:
+        local = helpers.matrix_of(matrices[row])
+        positions[row] = local.to_translation()
+        quaternions[row] = local.to_quaternion()
+        scale[row] = local.to_scale()
+
+    rebuilt = np.zeros_like(m)
+    rebuilt[:, :3, :3] = _quaternion_matrices(quaternions) * scale[:, None, :]
+    rebuilt[:, :3, 3] = positions
+    rebuilt[:, 3, 3] = 1.0
+    shear = np.abs(rebuilt - m).max(axis=(1, 2)) >= 1e-4
+    return positions.reshape(-1), quaternions, scale, shear
+
+
 def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
     """One row cloud's data: a point per ``(target, matrix)`` row with
     ``rotation`` / ``scale`` attributes the node group reads by name. A nested
     cloud also carries the target definition index per point, so one
-    Instance-on-Points per child can select its own placements."""
+    Instance-on-Points per child can select its own placements.
+
+    The whole batch is decomposed and written at once: per-row mathutils calls
+    and per-element RNA writes made a 10k-row cloud cost ~80 ms. ``_decompose_rows``
+    is the only decomposition owner; this function owns the datablock writes.
+    """
     data = cloud.data
     n = len(rows)
     if len(data.points) != n:
         data.resize(n)
-    positions = np.empty(n * 3, dtype=np.float32)
     rotation = data.attributes.get("rotation")
     if rotation is None:
         rotation = data.attributes.new("rotation", "QUATERNION", "POINT")
@@ -689,32 +805,34 @@ def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
         child = data.attributes.get("child")
         if child is None:
             child = data.attributes.new("child", "INT", "POINT")
-    warned_shear = False
-    for row, (target, matrix) in enumerate(rows):
-        local = helpers.matrix_of(matrix)
-        position = local.to_translation()
-        positions[row * 3:row * 3 + 3] = position
-        quaternion = local.to_quaternion()
-        scale_value = local.to_scale()
-        rotation.data[row].value = quaternion
-        scale.data[row].vector = scale_value
-        if child is not None:
-            child.data[row].value = int(target)
-        if not warned_shear and not helpers.decomposes_cleanly(
-            local, position, quaternion, scale_value
-        ):
-            # A shear (or a non-uniform basis Blender cannot rebuild from
-            # position/rotation/scale) is the one shape the point-cloud
-            # channel cannot carry; the transform is applied lossily.
-            prefs.log(
-                "[stageloom] %s: instance transform %d has shear; "
-                "Blender can only carry position, rotation and scale" % (stage_key, row),
-                flush=True,
-            )
-            warned_shear = True
+
+    matrices = (
+        np.vstack([matrix for _target, matrix in rows]).astype(np.float32, copy=False)
+        if n
+        else np.empty((0, 16), dtype=np.float32)
+    )
+    positions, quaternions, scales, shear = _decompose_rows(matrices)
+
+    rotation.data.foreach_set("value", quaternions.reshape(-1))
+    scale.data.foreach_set("vector", scales.reshape(-1))
+    if child is not None:
+        child.data.foreach_set(
+            "value",
+            np.fromiter((int(target) for target, _matrix in rows), np.int32, n),
+        )
     data.points.foreach_set("co", positions)
     data.points.update()
     cloud.update_tag()
+    if shear.any():
+        # A shear (or a basis Blender cannot rebuild from position/rotation/
+        # scale) is the one shape this channel cannot carry; the first one is
+        # named and the transform is applied lossily.
+        prefs.log(
+            "[stageloom] %s: instance transform %d has shear; "
+            "Blender can only carry position, rotation and scale"
+            % (stage_key, int(np.argmax(shear))),
+            flush=True,
+        )
 
 
 def _has_generic_attributes(owner):

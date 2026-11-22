@@ -1,8 +1,8 @@
 # Performance ledger
 
 **Status: T1–T10 accepted; T11 (0.8.0 release) and T11.1 (0.8.1 patch)
-complete 2026-11-19.** T9a/T9b have
-no performance change, and T10a/T10b/T10c/T10d add tests, tooling and recorded
+complete 2026-11-19; T12 (instance/crease batch writes) complete 2026-11-22.**
+T9a/T9b have no performance change, and T10a/T10b/T10c/T10d add tests, tooling and recorded
 verification evidence; T10d also carries the one minimal cleanup fix the soak
 exposed. T11 moved the version literal to 0.8.0, rebuilt the release artifacts
 and reran the full gate; T11.1 moves the version to 0.8.1, carries the committed
@@ -97,6 +97,7 @@ flaked on unrelated timer noise; its 2 ms hard budget remains in `bench.py`.
 | T10d (soak) | 1-hour churn: runner/tooling/docs plus one minimal cleanup fix | - | - | - | **PASS** **10,238 cycles** in **3,600.4 s wall** (3,600.2 s churn), **0 invariant failures** and **0 unclassified exceptions**; **10,253** stale-answer and **15** reconnect recoveries; RSS **368.6 → 399.0 MiB** (peak 399.0); **30/30** native bake cycles and 15 reconnects; final 3 stack objects / 4 stages / 12 helpers / 4 groups, teardown all zero; 472 Blender tests; production 25,083 / 20,072 (71 files); coverage rechecked core 93.50 / engine 89.46 / C# 93.36%; **post-fix full gate 26/26 in 181.7 s**, baseline enforced (not rebuilt), worst positive p50 +0.31% (`playback.frame_ms`) / p95 +1.47% (`pipeline.100k.apply_inplace_ms`), no >5% metric; artifacts reproduce (zip `fdbf973e…`, `.gha` `18c629e3…`) | accepted; native Windows/Rhino acceptance deferred after 0.8.0 |
 | T11 | 0.8.0 release: version literal, docs/changelog and artifact rebuild | - | - | - | release-tree full gate **26/26 in 181.1 s** (post-T10d reference **181.7 s**), baseline enforced and not rebuilt; worst positive +0.49% p50 / +2.39% p95; 133 core + 472 Blender + 689 C# checks; zip and `.gha` rebuilt, installed/deployed and reproduced byte-for-byte; no hot-path or protocol change | accepted; hashes and step timings in the T11 verification |
 | T11.1 | 0.8.1 patch: version literal, docs/changelog, artifact rebuild; committed bake-token crash fix | - | - | - | release-tree full gate **26/26 in 184.6 s**, baseline enforced and not rebuilt; worst positive +3.31% p50 (`pipeline.100k.total_ms`) / +3.41% p95 (`pipeline.100k.apply_inplace_ms`), no >5% metric; 133 core + 472 Blender + 689 C# checks; zip `8cf1e570…` and `.gha` `f19aa183…` rebuilt, installed/deployed and reproduced byte-for-byte; no protocol, fixture or `out_hash` change | accepted; native acceptance deferred, no native-parity claim |
+| T12 | instance row batch write and crease edge lookup: single-threaded vectorization of the two remaining Python loops | 10k instance rows `apply_repeat_ms` 81.88 / 91.93; 10k rows `apply_first_ms` 84.30; crease write 42.94 ms (100k edges, 10k creased) | 8.40 / 16.94; 11.97; 5.38 | **-89.7% / -81.6%**; **-85.8%**; **-87.5%** | 4 production files (`engine/apply.py`, `geometry_io/mesh.py`, `geometry_io/instances.py`, `geometry_io/helpers.py` cleanup); 4 new headless equivalence tests; gated `instances.13x.apply_repeat_ms` +0.62% / -0.38% (noise); full gate **26/26 in 180.9 s**, worst positive +1.74% p50 / +1.80% p95, no >5% metric | accepted as **ungated diagnostics**: no `METRICS` entry, no baseline rebuild; the 13-row gate is deliberately not moved |
 
 `pipeline.100k.total_ms` is one timed read+hash+encode+decode+apply operation,
 not a sum of independently warmed phase timings. The idle pass is amortized over
@@ -640,6 +641,82 @@ protocol, fourteen fixtures and `out_hash` are unchanged.
 
 Native Windows/Rhino acceptance remains deferred; 0.8.1 makes no native or
 native-parity claim.
+
+### T12 verification (instance and crease batch writes)
+
+**2026-11-22.** T12 removes the last two per-element Python loops from the
+Blender write path. It is single-threaded vectorization: no worker, no thread,
+no `METRICS` change, no wire, fixture, hash or file-format change.
+
+1. **Instance row clouds (`engine/apply.py`).** The per-row `mathutils` calls
+   and three per-element RNA writes became one numpy decomposition plus
+   `foreach_set` for `co`, `rotation`, `scale` and `child`. The decomposition
+   mirrors `Matrix.to_translation`/`to_quaternion`/`to_scale`, including the
+   det<0 convention where all three scales take the determinant's sign. Rows
+   whose determinant is within f32 noise of zero (zero basis, rank-deficient,
+   zero axis) take the per-row `mathutils` path, because numpy's and Blender's
+   f32 determinants can disagree about a zero's sign. The shear warning still
+   names the first offending row and logs once.
+2. **Crease lookup (`geometry_io/mesh.py`).** `write_creases` sorts the mesh's
+   undirected vertex-pair keys once and uses `searchsorted`; the dict loop it
+   replaced iterated every mesh edge in Python. A repeated incoming pair keeps
+   its last value, as the loop did, and the missing-edge note is unchanged.
+3. **Read-side instance loop (`geometry_io/instances.py`).** The vectorized
+   validity pass was measured neutral at 10k rows (2.5 ms vs 2.3 ms) and slower
+   at the common 13 rows, so it was reverted. `_matrix_wire` now reads the
+   mathutils buffer instead of building a Python list per row.
+
+Measurements:
+
+| Shape | Before | After | Delta |
+|---|---:|---:|---:|
+| 10k instance rows, repeated apply p50 / p95 | 81.88 / 91.93 ms | **8.40 / 16.94 ms** | **-89.7% / -81.6%** |
+| 10k instance rows, first apply | 84.30 ms | 11.97 ms | -85.8% |
+| 100k-edge mesh, 10k creased edges | 42.94 ms | **5.38 ms** | **-87.5%** |
+
+The row numbers are `scripts/scale`: the before image is
+`benchmarks/results/2026-11-19-scale.json`, the after image is
+[`benchmarks/results/2026-11-22-scale.json`](../benchmarks/results/2026-11-22-scale.json).
+The crease row is a focused probe on the 100k-triangle grid (100,450
+edges, 10,045 creased) comparing the old loop and the shipped function on the
+same mesh; both wrote byte-equal values. The 10k and crease shapes are
+**diagnostics, not gates**: they are not in `METRICS`, the baseline was not
+rebuilt, and no 5% threshold applies to them. The gated
+`instances.13x.apply_repeat_ms` was measured in the accepted gate at
+**+0.62% p50 / -0.38% p95**, so the common 13-row apply did not regress.
+
+Equivalence evidence:
+
+- A 128-row fixed-seed headless test compares positions (exact), scales
+  (exact) and quaternion orientation (sign-insensitive, f32 tolerance) against
+  the per-row `mathutils` path, including mirrored bases.
+- A degenerate-transform test pins the exact `mathutils` decomposition for a
+  zero basis, a rank-1 basis and a zero axis.
+- The shear test asserts one log line naming the first sheared row.
+- The crease test compares against a reference loop with reversed pairs, a
+  duplicate pair (last value wins) and one missing edge, and checks the note.
+- The existing instance/geometry suites and the fourteen golden fixtures are
+  unchanged; no `out_hash`, frame byte or protocol table moved.
+
+Accepted gate:
+
+```bash
+scripts/check-all
+```
+
+**PASS 26/26 in 180.9 s**, baseline enforced and not rebuilt: bench 45.6 s,
+Blender 91.7 s, extension 2.8 s, zip reproducibility 2.0 s, C# 26.3 s and
+`.gha` reproducibility 10.4 s. It ran **133 core**, **476 Blender** (472 + 4
+new) and **689 C#** checks. The worst positive deltas were **+1.74% p50**
+(`pipeline.1m.apply_inplace_ms`) and **+1.80% p95**
+(`pipeline.100k.total_ms`); no metric exceeded +5%. The extension zip
+reproduced byte-for-byte at `e5985d18…`; the `.gha` stayed
+`f19aa183…` because no C# source changed.
+
+One earlier full-gate attempt failed the bench step on the loaded host; its
+temporary log was removed with the gate directory, so the failing metric is not
+named here. `scripts/bench-baseline` alone then passed 26/26, and the next full
+gate passed 26/26. No threshold was widened and no metric was excluded.
 
 ## C# parameter/schema baseline (ungated)
 

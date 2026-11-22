@@ -260,7 +260,7 @@ python3 scripts/make-fixtures   # regenerate protocol/fixtures after a protocol 
 `scripts/check-all` is the local gate: docs, protocol-table drift, core,
 Blender headless (plus the offline gate), benchmarks, the installed extension
 round trip, the reproducible-zip and `.gha` checks and the C# suites, with
-per-step timing. The current tree is checked by 133 core tests, **472** Blender
+per-step timing. The current tree is checked by 133 core tests, **476** Blender
 headless tests, fourteen golden fixtures and the C# suites (689 passing checks
 across the codec fixture runner and eight console suites, plus a fixed-seed
 10,000-case frame fuzz; the native Rhino halves skip under wine). The Blender

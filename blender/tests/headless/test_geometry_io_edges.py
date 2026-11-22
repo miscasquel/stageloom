@@ -34,6 +34,20 @@ def mesh_snapshot(mesh):
     return co, loops, len(mesh.polygons)
 
 
+def grid_mesh(name="edge-grid"):
+    """A 3x3 vertex grid with four quads: twelve edges for the crease lookup."""
+    verts = [(x, y, 0.0) for y in range(3) for x in range(3)]
+    faces = [
+        [y * 3 + x, y * 3 + x + 1, (y + 1) * 3 + x + 1, (y + 1) * 3 + x]
+        for y in range(2)
+        for x in range(2)
+    ]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    return mesh
+
+
 class SectionGroupTests(unittest.TestCase):
     def test_a_colours_only_group_is_an_incomplete_mesh(self):
         with self.assertRaisesRegex(
@@ -200,6 +214,54 @@ class MeshWriteValidationTests(unittest.TestCase):
         self.assertEqual(len(notes), 1)
         self.assertIn("not EDGE/FLOAT", notes[0])
         self.assertIn("creases were skipped", notes[0])
+
+
+class CreaseWriteTests(unittest.TestCase):
+    """The vectorized crease lookup must land values on the same edges, keep a
+    repeated pair's last value, and count missing edges exactly."""
+
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def test_crease_edges_map_to_the_same_indices_as_the_reference(self):
+        mesh = grid_mesh("crease-grid")
+        edge_verts = np.empty(len(mesh.edges) * 2, dtype=np.uint32)
+        mesh.edges.foreach_get("vertices", edge_verts)
+        edge_verts = edge_verts.reshape(-1, 2)
+
+        # Every real edge, half of them reversed, plus a duplicate of the first
+        # pair (its last value must win) and one edge the mesh does not have.
+        pairs = [list(edge_verts[i]) for i in range(len(edge_verts))]
+        for i in range(0, len(pairs), 2):
+            pairs[i] = pairs[i][::-1]
+        pairs.append([edge_verts[0][1], edge_verts[0][0]])
+        pairs.append([99, 98])
+        pairs = np.asarray(pairs, dtype=np.uint32)
+        values = np.arange(len(pairs), dtype=np.float32) / 10.0
+
+        notes = []
+        geometry_io.write_creases(mesh, (pairs, values), notes=notes)
+
+        expected = np.zeros(len(mesh.edges), dtype=np.float32)
+        lookup = {}
+        for index in range(len(edge_verts)):
+            a, b = int(edge_verts[index][0]), int(edge_verts[index][1])
+            lookup[(min(a, b), max(a, b))] = index
+        missing = 0
+        for index in range(len(pairs)):
+            a, b = int(pairs[index][0]), int(pairs[index][1])
+            edge = lookup.get((min(a, b), max(a, b)))
+            if edge is None:
+                missing += 1
+            else:
+                expected[edge] = values[index]
+
+        stored = np.empty(len(mesh.edges), dtype=np.float32)
+        mesh.attributes["crease_edge"].data.foreach_get("value", stored)
+        np.testing.assert_array_equal(stored, expected)
+        self.assertEqual(missing, 1)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("1 crease edge", notes[0])
 
 
 class AttributeWriteBoundaryTests(unittest.TestCase):

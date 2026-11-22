@@ -303,7 +303,7 @@ def _instances_a_collection(obj):
 def _matrix_wire(matrix):
     """A mathutils matrix as the wire's 16 floats: row-major, translation in
     the fourth column (protocol §5.2) — the Python row view is that order."""
-    return np.asarray([list(row) for row in matrix], dtype=np.float32).reshape(-1)
+    return np.array(matrix, dtype=np.float32).reshape(-1)
 
 
 def _definition_parts(reference, depth, notes=None):

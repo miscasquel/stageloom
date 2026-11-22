@@ -1713,6 +1713,148 @@ class InstanceApplyTests(unittest.TestCase):
         )
 
 
+def _rotation_matrix(rng):
+    import mathutils
+
+    quaternion = mathutils.Quaternion(
+        (rng.normal(), rng.normal(), rng.normal(), rng.normal())
+    )
+    quaternion.normalize()
+    return np.array(quaternion.to_matrix(), dtype=np.float32)
+
+
+def _wire_basis(basis, translation):
+    matrix = np.eye(4, dtype=np.float32)
+    matrix[:3, :3] = basis
+    matrix[:3, 3] = translation
+    return matrix.reshape(-1)
+
+
+def _mathutils_rows(rows):
+    """The per-row decomposition the batch path replaced, for comparison."""
+    from stageloom.blender import helpers
+
+    positions = np.empty((len(rows), 3), dtype=np.float32)
+    rotations = np.empty((len(rows), 4), dtype=np.float32)
+    scales = np.empty((len(rows), 3), dtype=np.float32)
+    for row, (_target, matrix) in enumerate(rows):
+        local = helpers.matrix_of(matrix)
+        position = local.to_translation()
+        quaternion = local.to_quaternion()
+        positions[row] = position
+        rotations[row] = (quaternion.w, quaternion.x, quaternion.y, quaternion.z)
+        scales[row] = local.to_scale()
+    return positions, rotations, scales
+
+
+class InstanceRowBatchTests(unittest.TestCase):
+    """The batch row write keeps mathutils' decomposition, including the
+    det<0 sign convention, and reports the first sheared row once."""
+
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def _cloud(self, name):
+        cloud = bpy.data.objects.new(name, bpy.data.pointclouds.new(name))
+        bpy.context.scene.collection.objects.link(cloud)
+        return cloud
+
+    def _read(self, cloud, count):
+        data = cloud.data
+        positions = np.empty(count * 3, dtype=np.float32)
+        data.points.foreach_get("co", positions)
+        rotations = np.empty(count * 4, dtype=np.float32)
+        data.attributes["rotation"].data.foreach_get("value", rotations)
+        scales = np.empty(count * 3, dtype=np.float32)
+        data.attributes["scale"].data.foreach_get("vector", scales)
+        children = np.empty(count, dtype=np.int32)
+        data.attributes["child"].data.foreach_get("value", children)
+        return (
+            positions.reshape(count, 3),
+            rotations.reshape(count, 4),
+            scales.reshape(count, 3),
+            children,
+        )
+
+    def test_batch_rows_match_the_mathutils_decomposition(self):
+        rng = np.random.default_rng(20261122)
+        rows = []
+        for index in range(128):
+            basis = _rotation_matrix(rng) * rng.uniform(
+                0.2, 4.0, 3
+            ).astype(np.float32)[None, :]
+            if index % 5 == 0:
+                # A mirrored transform: mathutils folds the sign into all three
+                # scales, and the rotation is the sign-normalized basis.
+                basis[:, index % 3] *= -1.0
+            rows.append(
+                (index % 3, _wire_basis(basis, rng.uniform(-9.0, 9.0, 3)))
+            )
+        cloud = self._cloud("batch-cloud")
+        engine_apply._write_rows_cloud(cloud, rows, "batch", with_child=True)
+        positions, rotations, scales, children = self._read(cloud, len(rows))
+        expected_positions, expected_rotations, expected_scales = _mathutils_rows(rows)
+
+        np.testing.assert_array_equal(positions, expected_positions)
+        np.testing.assert_array_equal(scales, expected_scales)
+        # q and -q are the same rotation; the sign convention is not part of
+        # what the node group reads.
+        dots = np.abs(np.sum(rotations * expected_rotations, axis=1))
+        np.testing.assert_allclose(dots, 1.0, atol=1e-5)
+        np.testing.assert_array_equal(children, [target for target, _m in rows])
+
+    def test_a_sheared_row_is_warned_once_and_named(self):
+        from unittest import mock
+
+        rng = np.random.default_rng(7)
+        rows = [
+            (0, _wire_basis(_rotation_matrix(rng), (0.0, 0.0, 0.0))),
+            (0, _wire_basis(_rotation_matrix(rng), (1.0, 0.0, 0.0))),
+        ]
+        sheared = _rotation_matrix(rng)
+        sheared[0, 1] += 0.5
+        rows.append((0, _wire_basis(sheared, (2.0, 0.0, 0.0))))
+        another = _rotation_matrix(rng)
+        another[1, 0] += 0.5
+        rows.append((0, _wire_basis(another, (3.0, 0.0, 0.0))))
+
+        cloud = self._cloud("shear-cloud")
+        with mock.patch.object(engine_apply.prefs, "log") as log:
+            engine_apply._write_rows_cloud(cloud, rows, "shear-key")
+
+        lines = [call.args[0] for call in log.call_args_list]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("instance transform 2 has shear", lines[0])
+        self.assertIn("shear-key", lines[0])
+
+    def test_a_degenerate_transform_keeps_its_mathutils_decomposition(self):
+        rng = np.random.default_rng(11)
+        zero = np.zeros((4, 4), dtype=np.float32)
+        zero[3, 3] = 1.0
+        rank_one = np.outer(
+            rng.normal(size=3).astype(np.float32),
+            rng.normal(size=3).astype(np.float32),
+        )
+        flat_axis = _rotation_matrix(rng)
+        flat_axis[:, 1] = 0.0
+        rows = [
+            (0, zero.reshape(-1)),
+            (0, _wire_basis(rank_one, (4.0, 0.0, 0.0))),
+            (0, _wire_basis(flat_axis, (5.0, 0.0, 0.0))),
+            (0, _wire_basis(_rotation_matrix(rng), (6.0, 0.0, 0.0))),
+        ]
+
+        cloud = self._cloud("degenerate-cloud")
+        engine_apply._write_rows_cloud(cloud, rows, "degenerate", with_child=True)
+        positions, rotations, scales, _children = self._read(cloud, len(rows))
+        expected_positions, expected_rotations, expected_scales = _mathutils_rows(rows)
+
+        np.testing.assert_array_equal(positions, expected_positions)
+        np.testing.assert_allclose(scales, expected_scales, atol=1e-6)
+        dots = np.abs(np.sum(rotations * expected_rotations, axis=1))
+        np.testing.assert_allclose(dots, 1.0, atol=1e-6)
+
+
 class EnginePrefixTests(unittest.TestCase):
     """The product's prefix path end to end: a real stack object, a real
     Instance-on-Points modifier, a real stage added through the operator.
