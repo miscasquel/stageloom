@@ -423,6 +423,7 @@ namespace Stageloom.Tests.Console
             RunOwnerGuards();
             RunSlotStatus();
             RunDefinitionContentGuard();
+            RunPublicationFailureRecovery();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -655,6 +656,178 @@ namespace Stageloom.Tests.Console
             var nullRow = new InstanceEmit.DefinitionContent();
             nullRow.Nested.Add(null);
             Check("a null nested row is not content", !nullRow.HasContent, "");
+        }
+
+        /// <summary>Encoding failures must not commit publication markers, and
+        /// an unexpected sender-tick failure must be noted without killing the
+        /// sender. The failure is injected through the same private state the
+        /// sender reads (as RunTransportGuards reflects over the outbox).</summary>
+        private static void RunPublicationFailureRecovery()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("publication failure recovery");
+            var server = new FakeServer();
+            var stage = new TestComponent();
+            var param = new TestComponent();
+            var tickStage = new TestComponent();
+            object savedDocName = PublicationField("_lastDocName");
+            try
+            {
+                GhLink.Configure("127.0.0.1", server.Port, false);
+                GhLink.SetUnitsSnapshotForTest("Meters", 1.0);
+                GhLink.Start();
+                server.Accept();
+                ReadUntil(server, "hello");
+
+                GhLink.Register(stage);
+                GhLink.PublishStageOut(stage, "pub-hello", true);
+                GhLink.Publish(null);
+                Dictionary<string, object> hello = ReadUntil(server, "hello");
+                Check("failure-recovery baseline hello published",
+                    FindStage(hello, "pub-hello") != null,
+                    "stages=" + Json.WriteCanonical(Json.Get(hello, "stages")));
+
+                // A hello encode failure (a lone surrogate in the doc name) is
+                // thrown to the caller but leaves the previous unit marker
+                // and dirty generation pending, so the next publish retries.
+                GhLink.SetUnitsSnapshotForTest("Millimeters", 1000.0);
+                SetPublicationField("_lastDocName", "\ud800");
+                bool helloFailed = false;
+                try { GhLink.Publish(null); }
+                catch (Exception) { helloFailed = true; }
+                Check("a hello encode failure throws before committing",
+                    helloFailed && GhLink.Connected,
+                    "threw=" + helloFailed + " connected=" + GhLink.Connected);
+                Check("a failed hello leaves the previous unit marker intact",
+                    (string)PublicationField("_lastUnits") == "Meters",
+                    "units=" + PublicationField("_lastUnits"));
+                Check("a failed hello leaves dirty state pending",
+                    Convert.ToInt64(PublicationField("_dirtyGeneration"))
+                    != Convert.ToInt64(PublicationField("_publishedGeneration")),
+                    "generation not pending");
+
+                SetPublicationField("_lastDocName", savedDocName);
+                GhLink.Publish(null);
+                hello = ReadUntil(server, "hello");
+                Check("a failed hello retries after the cause is fixed",
+                    (string)Json.Get(hello, "doc_units") == "Millimeters"
+                    && FindStage(hello, "pub-hello") != null,
+                    "hello=" + Json.WriteCanonical(hello));
+
+                // A schema encode failure (invalid stage key) happens before
+                // the frame is encoded; the signature must not be recorded.
+                const string badKey = "schema-\ud800";
+                GhLink.Register(param);
+                var declaration = new Dictionary<string, object>();
+                declaration["id"] = "bad-p";
+                declaration["label"] = "Bad";
+                declaration["type"] = "float";
+                declaration["default"] = 1.0;
+                declaration["min"] = null;
+                declaration["max"] = null;
+                declaration["step"] = 0.1;
+                declaration["values"] = new List<object>();
+                declaration["group"] = "";
+                GhLink.PublishParam(param, badKey, declaration);
+                bool schemaFailed = false;
+                try { GhLink.Publish(null); }
+                catch (Exception) { schemaFailed = true; }
+                Check("a schema encode failure throws before committing",
+                    schemaFailed && GhLink.Connected,
+                    "threw=" + schemaFailed + " connected=" + GhLink.Connected);
+                Check("a failed schema is not marked published",
+                    !LastSchemaContains(badKey), "bad schema signature recorded");
+                Check("a failed schema leaves dirty state pending",
+                    Convert.ToInt64(PublicationField("_dirtyGeneration"))
+                    != Convert.ToInt64(PublicationField("_publishedGeneration")),
+                    "generation not pending");
+
+                const string goodKey = "pub-schema";
+                GhLink.PublishParam(param, goodKey, declaration);
+                GhLink.Publish(null);
+                Dictionary<string, object> schema = ReadUntil(server, "schema");
+                Check("a later publish sends the schema after a failed encode",
+                    (string)Json.Get(schema, "stage") == goodKey
+                    && ((List<object>)Json.Get(schema, "params")).Count == 1,
+                    "schema=" + Json.WriteCanonical(schema));
+                Check("a successful publication clears the dirty generation",
+                    Convert.ToInt64(PublicationField("_dirtyGeneration"))
+                    == Convert.ToInt64(PublicationField("_publishedGeneration")),
+                    "generation still dirty");
+
+                // A failing heartbeat publication runs on the sender thread;
+                // the tick boundary must note it and keep the sender alive.
+                Notes.Clear();
+                GhLink.Register(tickStage);
+                GhLink.PublishStageOut(tickStage, "sender-tick", true);
+                SetPublicationField("_lastDocName", "\ud800");
+                SetPublicationField("_lastPublishTicks",
+                    DateTime.UtcNow.AddSeconds(-3).Ticks);
+                bool noted = WaitFor(delegate
+                {
+                    CollectNotes();
+                    return HasNote("sender tick failed") && HasNote("FrameException");
+                });
+                Check("a sender tick failure is reported in LinkNotes",
+                    noted, string.Join(" | ", Notes));
+                Check("a sender tick failure leaves the sender running",
+                    WaitFor(delegate { return GhLink.ActiveSenders == 1; })
+                    && GhLink.Running && GhLink.Connected,
+                    "senders=" + GhLink.ActiveSenders + " running=" + GhLink.Running
+                    + " connected=" + GhLink.Connected);
+                Thread.Sleep(350);
+                Check("the sender is still alive after the failed tick",
+                    GhLink.ActiveSenders == 1 && GhLink.Running && GhLink.Connected,
+                    "senders=" + GhLink.ActiveSenders + " running=" + GhLink.Running
+                    + " connected=" + GhLink.Connected);
+
+                SetPublicationField("_lastDocName", savedDocName);
+                GhLink.Publish(null);
+                hello = ReadUntil(server, "hello");
+                Check("the socket still publishes after a sender tick failure",
+                    FindStage(hello, "sender-tick") != null,
+                    "stages=" + Json.WriteCanonical(Json.Get(hello, "stages")));
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL publication failure recovery: " + ex);
+            }
+            finally
+            {
+                SetPublicationField("_lastDocName", savedDocName);
+                GhLink.Unregister(tickStage);
+                GhLink.Unregister(param);
+                GhLink.Unregister(stage);
+                GhLink.Stop();
+                server.Dispose();
+            }
+        }
+
+        private static object PublicationField(string name)
+        {
+            FieldInfo field = typeof(Publication).GetField(name,
+                BindingFlags.NonPublic | BindingFlags.Static);
+            if (field == null) throw new Exception("missing Publication." + name);
+            return field.GetValue(null);
+        }
+
+        private static void SetPublicationField(string name, object value)
+        {
+            FieldInfo field = typeof(Publication).GetField(name,
+                BindingFlags.NonPublic | BindingFlags.Static);
+            if (field == null) throw new Exception("missing Publication." + name);
+            field.SetValue(null, value);
+        }
+
+        private static bool LastSchemaContains(string key)
+        {
+            lock (LinkSync.State)
+            {
+                var schema = PublicationField("_lastSchema")
+                    as Dictionary<string, string>;
+                return schema != null && schema.ContainsKey(key);
+            }
         }
 
         // ------------------------------------------------------------ helpers

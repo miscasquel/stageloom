@@ -135,6 +135,7 @@ if [ -f "$GH_DLL" ] && [ -f "$GHIO_DLL" ] && [ -f "$RC_DLL" ]; then
     "$(win_path "$REPO/grasshopper/src/core/Frame.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Conversion.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Attributes.cs")" \
+    "$(win_path "$REPO/grasshopper/src/core/ParamValues.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Endpoint.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/GhLink.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/StageSlot.cs")" \

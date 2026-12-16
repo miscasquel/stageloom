@@ -499,6 +499,77 @@ namespace Stageloom.Tests.Console
                 || (double)guardedList[0] != 0.0 || (string)guardedList[1] != "x")
                 problems.Add("JsonValue(List<object>) did not neutralise non-finite elements");
 
+            // Declaration normalization is the ingress guard for synthetic
+            // schemas. Non-finite bounds become null, a non-finite step falls
+            // back to the component default, and the caller's dictionary is
+            // left alone.
+            var rawDeclaration = new Dictionary<string, object>();
+            rawDeclaration["id"] = "p1";
+            rawDeclaration["label"] = "Radius";
+            rawDeclaration["type"] = "float";
+            rawDeclaration["default"] = double.PositiveInfinity;
+            rawDeclaration["min"] = double.NaN;
+            rawDeclaration["max"] = double.NegativeInfinity;
+            rawDeclaration["step"] = double.PositiveInfinity;
+            rawDeclaration["values"] = new List<object>();
+            rawDeclaration["group"] = "Shape";
+            Dictionary<string, object> normalizedDeclaration =
+                ParamValues.NormalizeDeclaration(rawDeclaration);
+            if (object.ReferenceEquals(rawDeclaration, normalizedDeclaration))
+                problems.Add("NormalizeDeclaration returned the caller's dictionary");
+            if (!double.IsNaN((double)rawDeclaration["min"])
+                || !double.IsNegativeInfinity((double)rawDeclaration["max"])
+                || !double.IsPositiveInfinity((double)rawDeclaration["step"]))
+                problems.Add("NormalizeDeclaration mutated the caller's dictionary");
+            if (normalizedDeclaration["min"] != null
+                || normalizedDeclaration["max"] != null)
+                problems.Add("NormalizeDeclaration kept a non-finite bound");
+            object normalizedStep = normalizedDeclaration["step"];
+            if (!(normalizedStep is double)
+                || (double)normalizedStep != ParamValues.DefaultStep)
+                problems.Add("NormalizeDeclaration did not default a non-finite step");
+            object normalizedDefault = normalizedDeclaration["default"];
+            if (!(normalizedDefault is double) || (double)normalizedDefault != 0.0)
+                problems.Add("NormalizeDeclaration kept a non-finite default");
+            string normalizedJson = Json.WriteCanonical(normalizedDeclaration);
+            if (normalizedJson.IndexOf("NaN", StringComparison.Ordinal) >= 0
+                || normalizedJson.IndexOf("Infinity", StringComparison.Ordinal) >= 0)
+                problems.Add("normalised declaration still contains a non-finite literal");
+
+            var finiteBounds = new Dictionary<string, object>();
+            finiteBounds["min"] = -1.5;
+            finiteBounds["max"] = double.NaN;
+            finiteBounds["step"] = double.NegativeInfinity;
+            Dictionary<string, object> finiteNormalized =
+                ParamValues.NormalizeDeclaration(finiteBounds);
+            if (!(finiteNormalized["min"] is double)
+                || (double)finiteNormalized["min"] != -1.5
+                || finiteNormalized["max"] != null
+                || (double)finiteNormalized["step"] != ParamValues.DefaultStep)
+                problems.Add("NormalizeDeclaration lost a finite bound or step");
+
+            // A valid declaration keeps its wire shape exactly. Integers stay
+            // integers, strings and value lists stay unchanged, and finite
+            // bounds and steps are preserved.
+            var validDeclaration = new Dictionary<string, object>();
+            validDeclaration["id"] = "p2";
+            validDeclaration["label"] = "Count";
+            validDeclaration["type"] = "int";
+            validDeclaration["default"] = 2L;
+            validDeclaration["min"] = 0L;
+            validDeclaration["max"] = 10L;
+            validDeclaration["step"] = 1L;
+            validDeclaration["values"] = new List<object> { "one", "two" };
+            validDeclaration["group"] = "Shape";
+            Dictionary<string, object> validNormalized =
+                ParamValues.NormalizeDeclaration(validDeclaration);
+            string validJson = Json.WriteCanonical(validDeclaration);
+            if (Json.WriteCanonical(validNormalized) != validJson)
+                problems.Add("NormalizeDeclaration changed a valid declaration");
+            if (!(validNormalized["step"] is long)
+                || (long)validNormalized["step"] != 1L)
+                problems.Add("NormalizeDeclaration did not preserve an integer step");
+
             if (problems.Count == 0)
             {
                 System.Console.WriteLine("PASS param-values");

@@ -248,6 +248,9 @@ namespace Stageloom
         public static void PublishParam(GH_Component owner, string key, Dictionary<string, object> declaration)
         {
             if (string.IsNullOrEmpty(key)) return;
+            // Ingress boundary for every caller (component, script, tests):
+            // a non-finite bound or step must never reach the published view.
+            declaration = ParamValues.NormalizeDeclaration(declaration);
             lock (LinkSync.State)
             {
                 Claim claim = ClaimForLocked(owner);

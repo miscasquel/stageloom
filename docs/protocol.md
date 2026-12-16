@@ -89,6 +89,7 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
 - `values` is used only for `value_list`: the entries offered as a dropdown in Blender (a list of strings). The parameter value is the index into that list, so the wire value is an integer.
 - `id` is a GUID generated once per Param component. It never changes, so keyframes survive renames.
 - `default` is the fallback value, not part of the declaration identity: a graph can drive it and republish a different value on every solve, so Blender does not treat that as a schema change. Labels, types, groups, ranges, steps and value lists still count as declaration changes.
+- `min`, `max` and `step` are header numbers and must be finite (§3). A sender neutralises a non-finite value instead of emitting it: non-finite `min`/`max` becomes `null` (the bound is omitted), and a non-finite `step` falls back to the parameter's default step. A non-finite bound or step never aborts schema publication.
 - Removed parameters are omitted from later `schema` messages. Blender moves their keys to the orphan list. It does not delete them.
 
 ### 4.3 `request` (Blender → GH)
@@ -521,3 +522,7 @@ frame without it.
   `duplicate_stage` refusal semantics explicit (§4.1, §4.6, §7): a later
   connection claiming an owned key is refused and closed without disturbing the
   owner. Wire v2 and frame formats are unchanged ([ADR 0022](decisions/0022-connection-sessions-and-stage-ownership.md)).
+- 2026-12-16: non-finite `min`/`max`/`step` in a `schema` declaration are
+  invalid header numbers; a sender sends non-finite bounds as `null` and falls
+  back to the default step instead of aborting publication (§4.2). Wire v2 and
+  frame formats are unchanged.

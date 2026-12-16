@@ -370,15 +370,27 @@ namespace Stageloom
             var handles = new WaitHandle[] { LinkOutbox.Signal, stop };
             while (worker.Running)
             {
-                int fired = WaitHandle.WaitAny(handles, 250);
-                if (fired == 1) return;
-                if (!LinkWorker.IsCurrent(worker)) return;
-                if (fired == 0) SendFrames(client, worker);
-                if (!LinkWorker.IsCurrent(worker)) return;
-                RequestScheduler.RetryStaleSolves(worker);
-                // Re-publish on a slow heartbeat: a component added while the
-                // link was down is picked up without touching the canvas.
-                Publication.HeartbeatIfDue(worker);
+                try
+                {
+                    int fired = WaitHandle.WaitAny(handles, 250);
+                    if (fired == 1) return;
+                    if (!LinkWorker.IsCurrent(worker)) return;
+                    if (fired == 0) SendFrames(client, worker);
+                    if (!LinkWorker.IsCurrent(worker)) return;
+                    RequestScheduler.RetryStaleSolves(worker);
+                    // Re-publish on a slow heartbeat: a component added while
+                    // the link was down is picked up without touching the
+                    // canvas.
+                    Publication.HeartbeatIfDue(worker);
+                }
+                catch (Exception ex)
+                {
+                    LinkNotes.Add("sender tick failed: " + ex.GetType().Name
+                                  + ": " + ErrorText.FirstLine(ex));
+                    // Keep the sender alive without hot-looping on a failing
+                    // tick; the next tick is at least one 250 ms period away.
+                    if (stop.WaitOne(250)) return;
+                }
             }
         }
 

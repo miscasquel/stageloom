@@ -22,21 +22,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ## Open product issues
 
-### High
-
-#### 1. Non-finite Param bounds can break publication
-
-A `NaN` or infinity wired into a Param's **Min**, **Max**, or **Step** is not
-validated. Canonical JSON rejects it, but the sender thread has no exception
-boundary around publication. Publishing can stop; depending on the host's
-unhandled-exception policy, Rhino may terminate.
-
-**Workaround:** keep Param bounds and step finite. Use a finite Number value or
-clear the optional bound. After a failure, correct the value and reconnect if
-publication does not recover.
-
----
-
 ### Medium
 
 #### 4. A request arriving during a solve can replace that solve's inputs
@@ -269,6 +254,14 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
+
+The non-finite Param bounds issue formerly listed as High issue #1 is fixed in
+the working tree: every published declaration is normalised at the ingress
+(non-finite Min/Max become null and a non-finite Step falls back to 0.1, with
+a Param component warning), hello/schema publication commits its markers only
+after the frame encodes, and an unexpected failure in the sender tick is
+reported in LinkNotes without killing the sender thread. See
+[docs/protocol.md](docs/protocol.md) §4.2.
 
 The loaded-duplicate conflict formerly listed as High issue #2 is fixed in the
 working tree: resolving one claimant now cleans only its fresh new-key

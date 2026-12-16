@@ -110,7 +110,7 @@ namespace Stageloom
             // declaration defaults; a present input always overrides them.
             string defaultText = "1.0";
             if (HasInput("Default")) da.GetData("Default", ref defaultText);
-            double min = 0.0, max = 0.0, step = 0.1;
+            double min = 0.0, max = 0.0, step = ParamValues.DefaultStep;
             bool hasMin = HasInput("Min") && da.GetData("Min", ref min);
             bool hasMax = HasInput("Max") && da.GetData("Max", ref max);
             if (HasInput("Step")) da.GetData("Step", ref step);
@@ -160,7 +160,17 @@ namespace Stageloom
             }
             declaration["values"] = valueList;
             declaration["group"] = group;
-            GhLink.PublishParam(this, key, declaration);
+            // Use the core normalization as the single validation rule; a
+            // non-finite bound/step is neutralised there and reported here.
+            Dictionary<string, object> sanitized =
+                ParamValues.NormalizeDeclaration(declaration);
+            if (!object.Equals(declaration["min"], sanitized["min"])
+                || !object.Equals(declaration["max"], sanitized["max"])
+                || !object.Equals(declaration["step"], sanitized["step"]))
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                    "Min/Max/Step must be finite; non-finite Min/Max are cleared "
+                    + "and Step uses " + ParamValues.DefaultStep);
+            GhLink.PublishParam(this, key, sanitized);
             string conflict = GhLink.StageConflict(key);
             if (!string.IsNullOrEmpty(conflict))
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Error, conflict);

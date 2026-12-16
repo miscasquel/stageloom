@@ -76,6 +76,8 @@ namespace Stageloom.Tests.Console
                 server.Dispose();
             }
 
+            RunParamNonFiniteTests();
+
             System.Console.WriteLine();
             if (_failures == 0)
             {
@@ -958,6 +960,158 @@ namespace Stageloom.Tests.Console
                 + " params=" + GhLink.StageParamCount(lastParamKey)
                 + " slot=" + (GhLink.FindSlot(lastParamKey) == null ? "gone" : "present")
                 + " running=" + GhLink.Running);
+        }
+
+        /// <summary>A Param with non-finite Min/Max/Step must still publish:
+        /// the declaration carries null bounds and the default step, the
+        /// component warns, a later finite bound updates the schema, and a raw
+        /// PublishParam declaration is sanitised at the ingress.</summary>
+        private static void RunParamNonFiniteTests()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("param non-finite bounds");
+            var server = new FakeServer();
+            var stage = new StageInHarness();
+            var param = new ParamHarness();
+            try
+            {
+                GhLink.Configure("127.0.0.1", server.Port, false);
+                stage.Add(null);
+                server.Accept();
+                ReadUntil(server, "hello");
+
+                const string key = "param-nonfinite";
+                GhLink.PublishStageIn(stage, key, true);
+                param.Add(null);
+                param.SetInputsCollapsed(false);
+
+                var da = new FakeDa(param);
+                da.Inputs["Key"] = key;
+                da.Inputs["Label"] = "Radius";
+                da.Inputs["Type"] = 0;
+                da.Inputs["Default"] = "2.5";
+                da.Inputs["Min"] = double.NaN;
+                da.Inputs["Max"] = double.PositiveInfinity;
+                da.Inputs["Step"] = double.NegativeInfinity;
+                param.ClearRuntimeMessages();
+                param.Run(da);
+
+                Check("a Param with non-finite bounds publishes without throwing",
+                    OutputValue(da, "Value") is double
+                    && (double)OutputValue(da, "Value") == 2.5,
+                    "value=" + OutputValue(da, "Value"));
+                string warning = RuntimeText(param, GH_RuntimeMessageLevel.Warning);
+                Check("a Param warns about non-finite Min/Max/Step",
+                    warning.IndexOf("finite", StringComparison.OrdinalIgnoreCase) >= 0,
+                    warning);
+
+                Dictionary<string, object> hello = ReadUntil(server, "hello");
+                Check("hello still publishes with the non-finite Param",
+                    FindStage(hello, key) != null,
+                    "stages=" + Json.WriteCanonical(Json.Get(hello, "stages")));
+                Dictionary<string, object> schema = ReadSchemaFor(server, key);
+                var paramList = (List<object>)Json.Get(schema, "params");
+                var first = paramList != null && paramList.Count == 1
+                    ? paramList[0] as Dictionary<string, object> : null;
+                Check("schema neutralises non-finite bounds and default step",
+                    first != null && first.ContainsKey("min")
+                    && first.ContainsKey("max")
+                    && first["min"] == null && first["max"] == null
+                    && first["step"] is double
+                    && (double)first["step"] == ParamValues.DefaultStep
+                    && first["default"] is double
+                    && (double)first["default"] == 2.5,
+                    "schema=" + Json.WriteCanonical(schema));
+
+                var validDa = new FakeDa(param);
+                validDa.Inputs["Key"] = key;
+                validDa.Inputs["Label"] = "Radius";
+                validDa.Inputs["Type"] = 0;
+                validDa.Inputs["Default"] = "2.5";
+                validDa.Inputs["Min"] = 0.0;
+                validDa.Inputs["Max"] = 10.0;
+                validDa.Inputs["Step"] = 0.5;
+                param.ClearRuntimeMessages();
+                param.Run(validDa);
+                Check("a valid bound run has no non-finite warning",
+                    RuntimeText(param, GH_RuntimeMessageLevel.Warning) == "",
+                    RuntimeText(param, GH_RuntimeMessageLevel.Warning));
+                schema = ReadSchemaFor(server, key);
+                paramList = (List<object>)Json.Get(schema, "params");
+                first = paramList != null && paramList.Count == 1
+                    ? paramList[0] as Dictionary<string, object> : null;
+                Check("a subsequent valid bound updates the schema",
+                    first != null
+                    && first["min"] is double && (double)first["min"] == 0.0
+                    && first["max"] is double && (double)first["max"] == 10.0
+                    && first["step"] is double && (double)first["step"] == 0.5,
+                    "schema=" + Json.WriteCanonical(schema));
+
+                // The ingress itself sanitises a caller's raw declaration and
+                // leaves that caller's dictionary untouched.
+                const string rawKey = "param-raw-nonfinite";
+                var raw = new Dictionary<string, object>();
+                raw["id"] = "raw-p";
+                raw["label"] = "Raw";
+                raw["type"] = "float";
+                raw["default"] = double.NaN;
+                raw["min"] = double.NaN;
+                raw["max"] = double.NegativeInfinity;
+                raw["step"] = double.PositiveInfinity;
+                raw["values"] = new List<object>();
+                raw["group"] = "";
+                GhLink.PublishParam(param, rawKey, raw);
+                GhLink.Publish(null);
+                schema = ReadSchemaFor(server, rawKey);
+                paramList = (List<object>)Json.Get(schema, "params");
+                first = paramList != null && paramList.Count == 1
+                    ? paramList[0] as Dictionary<string, object> : null;
+                Check("raw PublishParam is sanitised at ingress",
+                    first != null && first["min"] == null && first["max"] == null
+                    && first["step"] is double
+                    && (double)first["step"] == ParamValues.DefaultStep
+                    && first["default"] is double
+                    && (double)first["default"] == 0.0,
+                    "schema=" + Json.WriteCanonical(schema));
+                Check("ingress sanitisation does not mutate the caller declaration",
+                    double.IsNaN((double)raw["min"])
+                    && double.IsNegativeInfinity((double)raw["max"])
+                    && double.IsPositiveInfinity((double)raw["step"])
+                    && double.IsNaN((double)raw["default"]),
+                    "raw declaration changed");
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL param non-finite bounds: " + ex);
+            }
+            finally
+            {
+                GhLink.Unregister(param);
+                GhLink.Unregister(stage);
+                GhLink.Stop();
+                server.Dispose();
+            }
+        }
+
+        private static Dictionary<string, object> ReadSchemaFor(FakeServer server, string stage)
+        {
+            DateTime end = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < end)
+            {
+                bool closed;
+                byte[] frame = server.TryReadFrame(300, out closed);
+                if (frame == null)
+                {
+                    if (closed) break;
+                    continue;
+                }
+                DecodedFrame decoded = FrameCodec.Decode(frame);
+                if (Json.GetString(decoded.Header, "type") == "schema"
+                    && Json.GetString(decoded.Header, "stage") == stage)
+                    return decoded.Header;
+            }
+            throw new Exception("timed out waiting for a schema for " + stage);
         }
 
         private static FakeDa StageInData(StageInHarness component, string key)

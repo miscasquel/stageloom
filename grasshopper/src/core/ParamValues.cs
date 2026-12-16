@@ -15,6 +15,61 @@ namespace Stageloom.Core
 {
     public static class ParamValues
     {
+        /// <summary>The step a parameter uses when no step input is given.</summary>
+        public const double DefaultStep = 0.1;
+
+        /// <summary>A parameter declaration as canonical-JSON-safe values.
+        ///
+        /// Returns a copy and leaves the caller's dictionary untouched. A
+        /// non-finite number is not valid in a header (protocol §3): min/max
+        /// become null (no bound) and step falls back to DefaultStep. All
+        /// other fields go through JsonValue, so a non-finite default is
+        /// neutralised too; valid values, strings and lists keep the same
+        /// wire shape.</summary>
+        public static Dictionary<string, object> NormalizeDeclaration(
+            Dictionary<string, object> declaration)
+        {
+            if (declaration == null) return null;
+            var normalized = new Dictionary<string, object>();
+            foreach (KeyValuePair<string, object> entry in declaration)
+            {
+                object value;
+                if (entry.Key == "min" || entry.Key == "max")
+                    value = NormalizeBound(entry.Value);
+                else if (entry.Key == "step")
+                    value = NormalizeStep(entry.Value);
+                else
+                    value = JsonValue(entry.Value);
+                normalized[entry.Key] = value;
+            }
+            return normalized;
+        }
+
+        private static object NormalizeBound(object value)
+        {
+            if (value == null) return null;
+            if (value is double)
+                return IsFinite((double)value) ? value : null;
+            if (value is float)
+            {
+                double number = (float)value;
+                return IsFinite(number) ? (object)number : null;
+            }
+            return JsonValue(value);
+        }
+
+        private static object NormalizeStep(object value)
+        {
+            if (value is double)
+                return IsFinite((double)value) ? value : DefaultStep;
+            if (value is float)
+            {
+                double number = (float)value;
+                return IsFinite(number) ? (object)number : DefaultStep;
+            }
+            return JsonValue(value);
+        }
+
         /// <summary>A JSON array of numbers as doubles, or null when the value is
         /// not an array of finite numbers.
         ///
