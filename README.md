@@ -200,7 +200,9 @@ The add-on's logs live in its per-user extension data directory by default; the
   the viewport and render toggles are the preview switch. Freeze, Pull, Bake
   stage, Clear Bake, Key all and Purge orphans are in the Stageloom panel.
 
-The authoritative roadmap and scope are in [docs/plan.md](docs/plan.md).
+The authoritative roadmap and scope are in [docs/plan.md](docs/plan.md). Open
+correctness, reliability and tooling issues, with workarounds, are tracked in
+[KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Endpoint
 
