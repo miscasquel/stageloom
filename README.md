@@ -397,6 +397,22 @@ docs/
   listing/          icon, screenshots and listing copy for the extension platforms
 ```
 
+## Credits
+
+Stageloom was inspired by earlier work connecting Grasshopper and Blender:
+
+- **Portal** — Zeke Zhang ([sean1832/Portal](https://github.com/sean1832/Portal),
+  Apache-2.0). A live Grasshopper ↔ Blender IPC bridge that showed the workflow
+  was practical; its JSON transport was the baseline this project measured its
+  binary protocol against.
+
+Portal is a separate project; Stageloom is not affiliated with or endorsed by
+it, and none of its code was used for this project.
+
+Stageloom builds on **Blender** and **Geometry Nodes** (Blender Foundation) and
+drives **Rhino** and **Grasshopper** (Robert McNeel & Associates). Rhino,
+Grasshopper and Blender are trademarks of their respective owners.
+
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

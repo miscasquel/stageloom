@@ -9,3 +9,11 @@ This program is distributed in the hope that it will be useful, but WITHOUT
 ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License in LICENSE for
 more details.
+
+Third-party components
+
+- websockets (BSD-3-Clause) - the official wheel bundled under
+  blender/stageloom/wheels/. Its license text ships inside the wheel
+  (websockets-17.2.dist-info/licenses/LICENSE).
+- Blender UI icons (GPL-2.0-or-later) - rasterised from the official Blender
+  icon set; sources and attribution are in grasshopper/src/gh/icons/.
