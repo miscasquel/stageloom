@@ -75,17 +75,29 @@ def _set_input_warnings(stage, notes):
     _set(stage, "input_warnings", text)
 
 
-def _peer_blocks_2():
-    """Whether the connected peer advertised ``blocks/2`` (protocol §8).
+def _peer_blocks_2(stage_key=None):
+    """Whether the stage's owning peer advertised ``blocks/2`` (protocol §8).
 
     An absent list means no capabilities. The sender must not emit a multi-part
     definition to a peer that cannot read one: it splits it into single-part
-    definitions and leaves a visible note instead.
+    definitions and leaves a visible note instead. With no real sessions (direct
+    tests that set ``bridge.state``) this falls back to the legacy global caps.
     """
-    caps = bridge.state.get("caps") or ()
+    if stage_key is None:
+        caps = bridge.state.get("caps") or ()
+    else:
+        caps = bridge.stage_caps(stage_key) or ()
     if not isinstance(caps, (list, tuple, set, frozenset)):
         return False
     return CAP_BLOCKS_2 in caps
+
+
+def _stage_connected(stage_key):
+    """Whether the stage's owning session can receive a request.
+
+    Falls back to the legacy global flag when no session registry exists.
+    """
+    return bridge.stage_connected(stage_key)
 
 
 def _prefix_result(result):
@@ -262,7 +274,7 @@ def _process_stage(obj, record, stage):
             _no_send(record, stage, "frozen")
             return "idle"
 
-    connected = bool(bridge.state["connected"])
+    connected = _stage_connected(stage.key)
     if not connected:
         # No client can answer a new request. Drop any wait: it belonged to a
         # client that is gone, and a reconnect's hello resets the rest. The
@@ -294,9 +306,9 @@ def _process_stage(obj, record, stage):
     params_json = props.canonical_json(obj, stage)
     rid = hashing.request_id(stage.key, params_json, geom_hash, "m", "stack-local", stage.nonce)
     # A client may have connected or disconnected while the prefix evaluated.
-    # The decision below must use the state at decision time, as before; only
-    # the fast path above uses the state at entry.
-    connected = bool(bridge.state["connected"])
+    # The decision below must use the stage's owner at decision time, as
+    # before; only the fast path above uses the state at entry.
+    connected = _stage_connected(stage.key)
 
     # `stage.rid` is deliberately NOT set here. It names the request the stage is
     # waiting on — the answer it must recognise as its own — so it is written only
@@ -498,7 +510,7 @@ def _prefix_sections(obj, record, stage):
     # Keyed by identity, not by name: as_pointer() is stable for the session and
     # keeps no reference, so a deleted object does not live on through this dict.
     memo_key = (obj.as_pointer(), stage.key)
-    blocks_2 = _peer_blocks_2()
+    blocks_2 = _peer_blocks_2(stage.key)
     memo = ENGINE.prefix_memo.get(memo_key)
     if memo is not None and memo.get("blocks_2") != blocks_2:
         # A different peer capability changes the definition namespaces this
@@ -692,7 +704,7 @@ def _clone_prefixes(obj, stages, subd):
                     sections, attributes, definitions = (
                         geometry_io.geometry_set_to_sections(
                             geometry, as_subd=subd, notes=notes,
-                            blocks_2=_peer_blocks_2(),
+                            blocks_2=_peer_blocks_2(stage.key),
                         )
                     )
                     results[stage.key] = (sections, attributes, definitions, notes)
@@ -772,7 +784,8 @@ def _clone_prefix(obj, index, subd, stage_key=None, notes=None):
                 depsgraph = bpy.context.evaluated_depsgraph_get()
                 geometry = clone.evaluated_get(depsgraph).evaluated_geometry()
                 sections, attributes, definitions = geometry_io.geometry_set_to_sections(
-                    geometry, as_subd=subd, notes=notes, blocks_2=_peer_blocks_2()
+                    geometry, as_subd=subd, notes=notes,
+                    blocks_2=_peer_blocks_2(stage_key),
                 )
             finally:
                 # The primary failure, if any, is captured before cleanup runs: a

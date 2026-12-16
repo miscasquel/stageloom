@@ -88,10 +88,21 @@ def _playback_deadline():
     return time.monotonic() + timeout
 
 
-def _client_token():
-    """What identifies the client session a wait belongs to."""
+def _client_token(stage_key=None):
+    """What identifies the client session a stage's wait belongs to.
+
+    A stage owned by a real connection session uses that session's identity
+    (plus any direct legacy ``bridge.state`` mutation tests still make). With
+    no real sessions this is the legacy global token.
+    """
     state = bridge.state
-    return (state.get("connected_at"), state.get("doc"), state.get("clients"))
+    if stage_key is not None:
+        owner = bridge.stage_owner(stage_key)
+        if owner is not None:
+            token = bridge.session_token(owner)
+            if token is not None:
+                return ("session", token, bridge.legacy_state_overrides())
+    return ("legacy", state.get("connected_at"), state.get("doc"), state.get("clients"))
 
 
 def _superseded(record, stage, rid, token):
@@ -102,10 +113,9 @@ def _superseded(record, stage, rid, token):
     session and clears the wait; the playhead must move on with the last output
     instead of reading an answer the new client was never asked for.
     """
-    state = bridge.state
-    if not state["clients"]:
+    if not bridge.stage_has_socket(stage.key):
         return "Grasshopper disconnected; keeping the last output"
-    if _client_token() != token:
+    if _client_token(stage.key) != token:
         return "the Grasshopper session changed; keeping the last output"
     row = ENGINE.peek_runtime(record.stack_id, stage.key)
     pending = row.pending if row is not None else {}
@@ -142,8 +152,15 @@ def _dispatch(item):
 
 def _is_answer(item, stage, rid):
     """Whether one incoming message is this stage's answer for this frame."""
-    header = item[0] if item else None
+    if not item:
+        return False
+    header = item[0]
     if not isinstance(header, dict) or not rid:
+        return False
+    session_id = item[2] if len(item) > 2 else None
+    if session_id is not None and not bridge.session_frame_allowed(
+        session_id, header
+    ):
         return False
     if header.get("stage") != stage.key or header.get("rid") != rid:
         return False
@@ -166,7 +183,7 @@ def _pump_until_settled(record, stage, rid, deadline):
     can no longer arrive.
     """
     started = time.monotonic()
-    token = _client_token()
+    token = _client_token(stage.key)
     while True:
         reason = _superseded(record, stage, rid, token)
         if reason:

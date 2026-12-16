@@ -498,14 +498,11 @@ class NestedGroupPrefixTests(unittest.TestCase):
 
 
 class LateClientTests(unittest.TestCase):
-    """A request sent before a stage's client connected is re-sent when that
-    client says hello (protocol §8.8), not left waiting for the timeout. The
-    late client answers the ref with `unknown_ref`, so the engine must also
+    """A stage's request goes only to its owning session, and its hello starts
+    the exchange when the client connects late (protocol §8.8). Without an
+    owner the stage stays unbound instead of broadcasting to another client.
+    The late client answers the ref with `unknown_ref`, so the engine must also
     resend the geometry in full (protocol §4.3).
-
-    Reproduces the multi-client race: one client is connected, so the stage
-    sends; the frame is broadcast only to connected clients, so it is lost for
-    the client that is still starting.
     """
 
     @classmethod
@@ -539,7 +536,7 @@ class LateClientTests(unittest.TestCase):
         # Only the second stage's client exists; the first stage's request has
         # nobody to receive it.
         cls.fake_b = start_fake(cls.stage_b.key, cls.report_b, port=cls.port)
-        pump(seconds=5.0, until=lambda: cls.stage_a.state == "waiting")
+        pump(seconds=5.0, until=lambda: cls.stage_b.state == "ok")
         cls.fake_a = None
 
     @classmethod
@@ -550,7 +547,11 @@ class LateClientTests(unittest.TestCase):
         bpy.ops.preferences.addon_disable(module="stageloom")
 
     def test_01_request_waits_without_its_client(self):
-        self.assertEqual(self.stage_a.state, "waiting")
+        self.assertEqual(
+            self.stage_a.state,
+            "unbound",
+            "a stage with no owning session must not be sent to another client",
+        )
         self.assertEqual(report_of(self.report_a).get("responses", 0), 0)
 
     def test_02_late_client_is_answered_without_a_timeout(self):

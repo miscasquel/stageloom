@@ -112,7 +112,7 @@ def trigger_once(obj, stage, timeout=None):
 
     def outcome():
         """Where the forced request stands, or None while it is still out."""
-        if not bridge.state["clients"]:
+        if not bridge.stage_has_socket(stage.key):
             return False, "Grasshopper disconnected"
         state = stage.state
         if state == stack_mod.STATE_ERROR:

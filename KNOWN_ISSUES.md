@@ -35,18 +35,6 @@ unhandled-exception policy, Rhino may terminate.
 clear the optional bound. After a failure, correct the value and reconnect if
 publication does not recover.
 
-#### 3. Multiple Grasshopper clients are not isolated
-
-The Blender server broadcasts every frame to every connected socket and keeps
-one global document/capability state. Multiple Rhino/Grasshopper clients are
-outside the supported scope, but the server does not refuse a second client.
-Two clients can receive the same request and both answers can be applied;
-capability and document state are last-writer-wins. A late standalone error
-frame can also overwrite a successfully applied stage state.
-
-**Workaround:** connect one Grasshopper client at a time. Close other Rhino
-instances or other documents that run Stageloom before starting a session.
-
 ---
 
 ### Medium
@@ -231,7 +219,9 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 - **Clear Bake** permanently deletes the native bake and cannot be undone.
 - There is no separate Preview operator; the modifier's viewport/render toggles
   are the preview switch.
-- Multiple Grasshopper documents answering one stage key are out of scope.
+- Multiple Grasshopper documents answering one stage key are out of scope; a
+  conflicting `hello` is refused with `duplicate_stage` and the existing owner
+  is left untouched. Distinct stage keys are isolated by connection session.
 - Returning curve attributes to Blender is out of scope because the legacy
   Curve helper cannot store them.
 - SubD semi-sharp and vertex creases are not carried.
@@ -286,3 +276,11 @@ namespace and never deletes plumbing another live claimant still owns. A
 surviving stage keeps its helpers, definitions, clouds and node group intact,
 including a frozen survivor whose displayed output must remain. See
 [CHANGELOG.md](CHANGELOG.md).
+
+The multi-client isolation issue formerly listed as High issue #3 is fixed in
+the working tree: each accepted socket is a connection session with its own
+document, capabilities and claimed stage keys. Requests route only to the
+owning session, conflicting `hello` claims are refused with `duplicate_stage`
+without touching the active owner, closed-session frames are dropped, and a
+late standalone error no longer overwrites a settled applied stage. See
+[ADR 0022](docs/decisions/0022-connection-sessions-and-stage-ownership.md).

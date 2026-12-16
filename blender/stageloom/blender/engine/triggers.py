@@ -375,6 +375,15 @@ def _timer():
         if not ENGINE.stack_objects:
             ENGINE.deactivate()
             return None
+        released = bridge.take_released_stage_keys()
+        if released:
+            for obj in list(ENGINE.stack_objects):
+                record = stack_mod.stack_of(obj)
+                if record is None:
+                    continue
+                if any(stage.key in released for stage in record.stages):
+                    ENGINE.dirty.add(obj.name)
+            ENGINE.mark_hot()
         ENGINE.stats()["passes"] += 1
         ENGINE.ticking = True
         # Before anything else: a guard already up at the start of a tick cannot

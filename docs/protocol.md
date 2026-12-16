@@ -73,6 +73,7 @@ Sent once per connection, first.
 - `has_stage_in` (optional, additive) is `true` when at least one Stage In component claims the key. `false` means the stage has only a Stage Out: it is a **generator**, ignores inbound geometry and is driven entirely by its Params. A reader that does not know the field treats its absence as unknown and keeps whatever mode it has saved.
 - `has_stage_out` (optional, additive) is `true` when at least one Stage Out component claims the key. `false` means the stage is a **one-way consumer**: its Stage In still receives geometry, but nothing answers, so Blender must not wait for or apply a response. Absence means unknown; a reader keeps its saved two-way behavior. GH republishes `hello` when either presence value changes.
 - `doc` is the document's file name. It is for display only.
+- A connection's `hello` claims its `stages` keys for that connection session. Blender validates the claim set atomically: a key may have only one live owner. If any claimed key is already owned by another live session, Blender answers with `error` code `duplicate_stage` naming the key, closes the new connection, and leaves the existing owner's document, capabilities and stages unchanged. Distinct keys from multiple connections are isolated per session.
 
 ### 4.2 `schema` (GH → Blender)
 
@@ -162,7 +163,7 @@ Liveness is the WebSocket layer's keepalive (§2).
 | `bad_frame` | Header or sections inconsistent | Drop the message, log |
 | `unknown_stage` | Stage key not present in the document | Show error on the stage |
 | `unknown_ref` | `ref` for geometry GH does not hold | Blender resends `full` |
-| `duplicate_stage` | Two documents claim one key | Both stages to `error`, naming the other document |
+| `duplicate_stage` | A new connection's `hello` claims a key owned by another live connection | Refuse that `hello` naming the key, close the new connection; the existing owner and its state stay unchanged |
 | `gh_solve_failed` | The GH document raised an error during solve | Keep last good output, show the message |
 | `too_large` | Message exceeds the size limit | Reject |
 
@@ -404,13 +405,13 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 
 **Steady state.** Blender sends `request`s as the stack changes. GH sends `response`s after each solve whose output changed, and `schema` when declarations change.
 
-**Disconnect.** Blender keeps the last good output and sets stages to `disconnected`. GH retries with backoff, starting at 0.5 s and capped at 5 s. No user action is needed.
+**Disconnect.** Blender keeps the last good output and sets the closed session's stages to `disconnected`; other live sessions and the stages they own are unaffected. GH retries with backoff, starting at 0.5 s and capped at 5 s. No user action is needed.
 
 **Timeouts.** A request with no response after 30 s (configurable) sets the stage to `error` with the message "timed out". The stage retries only on the next change or on Push.
 
 **GH disabled.** A Stage In or Stage Out set to disabled reports itself in `hello` as `enabled: false`. It sends no responses and holds no geometry.
 
-**Conflicts.** Two documents that claim one stage key both receive `duplicate_stage`.
+**Conflicts.** Two connections that claim one stage key: the first live owner keeps the key, and the later `hello` is refused with `duplicate_stage` naming the key; the refused connection is closed without affecting the owner.
 
 ## 8. Versioning
 
@@ -516,3 +517,7 @@ frame without it.
 - 2026-11-18: no wire change. The version, dtype, hash-order, attribute,
   warning-code, codec-error and fixture vocabularies are now generated from
   `protocol/sections.json` into both codecs ([ADR 0021](decisions/0021-generated-protocol-tables.md)).
+- 2026-12-16: connection sessions and per-stage ownership make the existing
+  `duplicate_stage` refusal semantics explicit (§4.1, §4.6, §7): a later
+  connection claiming an owned key is refused and closed without disturbing the
+  owner. Wire v2 and frame formats are unchanged ([ADR 0022](decisions/0022-connection-sessions-and-stage-ownership.md)).

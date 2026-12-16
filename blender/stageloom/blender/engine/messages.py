@@ -38,9 +38,11 @@ def _handle_incoming():
     guard a raise in one handler aborted the pass and every message behind it
     was lost.
     """
-    for header, sections in bridge.drain_incoming():
+    for item in bridge.drain_incoming():
+        header, sections = item[0], item[1]
+        session_id = item[2] if len(item) > 2 else None
         try:
-            _handle_message(header, sections)
+            _handle_message(header, sections, session_id)
         except Exception as exc:
             try:
                 _report_message_failure(header, exc)
@@ -57,7 +59,13 @@ def _pending_at(key):
     return row.pending if row is not None else {}
 
 
-def _handle_message(header, sections):
+def _handle_message(header, sections, session_id=None):
+    if session_id is not None and not bridge.session_frame_allowed(
+        session_id, header
+    ):
+        # A closed session, or a session answering for a stage key it does not
+        # own. Direct/legacy frames carry no session id and keep old behavior.
+        return
     mtype = header.get("type")
     if mtype == "schema":
         _handle_schema(header)
@@ -66,7 +74,7 @@ def _handle_message(header, sections):
     elif mtype == "error":
         _handle_error(header)
     elif mtype == "hello":
-        _on_client_hello(header)
+        _on_client_hello(header, session_id)
 
 
 def _report_message_failure(header, exc):
@@ -142,7 +150,7 @@ def _clear_failed_response(stage_key, rid=None):
         ENGINE.mark_hot()
 
 
-def _on_client_hello(header):
+def _on_client_hello(header, session_id=None):
     """A GH client connected (or reconnected).
 
     A request sent while no client was connected is lost, and a stage left
@@ -162,7 +170,27 @@ def _on_client_hello(header):
     Stage In, but nothing answers, so the stage must not wait or apply. Absent
     fields mean an older client whose claims are unknown, and the saved modes
     stay.
+
+    With a ``session_id`` the hello belongs to one connection session: its
+    claims are registered atomically, only stages it owns (or that are still
+    unowned) are reset, and it never overwrites another session's capabilities
+    or state. The no-session call keeps the legacy all-stages reset and global
+    caps behavior used by direct tests.
     """
+    if session_id is not None:
+        was_open = bridge.session_is_open(session_id)
+        if not bridge.session_open(session_id):
+            return
+        accepted, _conflict = bridge.session_hello(
+            session_id, header, touch=False
+        )
+        if not accepted:
+            if not was_open:
+                bridge.session_close(session_id)
+            return
+        _on_session_hello(header, session_id)
+        return
+
     doc = (header or {}).get("doc") or ""
     caps = (header or {}).get("caps")
     bridge.state["caps"] = (
@@ -203,6 +231,49 @@ def _on_client_hello(header):
             row.last_frame = None
             ENGINE.verify.add((record.stack_id, stage.key))
         ENGINE.dirty.add(obj.name)
+    ENGINE.trace("client hello: %s" % (doc or "unnamed"))
+    ENGINE.mark_hot()
+
+
+def _on_session_hello(header, session_id):
+    """Apply one accepted session's hello to the stages it may claim."""
+    doc = (header or {}).get("doc") or ""
+    claims = {}
+    for entry in (header or {}).get("stages") or []:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("key")
+        if key:
+            claims[key] = entry
+    for obj in lifecycle_mod._all_stack_objects():
+        record = stack_mod.stack_of(obj)
+        if not record.stack_id:
+            record.stack_id = stack_mod.ensure_stack(obj).stack_id
+        touched = False
+        for stage in record.stages:
+            if stage.key in ENGINE.stage_conflicts:
+                continue
+            owner = bridge.stage_owner(stage.key)
+            if owner is not None and owner != session_id:
+                # Another live session owns this stage: its waiting state,
+                # modes, geometry claims and request id stay untouched.
+                continue
+            touched = True
+            entry = claims.get(stage.key)
+            if entry is not None:
+                _apply_input_mode(stage, entry)
+                _apply_output_presence(stage, entry)
+            if stage.state == stack_mod.STATE_WAITING:
+                ENGINE.forget(record.stack_id, stage.key)
+                _set_state(stage, stack_mod.STATE_IDLE)
+            _set(stage, "rid", "")
+            _set(stage, "geom_hash", "")
+            row = ENGINE.runtime(record.stack_id, stage.key)
+            row.sent = None
+            row.last_frame = None
+            ENGINE.verify.add((record.stack_id, stage.key))
+        if touched:
+            ENGINE.dirty.add(obj.name)
     ENGINE.trace("client hello: %s" % (doc or "unnamed"))
     ENGINE.mark_hot()
 
@@ -468,10 +539,11 @@ def _handle_error(header):
     geometry the last request named. Everything else is reported on the stages it
     names so a protocol mismatch is not silent.
 
-    An error with a `rid` belongs to exactly that request: a late one must not
-    cancel the newer request the stage is now waiting on. Without a rid the
-    message cannot be attributed, so it never consumes a pending wait; it only
-    surfaces the error when there is no wait that could be the newer one.
+    Only an error that correlates to an actually outstanding request acts on a
+    stage: it must carry a `rid` that is still in that stage's pending map. A
+    stale rid, a no-rid frame, or an error arriving after the answer already
+    settled the stage is a diagnostic only — it must never turn a settled
+    `ok` stage into `error`, clear its applied state, or trigger a resend.
     """
     code = header.get("code")
     message = header.get("message") or code or "protocol error"
@@ -487,20 +559,16 @@ def _handle_error(header):
         matched = False
         for obj, record, stage in lifecycle_mod._stage_views(header.get("stage")):
             matched = True
-            key = (record.stack_id, stage.key)
-            pending = _pending_at(key)
-            if rid:
-                if not _request_is_current(record, stage, rid):
-                    ENGINE.trace(
-                        "%s: ignored a stale unknown_ref" % stage.key
-                    )
-                    continue
-            elif pending:
-                # No rid: this could answer a request that has already been
-                # superseded. A full resend forgets the pending map, which
-                # would cancel the newer request.
+            if not rid:
+                # No rid cannot prove it answers the request in flight; a full
+                # resend would also forget a newer pending request.
                 ENGINE.trace(
                     "%s: ignored an uncorrelated unknown_ref" % stage.key
+                )
+                continue
+            if not _request_is_current(record, stage, rid):
+                ENGINE.trace(
+                    "%s: ignored a stale unknown_ref" % stage.key
                 )
                 continue
             _resend_in_full(obj, record, stage, "unknown_ref")
@@ -516,29 +584,26 @@ def _handle_error(header):
         # here would ask a component that just failed, in a loop; the next
         # change or Push retries (protocol §7).
         key = (record.stack_id, stage.key)
-        pending = _pending_at(key)
-        if rid:
-            if not _request_is_current(record, stage, rid):
-                ENGINE.trace("%s: ignored a stale protocol error" % stage.key)
-                continue
-            if rid in pending:
-                _answer_pending(record, stage, rid)
-            ENGINE.clear_pull(*key)
-        elif pending:
+        if not rid:
             ENGINE.trace(
                 "%s: ignored an uncorrelated protocol error" % stage.key
             )
             continue
+        if not _request_is_current(record, stage, rid):
+            ENGINE.trace("%s: ignored a stale protocol error" % stage.key)
+            continue
+        _answer_pending(record, stage, rid)
+        ENGINE.clear_pull(*key)
         _set(stage, "error", "%s: %s" % (code, message))
         _set_state(stage, stack_mod.STATE_ERROR)
 
 
 def _request_is_current(record, stage, rid):
-    """Whether ``rid`` names the request this stage is waiting on now."""
+    """Whether ``rid`` names an outstanding request this stage is waiting on."""
     if not rid:
         return False
     pending = _pending_at((record.stack_id, stage.key))
-    return rid in pending or rid == stage.rid
+    return rid in pending
 
 
 def _resend_in_full(obj, record, stage, reason):

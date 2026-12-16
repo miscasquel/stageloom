@@ -442,6 +442,24 @@ def _decode_sections(header, body):
     return sections
 
 
+def decode_header(frame):
+    """Decode only one frame's JSON header without reading its sections.
+
+    Returns the validated header dict. Raises the same codec errors as
+    :func:`decode_frame`; the payload is left unread, so routing checks pay
+    only for the header bytes.
+    """
+    try:
+        view = memoryview(frame).cast("B")
+    except (TypeError, ValueError) as exc:
+        raise HeaderError(
+            "bad_frame", "frame must be bytes-like, not %s: %s"
+            % (type(frame).__name__, exc)
+        )
+    header, _body = _decode_header(view)
+    return header
+
+
 def decode_frame(frame):
     """Decode one frame. Returns ``(header, sections)``.
 

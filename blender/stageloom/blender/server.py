@@ -43,11 +43,14 @@ def _load_websockets():
 websockets, serve, IMPORT_ERROR = _load_websockets()
 
 
-async def _refuse(ws, code, message):
+async def _refuse(ws, code, message, stage=None):
     """Answer an unusable frame with a protocol `error` frame (§4.6). Never
     raises into the read loop: a peer that cannot be told can only be dropped."""
+    header = {"type": "error", "code": code, "message": message}
+    if stage is not None:
+        header["stage"] = stage
     try:
-        await ws.send(codec.encode_frame({"type": "error", "code": code, "message": message}))
+        await ws.send(codec.encode_frame(header))
     except Exception:
         pass
 
@@ -61,6 +64,8 @@ class GhServer(object):
         self._port = None
         self._send_queue = None  # asyncio.Queue, created on the loop
         self._clients = []  # live sockets; only touched on the loop thread
+        self._sockets = {}  # session id -> live socket; loop thread only
+        self._next_session_id = 0
 
     # ------------------------------------------------------------------ start
     def start(self, port):
@@ -107,6 +112,7 @@ class GhServer(object):
         self._thread = None
         self._loop = None
         self._stop_event = None
+        bridge.close_all_sessions()
         bridge.set_listening(False)
         bridge.set_disconnected("server stopped")
 
@@ -124,16 +130,22 @@ class GhServer(object):
     def send(self, frame):
         """Queue a frame from the main thread, returning whether it was queued.
 
-        The observation of ``_clients`` and the enqueue happen in one callback
-        on the loop thread: ``_clients`` is owned there, so a disconnect cannot
-        land between the check and the put. The caller records the request as
-        sent only when this returns True; a False leaves the stage free to ask
-        again instead of waiting out a timeout for a frame nobody carried.
+        The frame is routed only to the session that owns its header's stage
+        key; an unowned stage has no live peer and returns False. The ownership
+        observation and the enqueue happen in one callback on the loop thread,
+        so a hello or disconnect cannot land between the check and the put. The
+        caller records the request as sent only when this returns True; a False
+        leaves the stage free to ask again instead of waiting out a timeout for
+        a frame nobody carried.
         """
-        if not bridge.state["clients"]:
-            # Fast negative only: a stale positive is resolved by the atomic
-            # decision below, and this avoids a loop round trip when there is
-            # provably no socket to carry a frame.
+        try:
+            header = codec.decode_header(frame)
+        except codec.CodecError:
+            return False
+        stage_key = header.get("stage")
+        if not isinstance(stage_key, str) or not stage_key:
+            return False
+        if bridge.stage_owner(stage_key) is None:
             return False
         loop = self._loop
         if loop is None:
@@ -145,11 +157,19 @@ class GhServer(object):
             # saying the send failed.
             if not decision.set_running_or_notify_cancel():
                 return
-            if not self._clients or self._send_queue is None:
+            sid = bridge.stage_owner(stage_key)
+            ws = self._sockets.get(sid) if sid is not None else None
+            if (
+                sid is None
+                or ws is None
+                or self._send_queue is None
+                or not bridge.session_is_open(sid)
+                or not bridge.session_owns(sid, stage_key)
+            ):
                 decision.set_result(False)
                 return
             try:
-                self._send_queue.put_nowait(frame)
+                self._send_queue.put_nowait((sid, stage_key, frame))
             except Exception as exc:  # pragma: no cover - loop teardown
                 decision.set_exception(exc)
             else:
@@ -180,12 +200,14 @@ class GhServer(object):
         except Exception as exc:  # pragma: no cover - surfaced in the UI
             bridge.state["error"] = "server error: %r" % (exc,)
         finally:
-            bridge.set_listening(False)
-            bridge.set_disconnected("server stopped")
             # A stop that timed out can leave this thread finishing after a
             # restart already installed the next loop. Only clear our own.
             if self._loop is loop:
+                bridge.close_all_sessions()
                 self._loop = None
+                self._sockets.clear()
+            bridge.set_listening(False)
+            bridge.set_disconnected("server stopped")
             if self._stop_event is stop_event:
                 self._stop_event = None
             loop.close()
@@ -225,16 +247,23 @@ class GhServer(object):
 
     async def _sender(self):
         while True:
-            frame = await self._send_queue.get()
-            for ws in list(self._clients):
-                try:
-                    await ws.send(frame)
-                except Exception:
-                    pass
+            sid, stage_key, frame = await self._send_queue.get()
+            ws = self._sockets.get(sid)
+            if ws is None:
+                continue
+            if not bridge.session_is_open(sid) or not bridge.session_owns(sid, stage_key):
+                continue
+            try:
+                await ws.send(frame)
+            except Exception:
+                pass
 
     async def _on_connect(self, ws):
+        self._next_session_id += 1
+        sid = self._next_session_id
         self._clients.append(ws)
-        bridge.set_clients(len(self._clients))
+        self._sockets[sid] = ws
+        bridge.session_open(sid)
         try:
             async for message in ws:
                 if isinstance(message, str):
@@ -252,8 +281,27 @@ class GhServer(object):
                         break
                     continue
                 if header.get("type") == "hello":
-                    bridge.set_connected(header.get("doc", ""))
-                bridge.post_incoming(header, sections)
+                    accepted, conflict = bridge.session_hello(sid, header)
+                    if not accepted:
+                        if conflict is not None:
+                            message = (
+                                "stage key %r is already claimed by another live "
+                                "connection" % (conflict,)
+                            )
+                            prefs.log(
+                                "[stageloom] duplicate stage key %r refused from a "
+                                "second connection" % (conflict,),
+                                flush=True,
+                            )
+                            await _refuse(
+                                ws, "duplicate_stage", message, stage=conflict
+                            )
+                        try:
+                            await ws.close()
+                        except Exception:
+                            pass
+                        break
+                bridge.post_incoming(header, sections, sid)
         except Exception as exc:
             # An abrupt disconnect is normal (GH closed, Blender quit); a handler
             # bug is not. Only the latter deserves a traceback in the log.
@@ -276,7 +324,8 @@ class GhServer(object):
                 self._clients.remove(ws)
             except ValueError:
                 pass
-            bridge.set_clients(len(self._clients))
+            self._sockets.pop(sid, None)
+            bridge.session_close(sid)
             if not self._clients:
                 bridge.set_disconnected("client disconnected")
 
