@@ -399,6 +399,29 @@ def _forget_prefix(obj, stage_key):
         ENGINE.prefix_memo.pop((obj.as_pointer(), stage_key), None)
 
 
+def _key_shared_on_object(obj, stage_key, exclude=None):
+    """Whether another live stage record on ``obj`` still claims ``stage_key``.
+
+    Parameter properties live on the object under ``gh/<stage_key>/...``, so a
+    same-object duplicate shares values with its survivor even though other
+    objects have their own copy. ``exclude`` is the stage being retired or
+    resolved, whose own claim does not count.
+    """
+    if not stage_key:
+        return False
+    record = stack_mod.stack_of(obj)
+    if record is None:
+        return False
+    excluded = exclude.as_pointer() if exclude is not None else None
+    for other in record.stages:
+        if other.key != stage_key:
+            continue
+        if excluded is not None and other.as_pointer() == excluded:
+            continue
+        return True
+    return False
+
+
 def _split_stage(obj, stage, new_key=None):
     """Give one stage its own key and parameter namespace.
 
@@ -420,7 +443,12 @@ def _split_stage(obj, stage, new_key=None):
         new_key = stack_mod.new_stage_key(stage.label or old_key)
     _forget_prefix(obj, old_key)
     _forget_prefix(obj, new_key)
-    props.move_stage_params(obj, old_key, new_key)
+    if _key_shared_on_object(obj, old_key, exclude=stage):
+        # A same-object duplicate survivor still owns the old parameter
+        # namespace; copy the values instead of renaming them away from it.
+        props.copy_stage_params(obj, old_key, new_key)
+    else:
+        props.move_stage_params(obj, old_key, new_key)
     stage.key = new_key
     for entry in stage.params:
         entry.stage_key = new_key
@@ -441,9 +469,31 @@ def _split_stage(obj, stage, new_key=None):
     return new_key
 
 
-def _remove_stage_plumbing(obj, keys):
-    """Remove this object's helpers and block definitions under ``keys``."""
+def _ensure_survivor_group(obj, stage_key):
+    """Keep a survivor's existing group intact; rebuild only when needed.
+
+    The group normally already reads this object's helper datablocks, including
+    any definition parts and nested placement clouds. Rebuilding it just because
+    a claimant was split or resolved would drop that wiring, so call
+    :func:`nodes.ensure_group` only when the group is missing or no longer
+    references the survivor's base helpers.
+    """
+    group = bpy.data.node_groups.get(nodes.group_name(stage_key))
+    if nodes.group_reads_stage_helpers(group, obj, stage_key):
+        return group
+    return nodes.ensure_group(obj, stage_key)
+
+
+def _remove_stage_plumbing(obj, keys, exclude=None):
+    """Remove this object's helpers and definitions under owned ``keys``.
+
+    A namespace another live stage record still claims is left alone. The
+    caller passes ``exclude`` (the stage being split or resolved) so that its
+    own claim does not count as another claimant.
+    """
     for key in keys:
+        if helpers.namespace_claimed_elsewhere(obj, key, exclude=exclude):
+            continue
         helpers.remove_helper(obj, key)
         for index in list(helpers.definition_collections(obj, key)):
             helpers.remove_definition(obj, key, index)
@@ -456,7 +506,7 @@ def _split_duplicate_stages(obj, record):
     key with a proven owner and a new claimant is a runtime duplication: the
     new claimant gets a new key here, before it can send. A conflicted or
     unproven key is never split; it waits for the user's resolution. The shared
-    group is rebuilt for its owner before the copy's old helpers are removed:
+    group is kept wired for its owner before the copy's old helpers are removed:
     the last pass may have pointed it at this object's helpers.
     Returns True when something split.
     """
@@ -496,11 +546,12 @@ def _split_duplicate_stages(obj, record):
     for stage, owner in splits:
         old_key = stage.key
         _split_stage(obj, stage)
-        nodes.ensure_group(owner, old_key)
+        _ensure_survivor_group(owner, old_key)
         # A reused object name can find helpers left behind by an earlier
         # incarnation of the copy; an unbound stage must start empty, not show
-        # that output until Grasshopper answers.
-        _remove_stage_plumbing(obj, (old_key, stage.key))
+        # that output until Grasshopper answers. The ownership guard leaves the
+        # owner's namespace alone even if the stack id was shared.
+        _remove_stage_plumbing(obj, (old_key, stage.key), exclude=stage)
         ENGINE.trace("%s: split stage %s -> %s" % (obj.name, old_key, stage.key))
     _reindex_object(obj)
     obj.update_tag()
@@ -525,10 +576,10 @@ def resolve_duplicate_key(obj, record, stage):
         if other is obj or any(other is seen for seen in others):
             continue
         others.append(other)
-    # The old key stays with its other claimant(s); rebuild their group before
-    # this object's old helpers go away, exactly like a runtime split.
+    # The old key stays with its other claimant(s); keep their group wired to
+    # the shared plumbing, rebuilding only if it is missing or broken.
     for other in others:
-        nodes.ensure_group(other, old_key)
+        _ensure_survivor_group(other, old_key)
     if any(
         name.startswith(stack_mod.stage_prefix(old_key)) for name in obj.keys()
     ):
@@ -537,9 +588,11 @@ def resolve_duplicate_key(obj, record, stage):
     while new_key == old_key or ENGINE.stage_claims.get(new_key, 0):
         new_key = stack_mod.new_stage_key(stage.label or old_key)
     _split_stage(obj, stage, new_key)
-    # A reused object name can find helpers left behind by an earlier
-    # incarnation; the resolved stage must start empty, not show that output.
-    _remove_stage_plumbing(obj, (old_key, new_key))
+    # The old key belongs to the survivors; only the fresh new-key namespace
+    # is this stage's to clear. A reused object name can find helpers left
+    # behind by an earlier incarnation; the resolved stage must start empty,
+    # not show that output until Grasshopper answers.
+    _remove_stage_plumbing(obj, (new_key,), exclude=stage)
     _reindex_object(obj)
     ENGINE.trace(
         "%s: resolved duplicate stage key %s -> %s" % (obj.name, old_key, new_key)
@@ -653,16 +706,23 @@ def _drop_removed_stages(obj, record):
                     )
                     _no_send(record, stage, "ambiguous modifier name")
                 continue
-        key = (record.stack_id, stage.key)
-        ENGINE.discard_runtime(*key)
-        ENGINE.verify.discard(key)
-        ENGINE.playback_reports.pop(stage.key, None)
-        _forget_prefix(obj, stage.key)
-        helpers.remove_helper(obj, stage.key)
-        for definition in list(helpers.definition_collections(obj, stage.key)):
-            helpers.remove_definition(obj, stage.key, definition)
-        stack_mod.clear_stage_params(obj, stage.key)
-        nodes.remove_orphan_group(stage.key)
+        shared_namespace = helpers.namespace_claimed_elsewhere(
+            obj, stage.key, exclude=stage
+        )
+        shared_params = _key_shared_on_object(obj, stage.key, exclude=stage)
+        if not shared_namespace:
+            key = (record.stack_id, stage.key)
+            ENGINE.discard_runtime(*key)
+            ENGINE.verify.discard(key)
+            ENGINE.playback_reports.pop(stage.key, None)
+        if not shared_params:
+            _forget_prefix(obj, stage.key)
+            stack_mod.clear_stage_params(obj, stage.key)
+        if not shared_namespace:
+            helpers.remove_helper(obj, stage.key)
+            for definition in list(helpers.definition_collections(obj, stage.key)):
+                helpers.remove_definition(obj, stage.key, definition)
+            nodes.remove_orphan_group(stage.key)
         record.stages.remove(index)
         removed = True
     if removed:

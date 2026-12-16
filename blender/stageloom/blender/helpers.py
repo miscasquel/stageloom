@@ -218,6 +218,37 @@ def _live_records():
             yield obj, record
 
 
+def namespace_claimed_elsewhere(stack_obj, stage_key, exclude=None):
+    """Whether another live stage record claims this plumbing namespace.
+
+    A stage's helpers, definitions and row clouds live under
+    ``(record.stack_id, stage_key)``. Duplicated stack data shares the stack id
+    and key across objects, and one object can hold duplicate stage records
+    with the same key; either way the namespace still has an owner. Destructive
+    callers pass the stage being retired or resolved as ``exclude`` so that
+    its own claim does not count as another claimant. The stack id is read from
+    the record, never through :func:`identity`, which would mint an id for an
+    uninitialised stack.
+    """
+    if not stage_key:
+        return False
+    record = stack_mod.stack_of(stack_obj)
+    if record is None or not record.stack_id:
+        return False
+    stack_id = record.stack_id
+    excluded = exclude.as_pointer() if exclude is not None else None
+    for _obj, other_record in _live_records():
+        if other_record.stack_id != stack_id:
+            continue
+        for other in other_record.stages:
+            if other.key != stage_key:
+                continue
+            if excluded is not None and other.as_pointer() == excluded:
+                continue
+            return True
+    return False
+
+
 def _migrate_identity_names():
     """Move object-name-based plumbing to the stable stack-id identity.
 
@@ -629,7 +660,9 @@ def remove_helper(stack_obj, stage_key):
 
     One owner for the stage's namespace, so removing a stage (or dropping a
     duplicate's old key) cannot leave a part, collection or cloud behind. The
-    identity is the stack id, never the object name.
+    identity is the stack id, never the object name. Callers acting on a
+    possibly shared namespace check :func:`namespace_claimed_elsewhere` first;
+    this low-level removal stays unconditional.
     """
     for kind in KINDS:
         helper = helper_for(stack_obj, stage_key, kind)

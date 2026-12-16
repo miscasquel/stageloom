@@ -62,3 +62,13 @@ detected.
   vanished original, legacy load conflicts, same-object conflicts, the resolve
   operator, no sends/applies for a conflicted key, and a normal save/reload with
   distinct keys.
+
+## Amendment (2026-12-16)
+
+Destructive plumbing cleanup now follows namespace ownership: a
+`(stack_id, stage_key)` namespace is removed only when no other live stage
+record claims it. Resolving a loaded duplicate retires only the resolved
+stage's fresh new-key namespace and never deletes the old-key helpers,
+definitions, row clouds or node group still owned by a survivor, including a
+frozen survivor whose displayed output must stay intact. The resolution bullet
+above is superseded accordingly.

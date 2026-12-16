@@ -81,6 +81,13 @@ def duplicate_object(obj, name):
     return copy
 
 
+def _add_triangle(mesh):
+    mesh.from_pydata(
+        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)]
+    )
+    mesh.update()
+
+
 def _group_objects(group):
     """The Object Info datablocks a stage group reads."""
     if group is None:
@@ -460,7 +467,8 @@ class StrictConflictTests(unittest.TestCase):
 
     def test_04_the_panel_operator_resolves_one_stage_per_key(self):
         old_key = self.key
-        # Leave plumbing behind so the resolution has something stale to remove.
+        # Shared plumbing exists under the old key; resolution must leave it
+        # with the survivor rather than deleting the namespace.
         self.helpers.ensure_helpers(self.copy, old_key)
         self.nodes.ensure_group(self.copy, old_key)
 
@@ -491,12 +499,28 @@ class StrictConflictTests(unittest.TestCase):
         self.assertAlmostEqual(float(self.copy[new_scale]), 2.5, places=5)
         self.assertEqual(self.copy_stage.params[0].stage_key, new_key)
 
-        for key in (old_key, new_key):
-            for kind in self.helpers.KINDS:
-                self.assertIsNone(self.helpers.helper_for(self.copy, key, kind))
-            self.assertEqual(self.helpers.definition_collections(self.copy, key), {})
+        # The old key is shared by both loaded-duplicate claimants: the chair
+        # keeps its helpers and only the fresh new-key namespace is empty.
+        survivor_helpers = {}
+        for kind in self.helpers.KINDS:
+            helper = self.helpers.helper_for(self.chair, old_key, kind)
+            self.assertIsNotNone(helper)
+            self.assertIs(
+                self.helpers.helper_for(self.copy, old_key, kind),
+                helper,
+                "resolution removed the survivor's shared %s helper" % kind,
+            )
+            survivor_helpers[kind] = helper
+            self.assertIsNone(self.helpers.helper_for(self.copy, new_key, kind))
+        self.assertEqual(self.helpers.definition_collections(self.chair, old_key), {})
+        self.assertEqual(self.helpers.definition_collections(self.copy, new_key), {})
+        self.assertEqual(
+            self.nodes.modifier_of(self.chair, self.chair_stage).node_group.name,
+            self.nodes.group_name(old_key),
+        )
 
-        # The next pass repairs the group under the new key.
+        # The next pass repairs the group under the new key without touching the
+        # survivor's plumbing.
         ENGINE.dirty.clear()
         engine_lifecycle._process_object(self.copy)
         modifier = self.nodes.modifier_of(self.copy, self.copy_stage)
@@ -506,6 +530,205 @@ class StrictConflictTests(unittest.TestCase):
             self.copy_stage.state,
             (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
         )
+        self.assertIs(
+            self.helpers.helper_for(self.chair, old_key, "mesh"),
+            survivor_helpers["mesh"],
+        )
+        self.assertIs(
+            self.nodes.modifier_of(self.chair, self.chair_stage).node_group,
+            bpy.data.node_groups.get(self.nodes.group_name(old_key)),
+        )
+
+    def test_05_removing_one_claimants_modifier_keeps_the_shared_namespace(self):
+        mesh_helper = self.helpers.helper_for(self.chair, self.key, "mesh")
+        _add_triangle(mesh_helper.data)
+        _collection, parts = self.helpers.ensure_definition_parts(
+            self.chair, self.key, 0, 1
+        )
+        _add_triangle(parts[0]["mesh"].data)
+        instance = self.helpers.ensure_instance_cloud(self.chair, self.key, 0)
+        instance.data.resize(1)
+        nested = self.helpers.ensure_nested_cloud(self.chair, self.key, 0)
+        nested.data.resize(1)
+        group = self.nodes.ensure_group(self.chair, self.key)
+        modifier = self.nodes.modifier_of(self.copy, self.copy_stage)
+        self.assertIsNotNone(modifier)
+        self.copy.modifiers.remove(modifier)
+
+        removed = engine_lifecycle._drop_removed_stages(
+            self.copy, self.copy.gh_stack
+        )
+
+        self.assertTrue(removed)
+        self.assertEqual(len(self.copy.gh_stack.stages), 0)
+        self.assertEqual(self.chair_stage.key, self.key)
+        self.assertNotIn(self.key, ENGINE.stage_conflicts)
+        self.assertIs(ENGINE.stage_owners[self.key], self.chair)
+        self.assertIs(self.helpers.helper_for(self.chair, self.key, "mesh"), mesh_helper)
+        self.assertEqual(len(mesh_helper.data.vertices), 3)
+        self.assertIn(0, self.helpers.definition_collections(self.chair, self.key))
+        self.assertEqual(len(parts[0]["mesh"].data.vertices), 3)
+        self.assertIs(self.helpers.instance_clouds(self.chair, self.key)[0], instance)
+        self.assertEqual(len(instance.data.points), 1)
+        self.assertIs(self.helpers.nested_clouds(self.chair, self.key)[0], nested)
+        self.assertEqual(len(nested.data.points), 1)
+        self.assertIs(bpy.data.node_groups.get(self.nodes.group_name(self.key)), group)
+        self.assertIn(mesh_helper.name, _group_objects(group))
+
+
+class LoadedDuplicateResolutionTests(unittest.TestCase):
+    """Resolving a loaded duplicate must not destroy the survivor's plumbing."""
+
+    def setUp(self):
+        self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
+        self.chair, self.chair_stage = make_stack("Chair", "Chair")
+        self.old_key = self.chair_stage.key
+        self.old_scale = self.stack_mod.param_prop_name(
+            self.old_key, PARAMS[0]["id"]
+        )
+        self.chair[self.old_scale] = 2.5
+        self.plumbing = self._populate(self.chair, self.old_key)
+        self.group = self.nodes.ensure_group(
+            self.chair, self.old_key, nested_rows={0: [(1, None)]}
+        )
+        self.group_objects = _group_objects(self.group)
+        self.copy = duplicate_object(self.chair, "AChair")
+        self.copy_stage = self.copy.gh_stack.stages[0]
+        engine_triggers._on_load()
+        self.chair_stage.frozen = True
+        engine_lifecycle.freeze(self.chair, self.chair_stage)
+
+    def tearDown(self):
+        bpy.ops.preferences.addon_disable(module="stageloom")
+
+    def _populate(self, obj, key):
+        h = self.helpers
+        base = h.ensure_helpers(obj, key)
+        _add_triangle(base["mesh"].data)
+        spline = base["curves"].data.splines.new("POLY")
+        spline.points.add(1)
+        base["points"].data.resize(2)
+        base["points"].data.points.update()
+        _coll0, parts0 = h.ensure_definition_parts(obj, key, 0, 2)
+        _coll1, parts1 = h.ensure_definition_parts(obj, key, 1, 1)
+        for part in parts0 + parts1:
+            _add_triangle(part["mesh"].data)
+        instance = h.ensure_instance_cloud(obj, key, 0)
+        instance.data.resize(2)
+        nested = h.ensure_nested_cloud(obj, key, 0)
+        nested.data.resize(1)
+        return {
+            "base": base,
+            "parts0": parts0,
+            "parts1": parts1,
+            "instance": instance,
+            "nested": nested,
+        }
+
+    def _assert_plumbing_intact(self, old_key):
+        base = self.plumbing["base"]
+        for kind in self.helpers.KINDS:
+            self.assertIs(
+                self.helpers.helper_for(self.chair, old_key, kind),
+                base[kind],
+                "survivor %s helper was deleted or recreated" % kind,
+            )
+        self.assertEqual(len(base["mesh"].data.vertices), 3)
+        self.assertEqual(len(base["curves"].data.splines), 1)
+        self.assertEqual(len(base["points"].data.points), 2)
+        self.assertEqual(
+            set(self.helpers.definition_collections(self.chair, old_key)), {0, 1}
+        )
+        self.assertEqual(
+            self.helpers.definition_parts_count(self.chair, old_key, 0), 2
+        )
+        self.assertEqual(
+            self.helpers.definition_parts_count(self.chair, old_key, 1), 1
+        )
+        for part in self.plumbing["parts0"] + self.plumbing["parts1"]:
+            mesh_obj = part["mesh"]
+            self.assertIs(bpy.data.objects.get(mesh_obj.name), mesh_obj)
+            self.assertEqual(len(mesh_obj.data.vertices), 3)
+        self.assertIs(
+            self.helpers.instance_clouds(self.chair, old_key).get(0),
+            self.plumbing["instance"],
+        )
+        self.assertEqual(len(self.plumbing["instance"].data.points), 2)
+        self.assertIs(
+            self.helpers.nested_clouds(self.chair, old_key).get(0),
+            self.plumbing["nested"],
+        )
+        self.assertEqual(len(self.plumbing["nested"].data.points), 1)
+        group = bpy.data.node_groups.get(self.nodes.group_name(old_key))
+        self.assertIs(group, self.group)
+        self.assertEqual(_group_objects(group), self.group_objects)
+        self.assertIs(
+            self.nodes.modifier_of(self.chair, self.chair_stage).node_group, group
+        )
+
+    def test_01_resolving_one_claimant_keeps_the_frozen_survivors_output(self):
+        old_key = self.old_key
+        base_names = {
+            self.helpers.helper_name(self.chair, old_key, kind)
+            for kind in self.helpers.KINDS
+        }
+        self.assertTrue(base_names <= self.group_objects)
+        self.assertIn(self.plumbing["instance"].name, self.group_objects)
+        self.assertIn(self.plumbing["nested"].name, self.group_objects)
+        self._assert_plumbing_intact(old_key)
+
+        bpy.context.view_layer.objects.active = self.copy
+        self.copy.select_set(True)
+        result = bpy.ops.stageloom.resolve_duplicate_key(index=0)
+
+        self.assertEqual(result, {"FINISHED"})
+        new_key = self.copy_stage.key
+        self.assertNotEqual(new_key, old_key)
+        self.assertEqual(self.chair_stage.key, old_key)
+        self.assertNotIn(old_key, ENGINE.stage_conflicts)
+        self.assertNotIn(new_key, ENGINE.stage_conflicts)
+        self.assertIs(ENGINE.stage_owners[old_key], self.chair)
+        self.assertIs(ENGINE.stage_owners[new_key], self.copy)
+        self.assertEqual(ENGINE.stage_claims[old_key], 1)
+        self.assertTrue(self.chair_stage.frozen, "resolution unfroze the survivor")
+        self.assertEqual(self.chair_stage.state, self.stack_mod.STATE_FROZEN)
+        self._assert_plumbing_intact(old_key)
+
+        new_scale = self.stack_mod.param_prop_name(new_key, PARAMS[0]["id"])
+        self.assertIn(self.old_scale, self.chair)
+        self.assertAlmostEqual(float(self.chair[self.old_scale]), 2.5, places=5)
+        self.assertNotIn(self.old_scale, self.copy)
+        self.assertIn(new_scale, self.copy)
+        self.assertAlmostEqual(float(self.copy[new_scale]), 2.5, places=5)
+        self.assertEqual(self.copy_stage.params[0].stage_key, new_key)
+        self.assertEqual(self.chair_stage.params[0].stage_key, old_key)
+
+        # A frozen survivor keeps its displayed output untouched and needs no
+        # request or repaired replacement after a pass.
+        sends = ENGINE.stats()["sends"]
+        engine_lifecycle._process_object(self.chair)
+        self.assertEqual(ENGINE.stats()["sends"], sends)
+        self.assertTrue(self.chair_stage.frozen)
+        self.assertEqual(self.chair_stage.state, self.stack_mod.STATE_FROZEN)
+        self.assertFalse(ENGINE.is_pending(self.chair.gh_stack.stack_id, old_key))
+        self._assert_plumbing_intact(old_key)
+
+        # The resolved stage repairs onto its own new-key group and helpers.
+        engine_lifecycle._process_object(self.copy)
+        modifier = self.nodes.modifier_of(self.copy, self.copy_stage)
+        self.assertIsNotNone(modifier)
+        self.assertIsNotNone(modifier.node_group)
+        self.assertEqual(modifier.node_group.name, self.nodes.group_name(new_key))
+        self.assertIsNot(modifier.node_group, self.group)
+        for kind in self.helpers.KINDS:
+            fresh = self.helpers.helper_for(self.copy, new_key, kind)
+            self.assertIsNotNone(fresh, "new-key %s helper missing" % kind)
+            self.assertIsNot(fresh, self.plumbing["base"][kind])
+        self.assertNotIn(
+            self.copy_stage.state,
+            (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
+        )
+        self._assert_plumbing_intact(old_key)
 
 
 class SameObjectConflictTests(unittest.TestCase):
@@ -557,6 +780,83 @@ class SameObjectConflictTests(unittest.TestCase):
         self.assertEqual(ENGINE.stage_claims[new_key], 1)
         self.assertEqual(self.stage_a.error, "")
         self.assertEqual(self.stage_b.error, "")
+
+    def test_03_same_object_resolution_keeps_the_survivors_plumbing_and_params(self):
+        mesh_helper = self.helpers.helper_for(self.obj, self.key, "mesh")
+        _add_triangle(mesh_helper.data)
+        _collection, parts = self.helpers.ensure_definition_parts(
+            self.obj, self.key, 0, 2
+        )
+        for part in parts:
+            _add_triangle(part["mesh"].data)
+        instance = self.helpers.ensure_instance_cloud(self.obj, self.key, 0)
+        instance.data.resize(1)
+        nested = self.helpers.ensure_nested_cloud(self.obj, self.key, 0)
+        nested.data.resize(1)
+        group = self.nodes.ensure_group(self.obj, self.key)
+        old_scale = self.stack_mod.param_prop_name(self.key, PARAMS[0]["id"])
+        self.obj[old_scale] = 3.0
+
+        bpy.context.view_layer.objects.active = self.obj
+        self.obj.select_set(True)
+        self.assertEqual(
+            bpy.ops.stageloom.resolve_duplicate_key(index=0), {"FINISHED"}
+        )
+        new_key = self.stage_a.key
+        new_scale = self.stack_mod.param_prop_name(new_key, PARAMS[0]["id"])
+
+        self.assertEqual(self.stage_b.key, self.key)
+        self.assertIs(
+            self.helpers.helper_for(self.obj, self.key, "mesh"), mesh_helper
+        )
+        self.assertEqual(len(mesh_helper.data.vertices), 3)
+        self.assertEqual(len(parts[0]["mesh"].data.vertices), 3)
+        self.assertIs(self.helpers.instance_clouds(self.obj, self.key)[0], instance)
+        self.assertIs(self.helpers.nested_clouds(self.obj, self.key)[0], nested)
+        self.assertIs(bpy.data.node_groups.get(self.nodes.group_name(self.key)), group)
+        self.assertIn(mesh_helper.name, _group_objects(group))
+        # The survivor still owns the old parameter namespace; the resolved
+        # stage copied its value to the fresh key instead of moving it away.
+        self.assertIn(old_scale, self.obj)
+        self.assertAlmostEqual(float(self.obj[old_scale]), 3.0, places=5)
+        self.assertIn(new_scale, self.obj)
+        self.assertAlmostEqual(float(self.obj[new_scale]), 3.0, places=5)
+        self.assertEqual(self.stage_a.params[0].stage_key, new_key)
+        self.assertIsNone(self.helpers.helper_for(self.obj, new_key, "mesh"))
+
+    def test_04_removing_one_same_object_claimant_keeps_the_shared_namespace(self):
+        mesh_helper = self.helpers.helper_for(self.obj, self.key, "mesh")
+        _add_triangle(mesh_helper.data)
+        _collection, parts = self.helpers.ensure_definition_parts(
+            self.obj, self.key, 0, 1
+        )
+        _add_triangle(parts[0]["mesh"].data)
+        instance = self.helpers.ensure_instance_cloud(self.obj, self.key, 0)
+        instance.data.resize(1)
+        group = self.nodes.ensure_group(self.obj, self.key)
+        old_scale = self.stack_mod.param_prop_name(self.key, PARAMS[0]["id"])
+        self.obj[old_scale] = 3.0
+        modifier = self.nodes.modifier_of(self.obj, self.stage_a)
+        self.assertIsNotNone(modifier)
+        self.obj.modifiers.remove(modifier)
+
+        removed = engine_lifecycle._drop_removed_stages(self.obj, self.obj.gh_stack)
+
+        self.assertTrue(removed)
+        self.assertEqual([stage.key for stage in self.obj.gh_stack.stages], [self.key])
+        self.assertEqual(self.obj.gh_stack.stages[0].label, "B")
+        self.assertNotIn(self.key, ENGINE.stage_conflicts)
+        self.assertIs(ENGINE.stage_owners[self.key], self.obj)
+        self.assertIs(
+            self.helpers.helper_for(self.obj, self.key, "mesh"), mesh_helper
+        )
+        self.assertEqual(len(mesh_helper.data.vertices), 3)
+        self.assertEqual(len(parts[0]["mesh"].data.vertices), 3)
+        self.assertIs(self.helpers.instance_clouds(self.obj, self.key)[0], instance)
+        self.assertIs(bpy.data.node_groups.get(self.nodes.group_name(self.key)), group)
+        self.assertIn(mesh_helper.name, _group_objects(group))
+        self.assertIn(old_scale, self.obj)
+        self.assertAlmostEqual(float(self.obj[old_scale]), 3.0, places=5)
 
 
 class NormalReloadTests(unittest.TestCase):

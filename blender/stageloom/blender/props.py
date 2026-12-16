@@ -334,6 +334,38 @@ def move_stage_params(obj, old_key, new_key):
             _rename_property(obj, name, new_prefix + name[len(old_prefix):])
 
 
+def copy_stage_params(obj, old_key, new_key):
+    """Copy one stage's parameter properties to a new key, keeping the old ones.
+
+    A same-object duplicate resolution shares the old parameter namespace with
+    the surviving stage record: renaming the properties away would steal the
+    survivor's values. Copy the values and UI to the fresh key instead; the
+    survivor's properties and animation stay untouched.
+    """
+    old_prefix = stack_mod.stage_prefix(old_key)
+    new_prefix = stack_mod.stage_prefix(new_key)
+    for name in list(obj.keys()):
+        if not name.startswith(old_prefix):
+            continue
+        target = new_prefix + name[len(old_prefix):]
+        if target in obj:
+            continue
+        value = obj[name]
+        if hasattr(value, "to_list"):
+            value = value.to_list()
+        settings = None
+        try:
+            settings = obj.id_properties_ui(name).as_dict()
+        except (KeyError, TypeError):
+            pass
+        obj[target] = value
+        if settings:
+            try:
+                obj.id_properties_ui(target).update(**settings)
+            except (TypeError, ValueError):
+                pass
+
+
 def _rename_property(obj, old_name, new_name):
     """Rename one custom property, keeping its value, UI settings and animation."""
     if old_name not in obj or old_name == new_name:

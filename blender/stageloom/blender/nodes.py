@@ -367,6 +367,28 @@ def _group_matches(group, helpers_map, definitions, signature="", nested_rows=No
     return referenced == expected
 
 
+def group_reads_stage_helpers(group, stack_obj, stage_key):
+    """Whether ``group`` references every base helper object of a stage.
+
+    Definition prototypes and row clouds are not inspected here; this is the
+    minimal "is the existing survivor group still wired to its helpers" check.
+    """
+    if group is None:
+        return False
+    referenced = {
+        node.inputs["Object"].default_value
+        for node in group.nodes
+        if node.bl_idname == "GeometryNodeObjectInfo"
+        and node.inputs["Object"].default_value is not None
+    }
+    return all(
+        helper is not None and helper in referenced
+        for helper in (
+            helpers.helper_for(stack_obj, stage_key, kind) for kind in helpers.KINDS
+        )
+    )
+
+
 def ensure_modifier(stack_obj, stage):
     """The GN modifier on the stack object for one stage, inserted after the
     active modifier, or after the last GH stage when there is no active one.

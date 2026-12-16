@@ -35,17 +35,6 @@ unhandled-exception policy, Rhino may terminate.
 clear the optional bound. After a failure, correct the value and reconnect if
 publication does not recover.
 
-#### 2. Resolving a loaded duplicate can delete another stage's output
-
-Loaded duplicates share a stack identity. Resolving one claimant removes
-plumbing under the old key, which can delete helpers and definition data still
-used by the other claimant. If the surviving stage is frozen, its displayed
-output can stay empty because it will not request a replacement.
-
-**Workaround:** before resolving a duplicate, save the file, unfreeze every
-affected stage, and keep a baked copy if the output matters. Resolve only after
-the surviving stages can run live again, then Pull or let them re-answer.
-
 #### 3. Multiple Grasshopper clients are not isolated
 
 The Blender server broadcasts every frame to every connected socket and keeps
@@ -289,6 +278,11 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
-application, bake-token release, and the large instance/crease write path. The
-open duplicate-resolution issue above is a separate loaded-conflict case. See
+application, bake-token release, and the large instance/crease write path.
+
+The loaded-duplicate conflict formerly listed as High issue #2 is fixed in the
+working tree: resolving one claimant now cleans only its fresh new-key
+namespace and never deletes plumbing another live claimant still owns. A
+surviving stage keeps its helpers, definitions, clouds and node group intact,
+including a frozen survivor whose displayed output must remain. See
 [CHANGELOG.md](CHANGELOG.md).
