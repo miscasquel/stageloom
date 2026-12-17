@@ -551,6 +551,9 @@ namespace Stageloom.Core
             // side does not treat as an index, which would split the hashers.
             for (int i = 0; i < token.Length; i++)
                 if (token[i] < '0' || token[i] > '9') return false;
+            // Canonical decimal token: no leading zeros (protocol §5.2/§6.1),
+            // so non-canonical spellings are never normalized onto another name.
+            if (token.Length > 1 && token[0] == '0') return false;
             return int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out value);
         }
 

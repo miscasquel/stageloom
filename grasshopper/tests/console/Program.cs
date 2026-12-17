@@ -634,6 +634,29 @@ namespace Stageloom.Tests.Console
                     "idef.10.0.mesh.verts", "idef.2.1.mesh.verts",
                     "idef.2.0.mesh.verts",
                 }));
+            CheckNames(problems, "non-canonical definition token is preserved",
+                new string[] { "idef.0.mesh.verts", "idef.00.mesh.verts" },
+                FrameCodec.OrderedNames(new string[]
+                {
+                    "idef.00.mesh.verts", "idef.0.mesh.verts",
+                }));
+            CheckNames(problems, "non-canonical part token is preserved",
+                new string[] { "idef.0.1.mesh.verts", "idef.0.01.mesh.verts" },
+                FrameCodec.OrderedNames(new string[]
+                {
+                    "idef.0.01.mesh.verts", "idef.0.1.mesh.verts",
+                }));
+
+            string canonicalHash = FrameCodec.GeometryHash(new Section[]
+            {
+                new Section("idef.0.mesh.verts", "f32", new byte[] { 1, 2 }),
+            });
+            string nonCanonicalHash = FrameCodec.GeometryHash(new Section[]
+            {
+                new Section("idef.00.mesh.verts", "f32", new byte[] { 1, 2 }),
+            });
+            if (canonicalHash == nonCanonicalHash)
+                problems.Add("non-canonical definition section hashed as canonical");
 
             string a = FrameCodec.GeometryHash(new Section[]
             {

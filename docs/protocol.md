@@ -410,6 +410,12 @@ Blender → GH instance builder), not by the generic section codec:
 
 - `definitions` is an array of objects; `name` is a string and `parts`, when
   present, is a JSON integer `>= 1` (a boolean is not an integer).
+- Definition and part indices in section names are canonical decimal tokens:
+  ASCII digits, `0` or a non-zero-leading decimal, within the signed 32-bit
+  range. A leading zero such as `idef.00.*` or `idef.0.01.*` is malformed, not
+  an alias for the canonical index; Blender rejects the frame as a `bad_frame`
+  before any geometry is applied, and Grasshopper rejects the definition when
+  planning instances instead of normalizing the token.
 - Every `idef.<i>.*` section has `i < len(definitions)`; every part fragment
   `p` is an integer with `p < parts`. A section name that does not parse is
   rejected rather than skipped.
@@ -460,8 +466,11 @@ section order. Within a definition:
 `inst.ref_def` / `inst.transforms` hash in the §5-order after the top-level
 geometry sections. Attribute sections (`attr.<j>.*`, or `idef.<i>.<p>.attr.<j>.*`
 inside a part) follow the known geometry groups of their scope, sorted by name,
-which is their index order. Definition and part indices are decimal ASCII and
-compared numerically. The `definitions` header list is hashed as one extra entry
+which is their index order. Definition and part indices are canonical decimal
+ASCII tokens (`0` or non-zero-leading digits, signed 32-bit range) and compared
+numerically. A non-canonical token such as `00` or `01` is not an index and is
+never normalized onto the canonical section name; the name is preserved as an
+unknown name in the hash order. The `definitions` header list is hashed as one extra entry
 named `definitions`, canonical JSON, for the same reason as the attribute
 descriptors: a rename alone must not look like the same request. `parts` is part of that
 canonical JSON, so re-cutting the same geometry into a different number of

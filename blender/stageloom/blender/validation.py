@@ -21,6 +21,7 @@ import math
 from ..core._protocol_tables import DTYPE_FORMATS as DTYPE_FORMATS
 from ..core._protocol_tables import NUMPY_DTYPES as NUMPY_DTYPES
 from ..core._protocol_tables import WIRE_TYPES as WIRE_TYPES
+from ..core.hashing import parse_index_token
 
 
 class ValidationError(Exception):
@@ -209,19 +210,32 @@ def split_definition_name(name):
     """``(index, part, rest)`` for an ``idef.`` section, else ``(None, None, name)``.
 
     Mirrors the apply-side splitter: ``idef.<i>.mesh.verts`` has part None and
-    ``idef.<i>.<p>.mesh.verts`` has the integer part.  A malformed token returns
-    the base tuple so callers can tell it is not a base name it recognizes.
+    ``idef.<i>.<p>.mesh.verts`` has the integer part.  A malformed or
+    non-canonical token returns the base tuple so callers reject it instead of
+    guessing a namespace.  Definition and part indices use the one canonical
+    decimal grammar (ASCII digits, no leading zero except ``0``, signed 32-bit
+    range) shared with the hashing helpers and C#.
     """
     if not isinstance(name, str) or not name.startswith("idef."):
         return None, None, name
     parts = name.split(".", 2)
-    if len(parts) != 3 or not parts[1].isascii() or not parts[1].isdigit():
+    if len(parts) != 3:
         return None, None, name
-    index = int(parts[1])
+    index = parse_index_token(parts[1])
+    if index is None:
+        return None, None, name
     rest = parts[2]
     head, separator, inner = rest.partition(".")
-    if separator and inner and head.isascii() and head.isdigit():
-        return index, int(head), inner
+    if not head or not ("a" <= head[0] <= "z"):
+        # The component after the definition index is either a definition-
+        # level group head (lowercase ASCII letters) or a part index.  A
+        # digit/punctuation head must be a canonical part token followed by
+        # the part's lowercase section fragment.
+        part = parse_index_token(head)
+        if (part is None or not separator or not inner
+                or not ("a" <= inner[0] <= "z")):
+            return None, None, name
+        return index, part, inner
     return index, None, rest
 
 
@@ -601,15 +615,17 @@ def validate_header_sections(header, sections):
         if not isinstance(entry, dict):
             continue
         name = entry.get("name")
-        expected = section_dtype(name)
-        if expected is None:
-            continue
         relative = name
         if isinstance(name, str) and name.startswith("idef."):
             index, _part, rest = split_definition_name(name)
             if index is None:
-                continue
+                raise ValidationError(
+                    "section %r does not parse as a definition section" % (name,)
+                )
             relative = rest
+        expected = section_dtype(name)
+        if expected is None:
+            continue
         # Row pairs are all-or-nothing by design: a wrong dtype is reported
         # and drops every row (validate_row_pair), not a frame-wide error.
         if isinstance(relative, str) and relative.startswith("inst."):

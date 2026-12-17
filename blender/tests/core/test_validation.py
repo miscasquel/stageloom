@@ -265,6 +265,64 @@ class GeometryValidationTests(unittest.TestCase):
             validation.validate_sections(sections)
         self.assertIn("idef.0.mesh.face_counts must be u32", str(ctx.exception))
 
+    def test_definition_name_parser_uses_canonical_decimal_tokens(self):
+        self.assertEqual(
+            validation.split_definition_name("idef.0.mesh.verts"),
+            (0, None, "mesh.verts"),
+        )
+        self.assertEqual(
+            validation.split_definition_name("idef.10.mesh.verts"),
+            (10, None, "mesh.verts"),
+        )
+        self.assertEqual(
+            validation.split_definition_name("idef.0.0.mesh.verts"),
+            (0, 0, "mesh.verts"),
+        )
+        self.assertEqual(
+            validation.split_definition_name("idef.10.20.crv.points"),
+            (10, 20, "crv.points"),
+        )
+        self.assertEqual(
+            validation.split_definition_name("mesh.verts"),
+            (None, None, "mesh.verts"),
+        )
+
+    def test_noncanonical_definition_name_tokens_are_rejected(self):
+        for name in (
+            "idef.00.mesh.verts",
+            "idef.01.mesh.verts",
+            "idef.0.00.mesh.verts",
+            "idef.0.01.mesh.verts",
+            "idef.00.0.mesh.verts",
+            "idef.2147483648.mesh.verts",
+            "idef.0.\u0661.mesh.verts",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    validation.split_definition_name(name), (None, None, name)
+                )
+
+        for prefix in ("idef.00.", "idef.01.", "idef.0.00.", "idef.0.01."):
+            with self.subTest(prefix=prefix):
+                sections = {
+                    prefix + "mesh.verts": typed_values(
+                        "f32", [0, 0, 0, 1, 0, 0, 0, 1, 0]
+                    ),
+                    prefix + "mesh.face_counts": typed_values("u32", [3]),
+                    prefix + "mesh.face_indices": typed_values("u32", [0, 1, 2]),
+                }
+                with self.assertRaises(validation.ValidationError) as ctx:
+                    validation.validate_sections(sections)
+                self.assertIn(
+                    "does not parse as a definition section", str(ctx.exception)
+                )
+
+    def test_header_rejects_noncanonical_definition_section_names(self):
+        header = {"sections": [{"name": "idef.00.mesh.verts", "dtype": "f32"}]}
+        with self.assertRaises(validation.ValidationError) as ctx:
+            validation.validate_header_sections(header, {})
+        self.assertIn("does not parse as a definition section", str(ctx.exception))
+
     def test_duplicate_section_names_in_a_triple_list_are_rejected(self):
         verts = typed_values("f32", [0, 0, 0])
         with self.assertRaises(validation.ValidationError) as ctx:

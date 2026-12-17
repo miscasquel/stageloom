@@ -31,10 +31,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 - **The active CORNER colour attribute is folded to per-vertex colours.** The
   last loop for each vertex wins. This is documented and tested; use a named
   generic attribute if per-corner variation is required.
-- **A namespaced section with a leading-zero definition index is accepted by
-  Blender's definition parser but normalized by the hashing helpers.** Hash
-  lookup can then miss the canonical name, and C# rejects the non-canonical
-  token when planning instances. Avoid hand-authored `idef.00.*` names.
 
 ---
 
@@ -96,6 +92,19 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The leading-zero definition namespace issue formerly listed as Low issue is
+fixed in the working tree: `idef.` definition and part indices now use one
+canonical decimal grammar (ASCII digits, no leading zero except `0`, signed
+32-bit range) across Blender's validation/apply parser and the hashing
+helpers. Non-canonical tokens such as `idef.00.*` or `idef.0.01.*` are rejected
+as `bad_frame` before any mutation instead of being accepted or normalized, and
+the hash order preserves distinct non-canonical names instead of collapsing
+them onto a canonical key. C# already rejected non-canonical tokens when
+planning instances and its hash order now matches. See
+[docs/protocol.md](docs/protocol.md) §5.2 and §6.1,
+`blender/tests/core/test_validation.py`, `blender/tests/core/test_core.py` and
+`blender/tests/headless/test_semantic_validation.py`.
 
 The response-application atomicity issue formerly listed as Medium issue #14
 is fixed in the working tree: every response is fully planned and validated

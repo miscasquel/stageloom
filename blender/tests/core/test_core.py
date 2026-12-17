@@ -259,6 +259,54 @@ class GeometryHashTests(unittest.TestCase):
         )
         self.assertEqual(a, b)
 
+    def test_canonical_index_tokens_include_zero_and_multi_digit(self):
+        self.assertEqual(hashing._parse_index("0"), 0)
+        self.assertEqual(hashing._parse_index("10"), 10)
+        self.assertEqual(hashing._parse_index("2147483647"), 2147483647)
+        names = hashing.ordered_names(
+            ["idef.10.mesh.verts", "idef.0.mesh.verts", "mesh.verts"]
+        )
+        self.assertEqual(
+            names,
+            ["mesh.verts", "idef.0.mesh.verts", "idef.10.mesh.verts"],
+        )
+
+    def test_noncanonical_index_tokens_are_not_parsed_or_normalized(self):
+        for token in ("00", "01", "000", "2147483648", "", "1a", "\u0661"):
+            with self.subTest(token=token):
+                self.assertIsNone(hashing._parse_index(token))
+
+        names = hashing.ordered_names(
+            [
+                "idef.0.mesh.verts",
+                "idef.00.mesh.verts",
+                "idef.0.1.mesh.verts",
+                "idef.0.01.mesh.verts",
+            ]
+        )
+        self.assertEqual(
+            names,
+            [
+                "idef.0.1.mesh.verts",
+                "idef.0.mesh.verts",
+                "idef.0.01.mesh.verts",
+                "idef.00.mesh.verts",
+            ],
+        )
+
+    def test_geometry_hash_preserves_noncanonical_definition_names(self):
+        canonical = hashing.geometry_hash({"idef.0.mesh.verts": b"ab"})
+        noncanonical = hashing.geometry_hash({"idef.00.mesh.verts": b"ab"})
+        self.assertNotEqual(canonical, noncanonical)
+        both = hashing.geometry_hash(
+            {
+                "idef.0.mesh.verts": b"ab",
+                "idef.00.mesh.verts": b"ab",
+            }
+        )
+        self.assertNotEqual(both, canonical)
+        self.assertNotEqual(both, noncanonical)
+
     def test_output_hash_uses_header_order(self):
         a = hashing.output_hash([("mesh.verts", b"ab"), ("crv.counts", b"cd")])
         b = hashing.output_hash([("crv.counts", b"cd"), ("mesh.verts", b"ab")])

@@ -30,22 +30,31 @@ def _update_section(digest, name, raw):
     digest.update(raw)
 
 
-# Definition and part indices are decimal integers. C# parses them with
-# int.TryParse(NumberStyles.None, InvariantCulture); matching that here keeps
-# the two hashers on one grammar. A token outside this range is not an index.
+# Definition and part indices are canonical decimal integers: ASCII digits,
+# no leading zero unless the token is "0", and within the signed 32-bit range
+# C# accepts with int.TryParse(NumberStyles.None, InvariantCulture). One
+# grammar is shared with Blender's validation/apply parser and the C# hasher.
 _MAX_INDEX = 2**31 - 1
 
 
-def _parse_index(token):
-    """The int a decimal index token names, or None.
+def parse_index_token(token):
+    """The int a canonical decimal index token names, or None.
 
     ASCII digits only: ``str.isdigit`` also accepts non-ASCII digits that the
     C# parser does not, which would give the two sides different hash orders.
+    Leading zeros (``00``, ``01``) are non-canonical and not an index, so two
+    spellings are never normalized onto the same section name.
     """
-    if not token or not token.isascii() or not token.isdigit():
+    if (not isinstance(token, str) or not token or not token.isascii()
+            or not token.isdigit()):
+        return None
+    if len(token) > 1 and token[0] == "0":
         return None
     value = int(token)
     return value if value <= _MAX_INDEX else None
+
+
+_parse_index = parse_index_token
 
 
 def _split_part(rest):

@@ -260,6 +260,33 @@ class SemanticValidationTests(unittest.TestCase):
         self.assertIsNone(mesh.attributes.get("bad"))
         self.assertIsNotNone(mesh.attributes.get("good"))
 
+    def test_noncanonical_definition_names_are_rejected_before_any_mutation(self):
+        obj, stage = self._stage()
+        engine_apply._apply(obj, stage, self._quad(), None)
+        before = self._snapshot(obj, stage)
+
+        cases = (
+            ("definition index 00", [{"name": "Bad"}], self._quad("idef.00.")),
+            ("definition index 01", [{"name": "Bad"}], self._quad("idef.01.")),
+            (
+                "part index 00",
+                [{"name": "Bad", "parts": 2}],
+                self._quad("idef.0.00."),
+            ),
+        )
+        for label, definitions, sections in cases:
+            with self.subTest(case=label):
+                with self.assertRaises(geometry_io.GeometryIOError) as ctx:
+                    engine_apply._apply(obj, stage, sections, None, definitions)
+                self.assertEqual(ctx.exception.code, "bad_frame")
+                self.assertIn(
+                    "does not parse as a definition section", str(ctx.exception)
+                )
+                self.assertEqual(self._snapshot(obj, stage), before)
+                self.assertEqual(helpers.definition_collections(obj, stage.key), {})
+                self.assertEqual(helpers.instance_clouds(obj, stage.key), {})
+                self.assertEqual(helpers.nested_clouds(obj, stage.key), {})
+
     def test_definition_target_mismatch_still_rejects_before_mutation(self):
         obj, stage = self._stage()
         sections = self._quad("idef.0.0.")
