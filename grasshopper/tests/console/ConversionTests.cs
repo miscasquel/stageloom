@@ -16,6 +16,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using Stageloom.Core;
 using Rhino.Geometry;
 
@@ -45,6 +46,7 @@ namespace Stageloom.Tests.Console
                 CheckNativeNgonFallback();
                 CheckNativeCurveRoundTrip();
                 CheckNativeUnrepresentableCurve();
+                CheckNativePointCloudColors();
             }
             else
             {
@@ -725,16 +727,112 @@ namespace Stageloom.Tests.Console
             Check("points: an empty cloud emits no sections", empty.Count == 0,
                 "sections " + empty.Count);
 
+            var colors = new[]
+            {
+                Color.FromArgb(255, 10, 20, 30),
+                Color.FromArgb(128, 200, 100, 50),
+            };
+            List<Section> colored = Conversion.SectionsFromPoints(points, 2.0, colors);
+            DecodedFrame coloredFrame = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), colored);
+            Section colorSection = coloredFrame.Find("pts.colors");
+            Check("points: native colours are encoded as RGBA u8",
+                colorSection != null && colorSection.Dtype == "u8"
+                && colorSection.Raw.Length == points.Count * 4
+                && colorSection.Raw[0] == 10 && colorSection.Raw[1] == 20
+                && colorSection.Raw[2] == 30 && colorSection.Raw[3] == 255
+                && colorSection.Raw[4] == 200 && colorSection.Raw[5] == 100
+                && colorSection.Raw[6] == 50 && colorSection.Raw[7] == 128,
+                colorSection == null ? "no colors" : colorSection.Raw.Length + " bytes");
+
             Dictionary<string, object> counts;
             List<Section> geometry = Conversion.SectionsFromGeometry(
                 new List<Mesh>(), new List<Curve>(), points, new List<SubD>(),
                 new List<Brep>(), 2.0, new List<WireWarning>(), out counts);
-            Section geometryRadii = DecodedFrame.FromSections(
-                new Dictionary<string, object>(), geometry).Find("pts.radii");
+            DecodedFrame geometryFrame = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), geometry);
+            Section geometryRadii = geometryFrame.Find("pts.radii");
             Check("points: Stage Out geometry includes explicit radii",
                 geometryRadii != null && geometryRadii.ToFloats().Length == points.Count
+                && geometryFrame.Find("pts.colors") == null
                 && (long)counts["points"] == points.Count,
                 geometryRadii == null ? "no radii" : geometryRadii.ToFloats().Length + " radii");
+
+            var batch = new Conversion.PointBatch();
+            batch.Add(new Point3d(1, 0, 0));
+            batch.Add(new Point3d(2, 0, 0), colors[0]);
+            batch.Add(new Point3d(3, 0, 0));
+            List<Section> mixed = Conversion.SectionsFromGeometry(
+                new List<Mesh>(), new List<Curve>(), batch, new List<SubD>(),
+                new List<Brep>(), 1.0, new List<WireWarning>(), out counts);
+            Section mixedColors = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), mixed).Find("pts.colors");
+            Check("points: mixed coloured and uncoloured points fill opaque white",
+                mixedColors != null && mixedColors.Dtype == "u8"
+                && mixedColors.Raw.Length == 12
+                && mixedColors.Raw[0] == 255 && mixedColors.Raw[1] == 255
+                && mixedColors.Raw[2] == 255 && mixedColors.Raw[3] == 255
+                && mixedColors.Raw[4] == 10 && mixedColors.Raw[5] == 20
+                && mixedColors.Raw[6] == 30 && mixedColors.Raw[7] == 255
+                && mixedColors.Raw[8] == 255 && mixedColors.Raw[9] == 255
+                && mixedColors.Raw[10] == 255 && mixedColors.Raw[11] == 255
+                && (long)counts["points"] == 3,
+                mixedColors == null ? "no colors"
+                    : mixedColors.Raw.Length + " bytes, " + counts["points"] + " points");
+        }
+
+        private static void CheckNativePointCloudColors()
+        {
+            var sections = new List<Section>
+            {
+                Section.Floats("pts.positions", new float[] { 1, 2, 3, 4, 5, 6 }),
+                Section.Floats("pts.radii", new float[] { 0.01f, 0.01f }),
+                Section.Bytes("pts.colors", new byte[]
+                {
+                    10, 20, 30, 255, 200, 100, 50, 128,
+                }),
+            };
+            PointCloud cloud = Conversion.PointCloudFromSections(
+                DecodedFrame.FromSections(new Dictionary<string, object>(), sections), 2.0);
+            Check("native points: colours arrive on the point cloud",
+                cloud != null && cloud.Count == 2 && cloud.ContainsColors,
+                cloud == null ? "null cloud"
+                    : cloud.Count + " points, colors " + cloud.ContainsColors);
+            if (cloud == null) return;
+
+            var batch = new Conversion.PointBatch();
+            batch.Add(cloud);
+            List<Section> encoded = batch.Sections(2.0);
+            DecodedFrame frame = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), encoded);
+            Section positions = frame.Find("pts.positions");
+            Section colors = frame.Find("pts.colors");
+            Check("native points: positions and colours round-trip from the point cloud",
+                positions != null && colors != null
+                && sameFloats(positions.ToFloats(), new float[] { 1, 2, 3, 4, 5, 6 })
+                && colors.Raw.Length == 8
+                && colors.Raw[0] == 10 && colors.Raw[1] == 20
+                && colors.Raw[2] == 30 && colors.Raw[3] == 255
+                && colors.Raw[4] == 200 && colors.Raw[5] == 100
+                && colors.Raw[6] == 50 && colors.Raw[7] == 128,
+                positions == null ? "no positions"
+                    : colors == null ? "no colors"
+                    : colors.Raw.Length + " color bytes");
+
+            var plainSections = new List<Section>
+            {
+                Section.Floats("pts.positions", new float[] { 1, 2, 3 }),
+                Section.Floats("pts.radii", new float[] { 0.01f }),
+            };
+            PointCloud plain = Conversion.PointCloudFromSections(
+                DecodedFrame.FromSections(new Dictionary<string, object>(), plainSections), 1.0);
+            var plainBatch = new Conversion.PointBatch();
+            plainBatch.Add(plain);
+            Check("native points: an uncoloured cloud emits no pts.colors",
+                plain != null && !plain.ContainsColors
+                && DecodedFrame.FromSections(new Dictionary<string, object>(),
+                    plainBatch.Sections(1.0)).Find("pts.colors") == null,
+                plain == null ? "null cloud" : "colors " + plain.ContainsColors);
         }
 
         // ------------------------------------------------- optional native half

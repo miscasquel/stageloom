@@ -219,6 +219,12 @@ Rules:
   for every non-empty point cloud, including all-zero radii, so authored zero
   radii stay explicit. A sender without a native radius channel (Rhino's
   `PointCloud`) emits the `0.01` default explicitly.
+- `pts.colors` is the native point-colour channel, one RGBA entry per point in
+  the same u8 sRGB mapping as `mesh.colors`. A sender merges coloured point
+  clouds and uncoloured points into one `pts` group by giving uncoloured points
+  opaque white (`255,255,255,255`), so every point has one colour entry. Native
+  point colours travel only through `pts.colors`, never as a duplicate generic
+  `pts` attribute; other named point attributes still use §5.1.
 - `subd.colors` does not exist in v2.
 - `i32` is the signed 32-bit dtype, four bytes per element. It exists for Blender's signed `INT` attribute type.
 
@@ -535,3 +541,8 @@ frame without it.
   cloud, including all-zero radii; absent `pts.radii` still means the legacy
   default radius `0.01` on receive (§5). Wire v2 and frame formats are
   unchanged.
+- 2026-12-17: no wire change. Grasshopper Stage Out emits a point cloud's native
+  colours as `pts.colors` (including inside block definitions), matching
+  Blender's native point-colour channel; uncoloured points merged with coloured
+  clouds use opaque white, and generic `pts` attributes still travel through
+  `attr.*` without duplicating the native channel (§5).

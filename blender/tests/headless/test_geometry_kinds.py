@@ -44,6 +44,15 @@ def by_name(sections):
     return {name: values for name, dtype, values in sections}
 
 
+def _linear_to_srgb(values):
+    linear = np.clip(np.asarray(values, dtype=np.float32), 0.0, 1.0)
+    return np.where(
+        linear <= 0.0031308,
+        linear * 12.92,
+        1.055 * np.power(linear, 1.0 / 2.4) - 0.055,
+    )
+
+
 def circle_bezier_net(radius=1.0, segments=8):
     """A circle as a closed cubic Bezier net (co0, hr0, hl1, co1, ...)."""
     k = (4.0 / 3.0) * math.tan(math.pi / (2 * segments)) * radius
@@ -485,6 +494,98 @@ class PointRoundTripTests(unittest.TestCase):
         self.assertTrue(sections)
         geometry_io.sections_to_points(obj.data, [])
         self.assertEqual(len(obj.data.points), 0)
+
+    def test_native_point_colors_round_trip(self):
+        obj = new_pointcloud_object("pts-colors", [(0, 0, 0), (1, 2, 3)], [0.1, 0.2])
+        cloud = obj.data
+        raw = np.asarray([[10, 20, 30, 255], [200, 100, 50, 128]], dtype=np.uint8)
+        attr = cloud.color_attributes.new("Paint", "BYTE_COLOR", "POINT")
+        attr.data.foreach_set("color_srgb", raw.reshape(-1).astype(np.float32) / 255.0)
+
+        sections = geometry_io.points_to_sections(cloud)
+        by = by_name(sections)
+        self.assertIn("pts.colors", by)
+        np.testing.assert_array_equal(by["pts.colors"], raw)
+
+        target = bpy.data.pointclouds.new("pts-colors-dst")
+        geometry_io.sections_to_points(target, sections)
+        col = target.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
+        self.assertIsNotNone(col)
+        self.assertEqual(col.domain, "POINT")
+        self.assertEqual(col.data_type, "BYTE_COLOR")
+        np.testing.assert_array_equal(
+            geometry_io.read_point_colors(target), raw
+        )
+        floats = np.empty(len(target.points) * 4, dtype=np.float32)
+        col.data.foreach_get("color_srgb", floats)
+        back = np.clip(
+            np.rint(floats * 255.0), 0.0, 255.0
+        ).astype(np.uint8).reshape(-1, 4)
+        np.testing.assert_array_equal(back, raw)
+
+    def test_float_point_colors_read_as_srgb(self):
+        obj = new_pointcloud_object("pts-float-colors", [(0, 0, 0), (1, 0, 0)])
+        linear = np.asarray(
+            [[0.5, 0.5, 0.5, 0.5], [1.0, 0.25, 0.75, 1.0]], dtype=np.float32
+        )
+        attr = obj.data.color_attributes.new("FCol", "FLOAT_COLOR", "POINT")
+        attr.data.foreach_set("color", linear.reshape(-1))
+
+        by = by_name(geometry_io.points_to_sections(obj.data))
+        self.assertIn("pts.colors", by)
+        expected_rgb = np.clip(
+            np.rint(_linear_to_srgb(linear[:, :3]) * 255.0), 0.0, 255.0
+        ).astype(np.uint8)
+        expected_alpha = np.rint(linear[:, 3] * 255.0).astype(np.uint8)
+        got = by["pts.colors"]
+        self.assertLessEqual(
+            int(np.max(np.abs(got[:, :3].astype(np.int16) - expected_rgb.astype(np.int16)))),
+            1,
+        )
+        np.testing.assert_array_equal(got[:, 3], expected_alpha)
+
+    def test_active_point_color_is_not_a_generic_attribute(self):
+        obj = new_pointcloud_object("pts-attrs", [(0, 0, 0), (1, 0, 0)])
+        cloud = obj.data
+        native = cloud.color_attributes.new("Paint", "BYTE_COLOR", "POINT")
+        native.data.foreach_set(
+            "color_srgb", np.asarray([1, 0, 0, 1, 0, 0, 1, 1], dtype=np.float32)
+        )
+        load = cloud.attributes.new("load", "FLOAT", "POINT")
+        load.data.foreach_set("value", np.asarray([0.5, 1.5], dtype=np.float32))
+        glow = cloud.attributes.new("glow", "FLOAT_COLOR", "POINT")
+        glow.data.foreach_set(
+            "color", np.asarray([0.5, 0.25, 0.1, 1.0] * 2, dtype=np.float32)
+        )
+
+        sections, descriptors = geometry_io.object_to_sections(obj)
+        by = by_name(sections)
+        np.testing.assert_array_equal(
+            by["pts.colors"],
+            np.asarray([[255, 0, 0, 255], [0, 0, 255, 255]], dtype=np.uint8),
+        )
+        names = [descriptor["name"] for descriptor in descriptors]
+        self.assertNotIn("Paint", names)
+        self.assertIn("load", names)
+        self.assertIn("glow", names)
+
+    def test_stage_point_color_wins_over_an_existing_color_attribute(self):
+        cloud = bpy.data.pointclouds.new("pts-stage-color")
+        cloud.resize(2)
+        cloud.points.foreach_set(
+            "co", np.asarray([0, 0, 0, 1, 0, 0], dtype=np.float32)
+        )
+        cloud.points.update()
+        tint = cloud.color_attributes.new("tint", "BYTE_COLOR", "POINT")
+        tint.data.foreach_set(
+            "color_srgb", np.zeros(8, dtype=np.float32)
+        )
+        raw = np.asarray([[10, 20, 30, 255], [40, 50, 60, 128]], dtype=np.uint8)
+
+        geometry_io.write_point_colors(cloud, raw)
+        np.testing.assert_array_equal(geometry_io.read_point_colors(cloud), raw)
+        _sections, descriptors = geometry_io.points_attributes(cloud)
+        self.assertEqual([d["name"] for d in descriptors], ["tint"])
 
 
 class SubDRoundTripTests(unittest.TestCase):

@@ -5,10 +5,12 @@
 // GH_Polyline, GH_Rectangle and custom goos. Breps and SubDs are matched before
 // the cast chain so their lossy mesh conversion keeps its warning.
 
+using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
 using Rhino.Geometry;
+using Stageloom.Core;
 
 namespace Stageloom
 {
@@ -20,13 +22,44 @@ namespace Stageloom
         /// caller passes a list): Stage Out harvests the dictionaries from
         /// there, because a flattened point cloud otherwise loses them.
         /// Instance references go to <paramref name="instances"/> when the
-        /// caller collects them (protocol §5.2); otherwise they are ignored.</summary>
+        /// caller collects them (protocol §5.2); otherwise they are ignored.
+        /// This legacy overload keeps only the positions of point clouds.</summary>
         public static void Collect(
             IEnumerable<IGH_Goo> goos,
             List<Mesh> meshes, List<Curve> curves, List<Point3d> points,
             List<SubD> subds, List<Brep> breps, List<string> ignored,
             List<Rhino.Geometry.GeometryBase> sources = null,
             List<GH_InstanceReference> instances = null)
+        {
+            CollectCore(goos, meshes, curves,
+                delegate(Point3d point) { points.Add(point); },
+                delegate(PointCloud cloud) { points.AddRange(cloud.GetPoints()); },
+                subds, breps, ignored, sources, instances);
+        }
+
+        /// <summary>Appends each goo to the right list, keeping a point
+        /// cloud's native per-point colours with its points in the
+        /// <see cref="Conversion.PointBatch"/>.</summary>
+        public static void Collect(
+            IEnumerable<IGH_Goo> goos,
+            List<Mesh> meshes, List<Curve> curves, Conversion.PointBatch points,
+            List<SubD> subds, List<Brep> breps, List<string> ignored,
+            List<Rhino.Geometry.GeometryBase> sources = null,
+            List<GH_InstanceReference> instances = null)
+        {
+            CollectCore(goos, meshes, curves,
+                delegate(Point3d point) { points.Add(point); },
+                delegate(PointCloud cloud) { points.Add(cloud); },
+                subds, breps, ignored, sources, instances);
+        }
+
+        private static void CollectCore(
+            IEnumerable<IGH_Goo> goos,
+            List<Mesh> meshes, List<Curve> curves,
+            Action<Point3d> addPoint, Action<PointCloud> addCloud,
+            List<SubD> subds, List<Brep> breps, List<string> ignored,
+            List<Rhino.Geometry.GeometryBase> sources,
+            List<GH_InstanceReference> instances)
         {
             foreach (IGH_Goo goo in goos)
             {
@@ -81,13 +114,12 @@ namespace Stageloom
                     if (sources != null) sources.Add(subdGoo.Value);
                     continue;
                 }
-                // A point cloud is how Stage In hands points over; expand it so
-                // both representations travel the same way (the wire carries a
-                // flat point list either way).
+                // A point cloud is how Stage In hands points over; the batch
+                // keeps its native colours beside the shared point group.
                 GH_PointCloud cloudGoo = goo as GH_PointCloud;
                 if (cloudGoo != null && cloudGoo.Value != null)
                 {
-                    points.AddRange(cloudGoo.Value.GetPoints());
+                    addCloud(cloudGoo.Value);
                     if (sources != null) sources.Add(cloudGoo.Value);
                     continue;
                 }
@@ -101,7 +133,7 @@ namespace Stageloom
                 Point3d point;
                 if (goo.CastTo<Point3d>(out point))
                 {
-                    points.Add(point);
+                    addPoint(point);
                     continue;
                 }
                 // Last resort: anything that can become a mesh or a Brep

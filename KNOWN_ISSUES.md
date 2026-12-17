@@ -67,15 +67,6 @@ the refused RID.
 forcing a solve. If output looks stale after an `unknown_ref`, Push/Pull the
 stage or change an input to force a fresh full request.
 
-#### 8. Native point-cloud colours are lost on Stage Out
-
-Stage In creates a coloured point cloud, but Stage Out flattens it to bare
-points and emits only positions. Generic named attributes on the cloud still
-travel; the native colour channel does not.
-
-**Workaround:** store colour as a named generic attribute instead of relying on
-the native point colour channel when the graph returns point clouds.
-
 #### 9. Same-hash repair does not restore deleted channels
 
 A repeated response with the same output hash repairs missing geometry and the
@@ -276,3 +267,10 @@ every non-empty point cloud, including all-zero radii, and the Grasshopper
 sender states its default `0.01` explicitly because Rhino's point cloud has no
 radius channel. Blender still resets absent radii to `0.01` on receive for
 legacy peers. See [docs/protocol.md](docs/protocol.md) §5.
+
+The native point-cloud colour loss formerly listed as Medium issue #8 is fixed
+in the working tree: Grasshopper Stage Out now emits a point cloud's native
+colours as `pts.colors` on base geometry and block definitions instead of
+flattening it to bare points, generic `pts` attributes still travel through
+`attr.*`, and the native colour is not duplicated as a generic attribute. See
+[docs/protocol.md](docs/protocol.md) §5.

@@ -38,6 +38,7 @@ namespace Stageloom.Tests.Console
             CheckLabelsMatchBlender();
             CheckDefinitionAttributes();
             CheckCurveAttributes();
+            CheckPointNativeAndGenericChannels();
             CheckWireTransforms();
             CheckMalformedStringOffsets();
             CheckDescriptorValidation();
@@ -355,6 +356,32 @@ namespace Stageloom.Tests.Console
                 gotPoints1 && values is int[]
                 && string.Join(",", Array.ConvertAll((int[])values, v => v.ToString())) == "20,21",
                 gotPoints1 ? ValuesName(values) : "missing");
+        }
+
+        private static void CheckPointNativeAndGenericChannels()
+        {
+            var batch = new Conversion.PointBatch();
+            batch.Add(new Rhino.Geometry.Point3d(1, 2, 3),
+                System.Drawing.Color.FromArgb(128, 10, 20, 30));
+            var sections = new List<Section>();
+            sections.AddRange(batch.Sections(1.0));
+            var descriptors = new List<Dictionary<string, object>>();
+
+            var root = new ArchivableDictionary();
+            AttributeStore.Set(root, "load", "FLOAT", "POINT", new double[] { 1.5 });
+            AttributeStore.Collect(root, "pts", sections, descriptors);
+
+            Section colors = Find(sections, "pts.colors");
+            Check("points: native colour and generic attribute sections coexist",
+                descriptors.Count == 1
+                && (string)descriptors[0]["name"] == "load"
+                && (string)descriptors[0]["group"] == "pts"
+                && Find(sections, "attr.0.values") != null
+                && colors != null && colors.Dtype == "u8" && colors.Raw.Length == 4
+                && colors.Raw[0] == 10 && colors.Raw[1] == 20
+                && colors.Raw[2] == 30 && colors.Raw[3] == 128,
+                Describe(descriptors) + "; color "
+                + (colors == null ? "missing" : colors.Raw.Length + " bytes"));
         }
 
         private static void CheckWireTransforms()

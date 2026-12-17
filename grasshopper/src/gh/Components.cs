@@ -306,7 +306,7 @@ namespace Stageloom
                 {
                     var meshes = new List<Mesh>();
                     var curves = new List<Curve>();
-                    var points = new List<Point3d>();
+                    var points = new Conversion.PointBatch();
                     var subds = new List<SubD>();
                     var breps = new List<Brep>();
                     var ignored = new List<string>();

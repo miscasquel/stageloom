@@ -73,7 +73,7 @@ namespace Stageloom
         {
             public readonly List<Mesh> Meshes = new List<Mesh>();
             public readonly List<Curve> Curves = new List<Curve>();
-            public readonly List<Point3d> Points = new List<Point3d>();
+            public readonly Conversion.PointBatch Points = new Conversion.PointBatch();
             public readonly List<SubD> Subds = new List<SubD>();
             public readonly List<Brep> Breps = new List<Brep>();
             public readonly List<GeometryBase> Sources = new List<GeometryBase>();
@@ -82,7 +82,7 @@ namespace Stageloom
             {
                 get
                 {
-                    return HasGeometry(Meshes, Curves, Points, Subds, Breps);
+                    return Points.Count > 0 || HasGeometry(Meshes, Curves, Subds, Breps);
                 }
             }
         }
@@ -403,7 +403,7 @@ namespace Stageloom
                 new GeometryKind(typeof(SubD), true, delegate(GeometryPart part, GeometryBase geometry)
                 { part.Subds.Add((SubD)geometry); }),
                 new GeometryKind(typeof(PointCloud), true, delegate(GeometryPart part, GeometryBase geometry)
-                { part.Points.AddRange(((PointCloud)geometry).GetPoints()); }),
+                { part.Points.Add((PointCloud)geometry); }),
                 new GeometryKind(typeof(Brep), false, delegate(GeometryPart part, GeometryBase geometry)
                 { part.Breps.Add((Brep)geometry); }),
                 new GeometryKind(typeof(Curve), false, delegate(GeometryPart part, GeometryBase geometry)

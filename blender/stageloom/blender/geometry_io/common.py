@@ -55,11 +55,25 @@ def _color_bytes(attr, count):
 def _active_color(owner):
     """The active colour attribute (or the first one), or None. One source of
     truth for the native colour mapping and for the skip list of the generic
-    attribute reader, so an attribute is never sent twice."""
+    attribute reader, so an attribute is never sent twice.
+
+    Meshes expose ``color_attributes.active_color``, while point clouds in
+    Blender 5.2/5.3 expose only the generic ``active`` attribute pointer (which
+    may not name a colour channel). Prefer the stage's own channel when no
+    usable active colour is reported, then the first colour attribute."""
     attrs = owner.color_attributes
     if not attrs:
         return None
-    return attrs.active_color if attrs.active_color is not None else attrs[0]
+    if hasattr(attrs, "active_color"):
+        active = attrs.active_color
+        return active if active is not None else attrs[0]
+    active = getattr(attrs, "active", None)
+    if active is not None:
+        candidate = attrs.get(getattr(active, "name", ""))
+        if candidate is not None:
+            return candidate
+    stage = attrs.get(COLOR_ATTRIBUTE)
+    return stage if stage is not None else attrs[0]
 
 
 def write_color_attribute(owner, colors, section_name):
@@ -85,7 +99,14 @@ def write_color_attribute(owner, colors, section_name):
             "colour attribute has %d entries, sections have %d" % (len(attr.data), len(colors))
         )
     attr.data.foreach_set("color_srgb", colors.reshape(-1).astype(np.float32) / 255.0)
-    owner.color_attributes.active_color = attr
+    attrs = owner.color_attributes
+    if hasattr(attrs, "active_color"):
+        attrs.active_color = attr
+    elif hasattr(attrs, "active"):
+        try:
+            attrs.active = attr
+        except (AttributeError, TypeError, RuntimeError):
+            pass
 
 
 def sections_by_name(sections):

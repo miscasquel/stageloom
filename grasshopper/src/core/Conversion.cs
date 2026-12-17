@@ -1272,6 +1272,90 @@ namespace Stageloom.Core
 
         // --------------------------------------------------------------- points
 
+        /// <summary>Accumulates one Stage Out point group in input order.
+        /// Positions and optional native colours stay aligned: a coloured
+        /// Rhino point cloud contributes its colours, while individual points
+        /// and uncoloured clouds take opaque white when the group also carries
+        /// colours. A group with no native colours omits `pts.colors`.</summary>
+        public sealed class PointBatch
+        {
+            private static readonly Color DefaultColor = Color.FromArgb(255, 255, 255, 255);
+
+            private readonly List<Point3d> _points = new List<Point3d>();
+            private List<Color> _colors;
+
+            public int Count
+            {
+                get { return _points.Count; }
+            }
+
+            public bool HasColors
+            {
+                get { return _colors != null; }
+            }
+
+            public void Add(Point3d point)
+            {
+                _points.Add(point);
+                if (_colors != null) _colors.Add(DefaultColor);
+            }
+
+            public void Add(Point3d point, Color color)
+            {
+                EnsureColors(1);
+                _points.Add(point);
+                _colors.Add(color);
+            }
+
+            /// <summary>Append a Rhino point cloud's points and, when present,
+            /// its native per-point colours.</summary>
+            public void Add(PointCloud cloud)
+            {
+                if (cloud == null) return;
+                Point3d[] points = cloud.GetPoints();
+                if (points == null || points.Length == 0) return;
+                Color[] colors = null;
+                if (cloud.ContainsColors)
+                {
+                    Color[] stored = cloud.GetColors();
+                    if (stored != null && stored.Length == points.Length)
+                        colors = stored;
+                }
+                AddRange(points, colors);
+            }
+
+            public void AddRange(IList<Point3d> points, IList<Color> colors)
+            {
+                if (points == null || points.Count == 0) return;
+                if (colors != null && colors.Count != points.Count)
+                    throw new FrameException("bad_frame",
+                        "pts.colors has " + colors.Count + " entries for "
+                        + points.Count + " points");
+                if (colors == null)
+                {
+                    _points.AddRange(points);
+                    if (_colors != null)
+                        for (int i = 0; i < points.Count; i++) _colors.Add(DefaultColor);
+                    return;
+                }
+                EnsureColors(points.Count);
+                _points.AddRange(points);
+                _colors.AddRange(colors);
+            }
+
+            private void EnsureColors(int appending)
+            {
+                if (_colors != null) return;
+                _colors = new List<Color>(_points.Count + appending);
+                for (int i = 0; i < _points.Count; i++) _colors.Add(DefaultColor);
+            }
+
+            public List<Section> Sections(double scale)
+            {
+                return PointSections(_points, _colors, scale);
+            }
+        }
+
         /// <summary>Points from pts.* sections.</summary>
         public static List<Point3d> PointsFromSections(DecodedFrame frame, double scale)
         {
@@ -1318,8 +1402,26 @@ namespace Stageloom.Core
         /// <summary>Encode points as pts.positions and explicit pts.radii.</summary>
         public static List<Section> SectionsFromPoints(IList<Point3d> points, double scale)
         {
+            return PointSections(points, null, scale);
+        }
+
+        /// <summary>Encode points plus optional native per-point colours as
+        /// pts.positions, pts.radii and (when supplied) pts.colors.</summary>
+        public static List<Section> SectionsFromPoints(
+            IList<Point3d> points, double scale, IList<Color> colors)
+        {
+            return PointSections(points, colors, scale);
+        }
+
+        private static List<Section> PointSections(
+            IList<Point3d> points, IList<Color> colors, double scale)
+        {
             var sections = new List<Section>();
-            if (points.Count == 0) return sections;
+            if (points == null || points.Count == 0) return sections;
+            if (colors != null && colors.Count != points.Count)
+                throw new FrameException("bad_frame",
+                    "pts.colors has " + colors.Count + " entries for "
+                    + points.Count + " points");
             var positions = new float[points.Count * 3];
             for (int i = 0; i < points.Count; i++)
                 WriteWire(positions, i * 3, points[i], scale);
@@ -1327,6 +1429,19 @@ namespace Stageloom.Core
             var radii = new float[points.Count];
             for (int i = 0; i < radii.Length; i++) radii[i] = PointRadiusDefault;
             sections.Add(Section.Floats("pts.radii", radii));
+            if (colors != null)
+            {
+                var rgba = new byte[points.Count * 4];
+                for (int i = 0; i < points.Count; i++)
+                {
+                    Color color = colors[i];
+                    rgba[i * 4] = color.R;
+                    rgba[i * 4 + 1] = color.G;
+                    rgba[i * 4 + 2] = color.B;
+                    rgba[i * 4 + 3] = color.A;
+                }
+                sections.Add(Section.Bytes("pts.colors", rgba));
+            }
             return sections;
         }
 
@@ -1442,11 +1557,25 @@ namespace Stageloom.Core
             IList<Mesh> meshes, IList<Curve> curves, IList<Point3d> points, IList<SubD> subds,
             IList<Brep> breps, double scale, List<WireWarning> warnings, out Dictionary<string, object> counts)
         {
+            var pointBatch = new PointBatch();
+            if (points != null)
+                for (int i = 0; i < points.Count; i++) pointBatch.Add(points[i]);
+            return SectionsFromGeometry(meshes, curves, pointBatch, subds, breps, scale,
+                                        warnings, out counts);
+        }
+
+        /// <summary>Everything a Stage Out can receive, with points and their
+        /// native colours accumulated in input order by a
+        /// <see cref="PointBatch"/>.</summary>
+        public static List<Section> SectionsFromGeometry(
+            IList<Mesh> meshes, IList<Curve> curves, PointBatch points, IList<SubD> subds,
+            IList<Brep> breps, double scale, List<WireWarning> warnings, out Dictionary<string, object> counts)
+        {
             var batch = new GeometryBatch
             {
                 Meshes = meshes,
                 Curves = curves,
-                Points = points,
+                Points = points ?? new PointBatch(),
                 Subds = subds,
                 Breps = breps,
             };
@@ -1463,7 +1592,7 @@ namespace Stageloom.Core
         {
             public IList<Mesh> Meshes;
             public IList<Curve> Curves;
-            public IList<Point3d> Points;
+            public PointBatch Points;
             public IList<SubD> Subds;
             public IList<Brep> Breps;
             public readonly Dictionary<string, object> Counts = new Dictionary<string, object>();
@@ -1551,7 +1680,7 @@ namespace Stageloom.Core
                                          List<WireWarning> warnings, List<Section> sections)
         {
             if (batch.Points.Count > 0)
-                sections.AddRange(SectionsFromPoints(batch.Points, scale));
+                sections.AddRange(batch.Points.Sections(scale));
             batch.Counts["points"] = (long)batch.Points.Count;
         }
 
