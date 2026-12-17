@@ -21,6 +21,7 @@ from .lifecycle import (
 )
 from .messages import _handle_incoming, _handle_message, _report_message_failure
 from . import request as request_mod
+from .dependencies import topological_stage_order
 from .request import _clear_pull
 from .runtime import ENGINE, RequestWait
 from .state import _set_state
@@ -315,15 +316,29 @@ def _report_stage_failure(stage, exc):
         ENGINE.trace(message)
 
 
-def _sync_playback_frame(scene):
-    """Run one synchronous pass for the current playback frame."""
+def _sync_playback_frame(scene, scope=None):
+    """Run one synchronous pass for the current playback frame.
+
+    Every scene stack is visited, across objects in stage dependency order
+    (upstream before downstream) while each stack keeps its modifier order.
+    ``scope`` optionally names the ``(object pointer, stage key)`` nodes a bake
+    owns: a failing stage inside that set is counted in
+    ``ENGINE.bake_scope_failures``, while an unrelated scene stage still runs
+    and reports diagnostics without deciding the bake. Returns True when every
+    visited scene stage was ready.
+    """
     stacks = _scene_stacks(scene)
     if not stacks:
         return True
+    if scope is None and ENGINE.bake_sync:
+        scope = ENGINE.bake_scope
     _handle_incoming()
     _flush_playback_edits(scene)
     ENGINE.stats()["playback_frames"] += 1
-    ready = True
+
+    # Prepare every object first so stack ids are assigned, removed stages are
+    # dropped and runtime duplicates are split before the graph is ordered.
+    prepared = []
     for obj in stacks:
         record = stack_mod.stack_of(obj)
         if record is None or not record.stages:
@@ -332,30 +347,51 @@ def _sync_playback_frame(scene):
             record.stack_id = stack_mod.ensure_stack(obj).stack_id
         _drop_removed_stages(obj, record)
         _split_duplicate_stages(obj, record)
-        # One depsgraph evaluation serves every stage prefix on this object,
-        # the same batching the timer pass uses.
+        if not record.stages:
+            continue
+        prepared.append((obj, record))
+    order = topological_stage_order(
+        (obj, stage)
+        for obj, record in prepared
+        for stage in _ordered_stages(obj, record)
+    )
+    ready = True
+    current = None
+    try:
+        for obj, stage in order:
+            record = stack_mod.stack_of(obj)
+            if record is None:
+                continue
+            if obj is not current:
+                current = obj
+                # One depsgraph evaluation serves every stage prefix on this
+                # object, the same batching the timer pass uses. A topological
+                # order can return to an object after another object; rebuild
+                # that object's batch instead of reusing a stale one.
+                ENGINE.prefix_batch.clear()
+                ENGINE.prefix_batch_built = False
+                ENGINE.prefix_batching = True
+            try:
+                stage_ready = _sync_stage(obj, record, stage, _playback_deadline())
+            except Exception as exc:
+                # A raise in one stage's pass is that stage's error. It must
+                # not escape a frame handler while `_playback_sync` is armed
+                # and leave the rest of the chain unprocessed. The failed
+                # pass will not wait for anything it asked for.
+                ENGINE.forget(record.stack_id, stage.key)
+                _clear_pull((record.stack_id, stage.key))
+                _report_stage_failure(stage, exc)
+                stage_ready = False
+            if not stage_ready:
+                ready = False
+                if ENGINE.bake_sync and (
+                    scope is None or (obj.as_pointer(), stage.key) in scope
+                ):
+                    ENGINE.bake_scope_failures += 1
+    finally:
+        ENGINE.prefix_batching = False
         ENGINE.prefix_batch.clear()
         ENGINE.prefix_batch_built = False
-        ENGINE.prefix_batching = True
-        try:
-            for stage in _ordered_stages(obj, record):
-                try:
-                    stage_ready = _sync_stage(obj, record, stage, _playback_deadline())
-                except Exception as exc:
-                    # A raise in one stage's pass is that stage's error. It must
-                    # not escape a frame handler while `_playback_sync` is armed
-                    # and leave the rest of the chain unprocessed. The failed
-                    # pass will not wait for anything it asked for.
-                    ENGINE.forget(record.stack_id, stage.key)
-                    _clear_pull((record.stack_id, stage.key))
-                    _report_stage_failure(stage, exc)
-                    stage_ready = False
-                if not stage_ready:
-                    ready = False
-        finally:
-            ENGINE.prefix_batching = False
-            ENGINE.prefix_batch.clear()
-            ENGINE.prefix_batch_built = False
     if ready:
         ENGINE.stats()["playback_synced"] += 1
     return ready
@@ -408,10 +444,10 @@ def _update_bake_progress(scene):
     wm.progress_update(max(0, min(total, scene.frame_current - start + 1)))
 
 
-def _run_gate(scene):
+def _run_gate(scene, scope=None):
     """Call the gate without letting a structural failure escape the handler."""
     try:
-        _sync_playback_frame(scene)
+        _sync_playback_frame(scene, scope=scope)
     except Exception as exc:
         try:
             message = "playback gate failed: %r" % (exc,)
@@ -440,7 +476,7 @@ def _on_frame_change_sync(scene, depsgraph=None):
         if pointer is not None and ENGINE.bake_scene is not None and pointer != ENGINE.bake_scene:
             return
         _update_bake_progress(scene)
-        _run_gate(scene)
+        _run_gate(scene, ENGINE.bake_scope)
         return
     if not ENGINE.playback_sync:
         return

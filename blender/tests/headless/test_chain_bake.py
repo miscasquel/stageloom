@@ -35,8 +35,10 @@ from harness import (
 )
 from test_duplicates import enable, make_stack  # noqa: E402
 from stageloom.blender.engine.dependencies import (  # noqa: E402
+    stage_closure,
     stage_dependencies,
     stage_dependents,
+    topological_stage_order,
 )
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import lifecycle as engine_lifecycle
@@ -449,6 +451,37 @@ class DependencyTests(unittest.TestCase):
             stage_dependents(obj, stage_a),
             [],
             "a generator stage was reported as a prefix dependent",
+        )
+
+    def test_20_cross_object_dependency_order_is_topological(self):
+        # Create the consumer object before its source so the object index order
+        # is the opposite of the dependency.
+        holder = _cube("ConsumerCreatedFirst")
+        source, source_stage = make_stack("SourceCreatedSecond", "Source", params=None)
+        _read_before(holder, "ReadsSource", source)
+        holder_stage = _add_stage(holder, "Consumer")
+        self.assertLess(
+            [obj.name for obj in bpy.data.objects].index(holder.name),
+            [obj.name for obj in bpy.data.objects].index(source.name),
+            "the consumer was not created before the source object",
+        )
+
+        order = topological_stage_order(
+            [(holder, holder_stage), (source, source_stage)]
+        )
+        self._assert_stages(order, [(source, source_stage), (holder, holder_stage)])
+
+        upstream, dependents = stage_closure(holder, holder_stage)
+        self._assert_stages(upstream, [(source, source_stage)])
+        self.assertEqual(dependents, [])
+
+        chain = _cube("OrderChain")
+        stage_a = _add_stage(chain, "A")
+        chain.modifiers.active = chain.modifiers.new("MidBevel", "BEVEL")
+        stage_b = _add_stage(chain, "B")
+        self._assert_stages(
+            topological_stage_order([(chain, stage_a), (chain, stage_b)]),
+            [(chain, stage_a), (chain, stage_b)],
         )
 
 
@@ -1091,6 +1124,118 @@ class BakeFreezeTests(_BakeFixture):
             getattr(entry, "directory", ""),
             "",
             "the packed bake became a disk bake across the reload",
+        )
+
+    def test_17_bake_orders_a_consumer_before_its_source_by_dependency(self):
+        # The holder is created first; the source is created second and is
+        # referenced by a modifier above the holder stage. The bake gate must
+        # still step the source before the consumer on every frame.
+        holder = _cube("ConsumerFirst", calc_uvs=False)
+        source, source_stage = make_stack("SourceSecond", "Source", params=None)
+        self.assertLess(
+            [obj.name for obj in bpy.data.objects].index(holder.name),
+            [obj.name for obj in bpy.data.objects].index(source.name),
+            "the consumer was not created before the source object",
+        )
+        _read_before(holder, "ReadsSource", source)
+        holder_stage = _add_stage(holder, "Holder")
+
+        self._start_fake(source_stage)
+        self._start_fake(holder_stage)
+        self._wait_clients(2)
+        self._settle(source_stage, holder_stage)
+        self.assertTrue(
+            pump(
+                seconds=10.0,
+                until=lambda: any(param.param_id == SCALE for param in source_stage.params),
+            ),
+            "the fake never published the source stage's parameter",
+        )
+        keyframe_scale(source, source_stage, [1.0, 2.0, 3.0])
+        bpy.context.scene.frame_set(1)
+        modifier = self.nodes.modifier_of(holder, holder_stage)
+        self.assertIsNotNone(modifier)
+        modifier.bake_target = "PACKED"
+        self._save()
+
+        self.assertEqual(self._bake(holder, 0), {"FINISHED"})
+        self.assertTrue(holder_stage.baked, "the selected consumer was not baked")
+        self.assertTrue(source_stage.frozen, "the cross-object upstream was not frozen")
+        self.assertEqual(source_stage.frozen_by_bake, holder_stage.bake_token)
+        self._save()
+
+        baked = {
+            frame: self._frame_geometry(holder, frame)[2]
+            for frame in (1, 2, 3)
+        }
+        self.assertEqual(
+            [round(baked[frame], 3) for frame in (1, 2, 3)],
+            [1.0, 2.0, 3.0],
+            "the baked consumer did not see the source's current-frame output",
+        )
+
+    def test_18_an_unrelated_broken_stage_does_not_roll_back_the_bake(self):
+        obj, stage_a, stage_b = self._same_object_chain()
+        _unrelated, unrelated_stage = make_stack("Unrelated", "Unrelated", params=None)
+        self._start_fake(stage_a)
+        self._start_fake(stage_b)
+        self._wait_clients(2)
+        self._settle(stage_a, stage_b)
+        self._save()
+
+        self.assertEqual(self._bake(obj, 1), {"FINISHED"})
+        self.assertTrue(stage_b.baked, "the completed bake was not kept baked")
+        self.assertTrue(stage_b.frozen, "the completed bake was not frozen")
+        self.assertTrue(stage_a.frozen, "the upstream stage was not frozen")
+        self.assertEqual(stage_a.frozen_by_bake, stage_b.bake_token)
+        self.assertFalse(unrelated_stage.baked)
+        self.assertFalse(
+            unrelated_stage.frozen,
+            "the unrelated broken stage was frozen by this bake",
+        )
+        self.assertEqual(
+            ENGINE.bake_scope_failures,
+            0,
+            "an unrelated stage failure was counted against the bake closure",
+        )
+        self.assertGreater(
+            ENGINE.stats()["playback_failures"],
+            0,
+            "the unrelated stage failure was not diagnosed",
+        )
+        self.assertTrue(
+            any(
+                line.startswith("bake:")
+                and unrelated_stage.key in line
+                and "no Grasshopper document answered this stage" in line
+                for line in ENGINE.trace_lines
+            ),
+            "the unrelated failure left no diagnostic trace: %r"
+            % (list(ENGINE.trace_lines),),
+        )
+
+    def test_19_a_closure_failure_still_rolls_back_the_bake(self):
+        obj, stage_a, stage_b = self._same_object_chain()
+        _unrelated, _unrelated_stage = make_stack("Unrelated", "Unrelated", params=None)
+        # The upstream closure stage fails on the request inside the native
+        # bake; the unrelated unbound stage must not mask that failure.
+        self._start_fake(stage_a, "--fail-after", "2")
+        self._start_fake(stage_b)
+        self._wait_clients(2)
+        self._settle(stage_a, stage_b)
+        self._save()
+
+        with self.assertRaises(RuntimeError) as caught:
+            self._bake(obj, 1)
+        self.assertIn("bake failed", str(caught.exception))
+        self.assertFalse(stage_b.baked, "a closure failure left the stage baked")
+        self.assertFalse(stage_b.frozen, "a closure failure left the stage frozen")
+        self.assertEqual(stage_b.bake_token, "")
+        self.assertFalse(stage_a.frozen, "a closure failure froze an upstream stage")
+        self.assertGreater(
+            ENGINE.bake_scope_failures,
+            0,
+            "the closure stage failure was not counted against the bake",
         )
 
     def test_16_clear_bake_leaves_manual_and_unrelated_freezes_alone(self):

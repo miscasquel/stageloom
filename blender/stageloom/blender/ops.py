@@ -13,7 +13,7 @@ from bpy.props import IntProperty, StringProperty
 from . import bridge, helpers, nodes, props, stack as stack_mod
 from .engine import ENGINE
 from .engine import bake as bake_mod
-from .engine.dependencies import stage_dependencies, stage_dependents
+from .engine.dependencies import stage_closure
 from .registration import register_classes, unregister_classes
 
 STACK_TYPES = {"MESH", "CURVE", "POINTCLOUD"}
@@ -485,11 +485,11 @@ class STAGELOOM_OT_bake(EditableStageOperatorMixin, bpy.types.Operator):
             self.report({"ERROR"}, "the stage's Bake node is missing; rebuild the stage group")
             return {"CANCELLED"}
 
-        # Compute the freeze set before the bake, and refuse to start unless
-        # every upstream stage can give it a stable input. An idle stage is
-        # settled by the bake gate itself; waiting/errored/unbound stages cannot
-        # be.
-        upstream = stage_dependencies(obj, stage)
+        # Compute the freeze set and downstream closure before the bake, and
+        # refuse to start unless every upstream stage can give it a stable
+        # input. An idle stage is settled by the bake gate itself;
+        # waiting/errored/unbound stages cannot be.
+        upstream, dependents = stage_closure(obj, stage)
         blocked = []
         for candidate_obj, candidate_stage in [(obj, stage)] + upstream:
             reason = _bake_blocker(candidate_obj, candidate_stage)
@@ -532,7 +532,15 @@ class STAGELOOM_OT_bake(EditableStageOperatorMixin, bpy.types.Operator):
         # graph, do not build or inspect node groups from the per-frame apply:
         # nested Instance-on-Points chains crash Blender 5.3 if we do.
         nodes.hold_group_updates(True)
-        ENGINE.begin_bake(scene)
+        scope = {
+            (candidate_obj.as_pointer(), candidate_stage.key)
+            for candidate_obj, candidate_stage in [
+                (obj, stage),
+                *upstream,
+                *dependents,
+            ]
+        }
+        ENGINE.begin_bake(scene, scope)
         original = scene.frame_current
         context.view_layer.objects.active = obj
         obj.select_set(True)
@@ -565,10 +573,12 @@ class STAGELOOM_OT_bake(EditableStageOperatorMixin, bpy.types.Operator):
         stats = ENGINE.stats()
         if failure is None and "FINISHED" not in result:
             failure = "Blender did not finish the native bake"
-        if failure is None and stats["playback_failures"]:
+        if failure is None and ENGINE.bake_scope_failures:
             # The operator can return FINISHED after a frame the gate could not
-            # make ready; that bake is incomplete, not a success.
-            failure = "%d frame(s) did not settle" % stats["playback_failures"]
+            # make ready. Only failures in this bake's dependency closure make
+            # the bake incomplete; an unrelated scene stage's failure is
+            # diagnostic and must not roll back completed native data.
+            failure = "%d frame(s) did not settle" % ENGINE.bake_scope_failures
         if failure is not None:
             # Leave neither a baked stage nor a frozen chain behind. The native
             # bake may have written some frames before it failed; the old bake
@@ -614,7 +624,6 @@ class STAGELOOM_OT_bake(EditableStageOperatorMixin, bpy.types.Operator):
         # Only this stage was baked. Every downstream consumer is asked once,
         # in dependency order, so it sees the baked output, then frozen on its
         # one-frame answer. It never gets native bake data of its own.
-        dependents = stage_dependents(obj, stage)
         triggered, _frozen_downstream, skipped, dependent_failure = (
             _trigger_dependents(dependents, token, scene.frame_current)
         )

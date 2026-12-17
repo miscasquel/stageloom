@@ -31,6 +31,8 @@ from harness import (
     start_fake,
     stop_fake,
 )
+from test_chain_bake import _add_stage, _read_before
+
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import playback as engine_playback
 from stageloom.blender.engine import request as engine_request
@@ -311,3 +313,173 @@ class ChainPlaybackTests(unittest.TestCase):
             % (self.stage_b.state, self.stage_b.error),
         )
         self.assertEqual(self.stage_b.state, "ok", self.stage_b.error)
+
+
+class CrossObjectChainPlaybackTests(unittest.TestCase):
+    """A consumer object created before its source is still gated upstream-first."""
+
+    @classmethod
+    def setUpClass(cls):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.preferences.addon_enable(module="stageloom")
+        cls.enterClassContext(
+            isolate_data_root("stageloom-cross-object-playback-")
+        )
+        import stageloom.blender.engine as engine
+
+        cls.port = free_port()
+        if not engine.start_server(cls.port):
+            raise AssertionError("the add-on server did not start")
+        time.sleep(0.5)
+
+        # Creation order is deliberately the reverse of dependency order.
+        bpy.ops.mesh.primitive_cube_add(size=2.0, calc_uvs=False)
+        cls.holder = bpy.context.object
+        cls.holder.name = "ConsumerCreatedFirst"
+        bpy.ops.mesh.primitive_cube_add(size=2.0, calc_uvs=False)
+        cls.source = bpy.context.object
+        cls.source.name = "SourceCreatedSecond"
+        _read_before(cls.holder, "ReadsSource", cls.source)
+        cls.source_stage = _add_stage(cls.source, "Source")
+        cls.holder_stage = _add_stage(cls.holder, "Holder")
+        keyframe_scale(cls.source, cls.source_stage, [1.0, 2.0, 3.0])
+        bpy.context.scene.frame_set(1)
+
+        cls.report_source = os.path.join(
+            tempfile.gettempdir(), "fake_gh_cross_playback_source.json"
+        )
+        cls.report_holder = os.path.join(
+            tempfile.gettempdir(), "fake_gh_cross_playback_holder.json"
+        )
+        for path in (cls.report_source, cls.report_holder):
+            if os.path.exists(path):
+                os.remove(path)
+        cls.fake_source = start_fake(
+            cls.source_stage.key,
+            cls.report_source,
+            "--delay-ms",
+            "30",
+            port=cls.port,
+        )
+        cls.fake_holder = start_fake(
+            cls.holder_stage.key,
+            cls.report_holder,
+            "--delay-ms",
+            "30",
+            port=cls.port,
+        )
+        import stageloom.blender.bridge as bridge
+
+        deadline = time.time() + 10.0
+        while time.time() < deadline and bridge.state["clients"] < 2:
+            time.sleep(0.02)
+        if bridge.state["clients"] < 2:
+            raise AssertionError("the cross-object fakes never connected")
+        if not pump(seconds=15.0, until=cls.settled):
+            raise AssertionError(
+                "the cross-object chain never settled: %r"
+                % [
+                    (stage.key, stage.state, stage.error)
+                    for stage in (cls.source_stage, cls.holder_stage)
+                ]
+            )
+
+    @classmethod
+    def settled(cls):
+        return (
+            cls.source_stage.state == "ok"
+            and cls.holder_stage.state == "ok"
+            and requests_of(cls.report_source) >= 1
+            and requests_of(cls.report_holder) >= 1
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        stop_fake(cls.fake_source)
+        stop_fake(cls.fake_holder)
+        cls.fake_source = None
+        cls.fake_holder = None
+        ENGINE.playback_sync = False
+        bpy.ops.preferences.addon_disable(module="stageloom")
+
+    def setUp(self):
+        ENGINE.clear_runtimes()
+        ENGINE.verify.clear()
+        ENGINE.dirty.clear()
+        ENGINE.playback_sync = False
+        ENGINE.playback_reports.clear()
+        bpy.context.scene.sync_mode = "NONE"
+        bpy.context.scene.frame_set(1)
+        self.sends = ENGINE.stats()["sends"]
+
+    def tearDown(self):
+        ENGINE.playback_sync = False
+        ENGINE.playback_reports.clear()
+
+    def test_01_consumer_created_before_source_sees_current_frame_output(self):
+        scene = bpy.context.scene
+        self.assertLess(
+            [obj.name for obj in bpy.data.objects].index(self.holder.name),
+            [obj.name for obj in bpy.data.objects].index(self.source.name),
+            "the consumer was not created before the source object",
+        )
+        engine_playback._on_playback_pre(scene)
+        try:
+            for frame in (1, 2, 3):
+                marker = "cross object playback frame %d" % frame
+                ENGINE.trace_lines.append(marker)
+                scene.frame_set(frame)
+                ready = engine_playback._sync_playback_frame(scene)
+                self.assertTrue(ready, "frame %d was not ready" % frame)
+                lines = list(ENGINE.trace_lines)
+                self.assertIn(marker, lines)
+                lines = lines[lines.index(marker) + 1 :]
+                sent_source = [
+                    index
+                    for index, line in enumerate(lines)
+                    if line.startswith(self.source_stage.key + ": sent")
+                ]
+                sent_holder = [
+                    index
+                    for index, line in enumerate(lines)
+                    if line.startswith(self.holder_stage.key + ": sent")
+                ]
+                self.assertEqual(
+                    len(sent_source), 1, "source did not ask once on frame %d" % frame
+                )
+                self.assertEqual(
+                    len(sent_holder), 1, "holder did not ask once on frame %d" % frame
+                )
+                self.assertLess(
+                    sent_source[0],
+                    sent_holder[0],
+                    "frame %d asked the consumer before its source" % frame,
+                )
+                expected = float(frame)
+                self.assertAlmostEqual(
+                    helper_max(self.source, self.source_stage.key),
+                    expected,
+                    places=2,
+                )
+                self.assertAlmostEqual(
+                    helper_max(self.holder, self.holder_stage.key),
+                    expected,
+                    places=2,
+                    msg="the consumer did not apply the source's current-frame output",
+                )
+                seen = wait_for(
+                    lambda: report_of(self.report_holder).get("received_max", 0.0),
+                    lambda value: abs(value - expected) < 0.01,
+                )
+                self.assertAlmostEqual(
+                    seen,
+                    expected,
+                    places=2,
+                    msg="the consumer's request on frame %d did not carry the "
+                    "source's current-frame output" % frame,
+                )
+        finally:
+            engine_playback._on_playback_post(scene)
+        stats = ENGINE.stats()
+        self.assertEqual(stats["playback_failures"], 0)
+        self.assertEqual(stats["sends"] - self.sends, 6)

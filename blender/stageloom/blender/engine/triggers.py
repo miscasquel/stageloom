@@ -250,6 +250,8 @@ def _on_load(scene=None):
     ENGINE.bake_progress = None
     ENGINE.playback_scene = None
     ENGINE.bake_scene = None
+    ENGINE.bake_scope = None
+    ENGINE.bake_scope_failures = 0
     ENGINE.switching_scene = False
     # A load cannot prove which of two objects sharing a key was the original.
     # Build the index without trusting the previous session's owners: a shared

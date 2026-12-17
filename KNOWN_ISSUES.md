@@ -24,23 +24,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ### Medium
 
-#### 11. Cross-object Bake/playback order is not topological
-
-Within one stack, stages follow modifier order. Across objects, the per-frame
-gate follows the internal object index, not the dependency graph. A consumer
-created before its source can use the source's previous-frame output during Play
-Every Frame or Bake.
-
-Bake's freeze set is derived from the dependency walk and its post-bake
-dependent trigger is topologically ordered, but the per-frame gate still visits
-every stack in the scene. An unrelated disconnected or unbound two-way stage
-increments the global failure count and causes the completed native bake to be
-rolled back.
-
-**Workaround:** create upstream stack objects before their downstream consumers.
-Before Bake, freeze or disable unrelated stages and ensure every upstream stage
-is settled.
-
 #### 13. Blender-side semantic validation is weaker than the C# side
 
 Blender validates section names and byte counts, but not every protocol-required
@@ -145,6 +128,20 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
+
+The cross-object Bake/playback ordering issue formerly listed as Medium issue
+#11 is fixed in the working tree: one topological stage order in
+`engine/dependencies.py` drives the per-frame gate across objects (upstream
+before downstream, modifier order within a stack), and a bake scopes its gate
+readiness and failures to the selected stage's dependency closure (upstream
+inputs and downstream dependents). An unrelated broken two-way stage stays a
+diagnostic and cannot roll back a completed native bake, while a closure-stage
+failure still rolls back. See
+[ADR 0026](docs/decisions/0026-topological-gate-and-bake-scope.md).
+`CrossObjectChainPlaybackTests` in `test_chain_playback.py`,
+`DependencyTests.test_20_cross_object_dependency_order_is_topological`,
+`BakeFreezeTests.test_17`–`test_19` in `test_chain_bake.py` cover the ordering,
+unrelated-failure and closure-failure cases.
 
 The Play Every Frame same-frame skip formerly listed as Medium issue #10 is
 fixed in the working tree: every delivered request records an explicit wait

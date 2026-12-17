@@ -89,6 +89,85 @@ def stage_dependencies(obj, stage):
     return found
 
 
+def stage_closure(obj, stage):
+    """The stages a bake of ``(obj, stage)`` owns.
+
+    Returns ``(upstream, dependents)`` from :func:`stage_dependencies` and
+    :func:`stage_dependents`: the live inputs that must step before and be
+    frozen after the bake, and the downstream consumers that are triggered once
+    and frozen after it. The selected stage itself is in neither list. Bake uses
+    this one call for its blockers, freeze set, dependent trigger order and
+    per-frame gate failure scope.
+    """
+    return stage_dependencies(obj, stage), stage_dependents(obj, stage)
+
+
+def topological_stage_order(nodes):
+    """Order ``(object, stage)`` pairs with upstream stages before consumers.
+
+    ``nodes`` is the candidate sequence, and its order is the deterministic
+    tie-break for stages with no dependency relation (the playback gate passes
+    scene stacks in object order with each stack in modifier order). Only
+    dependencies between the supplied nodes constrain the result, so one scene
+    or one bake closure can be ordered without treating unrelated stacks as
+    candidates. Same-object modifier order is preserved because the input
+    order follows ``_ordered_stages`` and every earlier stage is an edge to the
+    later ones. A cycle has no dependency order; the first remaining node is
+    taken so the walk terminates and returns every input node once.
+    """
+    nodes = list(nodes)
+    if not nodes:
+        return []
+    dependencies, _reverse = _dependency_graph(nodes)
+    return _topological_order(nodes, dependencies)
+
+
+def _topological_order(nodes, dependencies, present=None, emitted=None):
+    """Kahn order over ``nodes`` with input order as the stable tie-break.
+
+    ``present`` names the keys that belong to this closure; a dependency whose
+    key is absent from it is outside the closure and already satisfied.
+    ``emitted`` optionally pre-marks keys (the selected bake stage) emitted.
+    A cycle has no dependency order, so the first remaining node is taken.
+    """
+    keys = [_node_key(owner, stage) for owner, stage in nodes]
+    if present is None:
+        present = set(keys)
+    else:
+        present = set(present)
+    emitted = set() if emitted is None else set(emitted)
+    remaining = list(range(len(nodes)))
+    ordered = []
+    while remaining:
+        chosen = None
+        for position, index in enumerate(remaining):
+            deps = dependencies.get(keys[index], ())
+            if all(dep in emitted or dep not in present for dep in deps):
+                chosen = position
+                break
+        if chosen is None:
+            chosen = 0
+        index = remaining.pop(chosen)
+        emitted.add(keys[index])
+        ordered.append(nodes[index])
+    return ordered
+
+
+def _dependency_graph(nodes):
+    """Build the dependency and reverse maps for ``nodes`` once."""
+    dependencies = {}
+    reverse = {}
+    for owner, candidate in nodes:
+        key = _node_key(owner, candidate)
+        deps = []
+        for dep_owner, dep_stage in stage_dependencies(owner, candidate):
+            dep_key = _node_key(dep_owner, dep_stage)
+            deps.append(dep_key)
+            reverse.setdefault(dep_key, []).append((owner, candidate))
+        dependencies[key] = deps
+    return dependencies, reverse
+
+
 def stage_dependents(obj, stage):
     """The transitive downstream stages that read ``stage`` on ``obj``.
 
@@ -105,16 +184,7 @@ def stage_dependents(obj, stage):
     that would have to stay in step with prefix evaluation.
     """
     nodes = _all_nodes()
-    dependencies = {}
-    reverse = {}
-    for owner, candidate in nodes:
-        key = _node_key(owner, candidate)
-        deps = []
-        for dep_owner, dep_stage in stage_dependencies(owner, candidate):
-            dep_key = _node_key(dep_owner, dep_stage)
-            deps.append(dep_key)
-            reverse.setdefault(dep_key, []).append((owner, candidate))
-        dependencies[key] = deps
+    dependencies, reverse = _dependency_graph(nodes)
 
     root = _node_key(obj, stage)
     closure = []
@@ -128,26 +198,9 @@ def stage_dependents(obj, stage):
             seen.add(key)
             closure.append(dependent)
             pending.append(key)
-
-    # Kahn's algorithm over the closure, with the walk order as the stable
-    # tie-break. A cycle has no dependency order; take the first remaining
-    # stage so the walk still terminates and returns every stage once.
-    remaining = list(closure)
-    ordered = []
-    emitted = {root}
-    while remaining:
-        chosen = None
-        for position, (owner, candidate) in enumerate(remaining):
-            deps = dependencies.get(_node_key(owner, candidate), ())
-            if all(dep in emitted or dep not in seen for dep in deps):
-                chosen = position
-                break
-        if chosen is None:
-            chosen = 0
-        owner, candidate = remaining.pop(chosen)
-        emitted.add(_node_key(owner, candidate))
-        ordered.append((owner, candidate))
-    return ordered
+    return _topological_order(
+        closure, dependencies, present=seen, emitted={root}
+    )
 
 
 def _all_nodes():

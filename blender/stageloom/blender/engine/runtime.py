@@ -160,6 +160,11 @@ class Engine:
         self.playback_scene = None
         self.bake_scene = None
         self.bake_progress = None
+        # The stages one bake owns (selected, upstream and downstream) and the
+        # count of gate failures inside that scope. Unrelated scene stages are
+        # still diagnosed, but only these failures decide the bake's outcome.
+        self.bake_scope = None
+        self.bake_scope_failures = 0
         # True while a prefix read temporarily activates the object's scene.
         self.switching_scene = False
         # Last failure reported per stage during playback/bake, so one
@@ -395,10 +400,17 @@ class Engine:
     def reset_playback_reports(self):
         self.playback_reports.clear()
 
-    def begin_bake(self, scene):
-        """Arm the synchronous bake gate and reset the frame counters."""
+    def begin_bake(self, scene, scope=None):
+        """Arm the synchronous bake gate and reset the frame counters.
+
+        ``scope`` is the set of ``(object pointer, stage key)`` nodes this bake
+        owns. A gate failure outside that set stays diagnostic and is not
+        counted against the bake.
+        """
         self.bake_sync = True
         self.bake_scene = scene.as_pointer() if scene is not None else None
+        self.bake_scope = None if scope is None else frozenset(scope)
+        self.bake_scope_failures = 0
         for counter in ("playback_frames", "playback_synced", "playback_failures"):
             self._stats[counter] = 0
 
@@ -409,6 +421,7 @@ class Engine:
         self.bake_progress = None
         self.bake_sync = False
         self.bake_scene = None
+        self.bake_scope = None
 
     # ---------------------------------------------------------- activation hooks
 
@@ -465,6 +478,8 @@ class Engine:
         self.bake_progress = None
         self.playback_scene = None
         self.bake_scene = None
+        self.bake_scope = None
+        self.bake_scope_failures = 0
         self.switching_scene = False
         self.dirty.clear()
         return False
@@ -519,6 +534,8 @@ class Engine:
         self.bake_progress = None
         self.playback_scene = None
         self.bake_scene = None
+        self.bake_scope = None
+        self.bake_scope_failures = 0
         self.switching_scene = False
         for field in self.heartbeat:
             self.heartbeat[field] = (
