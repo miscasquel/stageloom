@@ -8,6 +8,7 @@ same contract: it must refuse what its decoder would refuse, and it must keep
 valid frames byte-identical.
 """
 
+import array
 import os
 import struct
 import sys
@@ -342,7 +343,27 @@ class DecodeSectionTableTests(CodecBoundaryTestCase):
     def test_shape_is_optional(self):
         frame = sections_frame([section(nbytes=4)], b"\x00" * 4)
         _, decoded = codec.decode_frame(frame)
-        self.assertEqual(decoded["mesh.verts"], (0.0,))
+        self.assertEqual(decoded["mesh.verts"], array.array("f", [0.0]))
+
+    def test_decoded_sections_are_compact_stdlib_arrays(self):
+        cases = (
+            ("f32", "f", 4, (0.5, -1.25), b"\x00\x00\x00\x3f\x00\x00\xa0\xbf"),
+            ("i32", "i", 4, (-3, 2147483647), struct.pack("<2i", -3, 2147483647)),
+            ("u32", "I", 4, (3, 4294967295), struct.pack("<2I", 3, 4294967295)),
+            ("u8", "B", 1, (0, 255), b"\x00\xff"),
+        )
+        for index, (dtype, typecode, itemsize, values, body) in enumerate(cases):
+            entry = section(name="s%d" % index, dtype=dtype, nbytes=len(body))
+            with self.subTest(dtype=dtype):
+                header, decoded = codec.decode_frame(sections_frame([entry], body))
+                value = decoded[entry["name"]]
+                self.assertIsInstance(value, array.array)
+                self.assertEqual(value.typecode, typecode)
+                self.assertEqual(value.itemsize, itemsize)
+                self.assertEqual(list(value), list(values))
+                self.assertEqual(memoryview(value).nbytes, entry["bytes"])
+                self.assertEqual(codec.section_bytes(entry["name"], dtype, value), body)
+                self.assertEqual(header["sections"][0]["bytes"], len(body))
 
     def test_misaligned_section_length_is_rejected(self):
         for entry, body in (
@@ -602,7 +623,7 @@ class RoundTripTests(CodecBoundaryTestCase):
             header["sections"],
             [{"name": "empty", "dtype": "f32", "shape": [0], "bytes": 0}],
         )
-        self.assertEqual(decoded, {"empty": ()})
+        self.assertEqual(decoded, {"empty": array.array("f")})
 
 
 class ErrorContractTests(CodecBoundaryTestCase):

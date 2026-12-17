@@ -1,3 +1,4 @@
+import array
 import json
 import os
 import sys
@@ -45,8 +46,10 @@ class FrameRoundTripTests(unittest.TestCase):
         )
         header, sections = codec.decode_frame(frame)
         self.assertEqual(header["type"], "request")
-        self.assertEqual(sections["mesh.verts"], (0.0, 1.0, 2.0, 3.0))
-        self.assertEqual(sections["mesh.face_counts"], (3, 4))
+        self.assertEqual(list(sections["mesh.verts"]), [0.0, 1.0, 2.0, 3.0])
+        self.assertEqual(list(sections["mesh.face_counts"]), [3, 4])
+        self.assertIsInstance(sections["mesh.verts"], array.array)
+        self.assertIsInstance(sections["mesh.face_counts"], array.array)
         # The header declares sizes that match the bytes.
         by_name = {s["name"]: s for s in header["sections"]}
         self.assertEqual(by_name["mesh.verts"]["bytes"], 16)
@@ -68,7 +71,7 @@ class FrameRoundTripTests(unittest.TestCase):
             ],
         )
         header, sections = codec.decode_frame(frame)
-        self.assertEqual(sections["pts.radii"], (0.0, 0.0))
+        self.assertEqual(list(sections["pts.radii"]), [0.0, 0.0])
         names = [entry["name"] for entry in header["sections"]]
         self.assertIn("pts.radii", names)
 
@@ -83,7 +86,9 @@ class FrameRoundTripTests(unittest.TestCase):
         entry = header["sections"][0]
         self.assertEqual(entry["dtype"], "i32")
         self.assertEqual(entry["bytes"], 20)
-        self.assertEqual(sections["attr.0.values"], (-3, 0, 7, 2147483647, -2147483648))
+        self.assertEqual(
+            list(sections["attr.0.values"]), [-3, 0, 7, 2147483647, -2147483648]
+        )
 
     def test_attribute_descriptors_name_their_sections(self):
         from blender.stageloom.core import attributes as attr_mod
@@ -103,7 +108,7 @@ class FrameRoundTripTests(unittest.TestCase):
             [("crv.counts", "u32", (2,)), ("crv.points", "f32", (0.0, 0.0, 0.0, 1.0))],
         )
         _, sections = codec.decode_frame(frame)
-        self.assertEqual(sections["crv.counts"], (2,))
+        self.assertEqual(list(sections["crv.counts"]), [2])
         self.assertEqual(len(sections["crv.points"]), 4)
 
     def test_frame_length_prefix_is_little_endian(self):

@@ -73,17 +73,6 @@ rolled back.
 Before Bake, freeze or disable unrelated stages and ensure every upstream stage
 is settled.
 
-#### 12. Transport memory limits are enforced after buffering
-
-The Blender WebSocket server accepts messages without a library-level size cap,
-then applies the 512 MiB codec cap after the full message has been buffered.
-Decoded sections become Python tuples and the incoming queue is unbounded. A
-trusted local process can exhaust Blender memory. The server listens on
-loopback only.
-
-**Workaround:** connect only trusted local clients. Do not run Stageloom while
-an untrusted local process can connect to the configured port.
-
 #### 13. Blender-side semantic validation is weaker than the C# side
 
 Blender validates section names and byte counts, but not every protocol-required
@@ -280,3 +269,20 @@ transitions revoke the old generation so a stale worker cannot publish into a
 newer server, and normal stops still report their stopped state.
 `ServerBindFailureTests` covers port-in-use failure, recovery, the Start
 operator, and normal stop reporting.
+
+The transport memory-limit issue formerly listed as Medium issue #12 is fixed
+in the working tree: the Blender WebSocket server passes the protocol 512 MiB
+message cap to `websockets` `max_size` so oversized frames are rejected before
+payload buffering (closing with WebSocket 1009), while the codec retains the
+1 MiB header cap and its `too_large` refusal. The bridge incoming queue is
+bounded at 32 items / 64 MiB (an empty queue still admits one frame up to the
+512 MiB protocol cap) with an explicit `try_post_incoming` capacity API and
+releases its accounting on every drain/get; an over-budget connection is
+answered with `too_large` and closed without disturbing other sessions. The
+server outgoing send queue uses the same 32-item / 64 MiB budget, with the same
+single-frame allowance, and returns `False` from `send()` at capacity so the
+stage retries instead of buffering.
+Decoded sections are compact stdlib `array.array` buffers instead of Python
+tuples, with the wire format unchanged. `test_transport_limits.py` and the core
+codec boundary/fuzz tests cover the caps, overflow isolation, send refusal and
+compact decode.

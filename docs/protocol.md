@@ -23,9 +23,23 @@ version bump.
 - Library on the GH side: the plugin's hand-rolled `MiniWsClient` over a
   `TcpClient`, on a background thread.
 - Loopback only. No authentication in v2. Connections from non-loopback addresses are refused.
-- Maximum message size: 512 MiB. Maximum header size: 1 MiB. A frame over
-  either cap is answered with `error` code `too_large` when a message can still
-  be sent, and dropped.
+- Maximum message size: 512 MiB. The Blender server enforces it at the
+  WebSocket layer (`websockets` `max_size`) before the payload is buffered; an
+  incoming message over it is closed with WebSocket code 1009 (no application
+  error can be sent once the transport is closing). Maximum header size: 1 MiB,
+  enforced by the codec; a frame with an over-cap header inside the message cap
+  is answered with `error` code `too_large` when a message can still be sent,
+  and dropped.
+- Transport buffers are bounded. Blender admits decoded frames into its
+  incoming queue up to 32 items and 64 MiB; an empty queue also admits one
+  frame up to the 512 MiB protocol cap. A connection that exceeds either budget
+  is answered with `error` code `too_large` when still writable and closed
+  without disturbing other sessions. Blender's outgoing send queue uses the
+  same 32-item / 64 MiB budget, with the same single-frame allowance when
+  empty; a full queue makes `send()` refuse the frame (`False`) so the stage
+  retries rather than buffering. Python decodes section
+  payloads into compact stdlib `array.array` buffers; the wire format is
+  unchanged.
 - Keepalive: the WebSocket layer's own ping - every 5 s from Blender, a peer
   that does not pong within 20 s is dropped. There is no application-level
   `ping`/`pong` in v2 (the message types are reserved, §4.5). A dropped socket
@@ -560,3 +574,8 @@ frame without it.
   connection: both sides close the failed socket and run normal session
   teardown instead of dropping the frame and keeping the link marked connected;
   GH reconnects with backoff (§2, §7).
+- 2026-12-17: no wire change. Transport allocation is bounded: the WebSocket
+  message cap (512 MiB) rejects before payload buffering with close code 1009,
+  the codec keeps the 1 MiB header cap, Blender's incoming and outgoing queues
+  are capped at 32 items / 64 MiB (with one up-to-cap frame allowed when
+  empty), and decoded sections use compact stdlib arrays (§2).

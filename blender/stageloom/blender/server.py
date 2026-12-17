@@ -35,6 +35,76 @@ STARTUP_TIMEOUT = 2.0
 # unresponsive peer cannot stall sends for the other sessions; on timeout the
 # transport is aborted so the receive handler exits and runs its normal cleanup.
 SEND_FAILURE_CLOSE_TIMEOUT = 2.0
+# Outgoing queue admission budgets. A stalled socket can leave one frame in
+# the sender's write and a bounded backlog behind it; once either budget is
+# reached send() refuses the frame (returns False) instead of buffering without
+# limit. Like the C# outbox, an empty queue still admits one frame up to the
+# protocol message cap so a legal large response is not refused.
+SEND_QUEUE_MAX_ITEMS = 32
+SEND_QUEUE_MAX_BYTES = 64 * 1024 * 1024
+
+
+class _SendQueue(object):
+    """Loop-thread FIFO bounded by item count and encoded-frame bytes.
+
+    ``try_put`` is the admission decision used inside the loop callback, so a
+    full queue turns into the existing False send() result (the caller leaves
+    the stage free to retry) rather than a blocking main thread or an
+    exception. ``get`` releases the frame's bytes before the sender awaits the
+    socket write.
+    """
+
+    def __init__(self, max_items=None, max_bytes=None):
+        self._queue = asyncio.Queue()
+        self._bytes = 0
+        self._max_items = max_items
+        self._max_bytes = max_bytes
+
+    def _limits(self):
+        max_items = (
+            SEND_QUEUE_MAX_ITEMS if self._max_items is None else self._max_items
+        )
+        max_bytes = (
+            SEND_QUEUE_MAX_BYTES if self._max_bytes is None else self._max_bytes
+        )
+        return max_items, max_bytes
+
+    def qsize(self):
+        return self._queue.qsize()
+
+    @property
+    def buffered_bytes(self):
+        return self._bytes
+
+    def usage(self):
+        return self._queue.qsize(), self._bytes
+
+    def try_put(self, sid, stage_key, frame):
+        size = len(frame)
+        max_items, max_bytes = self._limits()
+        if self._queue.qsize() >= max_items:
+            return False
+        if self._bytes + size > max_bytes:
+            single_legal = (
+                self._queue.qsize() == 0
+                and self._max_bytes is None
+                and size <= codec.MAX_MESSAGE_BYTES
+            )
+            if not single_legal:
+                return False
+        self._queue.put_nowait((sid, stage_key, frame))
+        self._bytes += size
+        return True
+
+    async def get(self):
+        sid, stage_key, frame = await self._queue.get()
+        self._bytes -= len(frame)
+        return sid, stage_key, frame
+
+    def get_nowait(self):
+        sid, stage_key, frame = self._queue.get_nowait()
+        self._bytes -= len(frame)
+        return sid, stage_key, frame
 
 
 def _load_websockets():
@@ -270,8 +340,8 @@ class GhServer(object):
         observation and the enqueue happen in one callback on the loop thread,
         so a hello or disconnect cannot land between the check and the put. The
         caller records the request as sent only when this returns True; a False
-        leaves the stage free to ask again instead of waiting out a timeout for
-        a frame nobody carried.
+        (including a full outgoing queue budget) leaves the stage free to ask
+        again instead of waiting out a timeout for a frame nobody carried.
         """
         try:
             header = codec.decode_header(frame)
@@ -315,11 +385,11 @@ class GhServer(object):
                     decision.set_result(False)
                     return
                 try:
-                    self._send_queue.put_nowait((sid, stage_key, frame))
+                    queued = self._send_queue.try_put(sid, stage_key, frame)
                 except Exception as exc:  # pragma: no cover - loop teardown
                     decision.set_exception(exc)
                 else:
-                    decision.set_result(True)
+                    decision.set_result(bool(queued))
 
         try:
             loop.call_soon_threadsafe(enqueue_if_connected)
@@ -399,7 +469,7 @@ class GhServer(object):
                 or stop_flag.is_set()
             ):
                 return
-            send_queue = asyncio.Queue()
+            send_queue = _SendQueue()
             self._send_queue = send_queue
         try:
             # The keepalive closes a peer that stops answering: with the
@@ -412,7 +482,11 @@ class GhServer(object):
                 lambda ws: self._on_connect(gen, ws),
                 "127.0.0.1",
                 port,
-                max_size=None,
+                # Protocol §2: the library enforces the 512 MiB message cap on
+                # the frame length before reading the payload, so an oversized
+                # message is never fully buffered. The codec retains the 1 MiB
+                # header cap on the decoded header.
+                max_size=codec.MAX_MESSAGE_BYTES,
                 ping_interval=5.0,
                 ping_timeout=20.0,
             ):
@@ -540,7 +614,39 @@ class GhServer(object):
                         except Exception:
                             pass
                         break
-                bridge.post_incoming(header, sections, sid)
+                if not bridge.try_post_incoming(
+                    header, sections, sid, size=len(message)
+                ):
+                    # The queue is bounded by item count and bytes. Refuse the
+                    # offending connection deterministically instead of
+                    # buffering without limit; its handler cleanup owns session
+                    # teardown, while other sessions keep their state.
+                    bridge_error = "incoming queue full for session %r" % (sid,)
+                    self._set_error(bridge_error, gen)
+                    prefs.log(
+                        "[stageloom] %s; closing connection" % bridge_error,
+                        flush=True,
+                    )
+                    stage = header.get("stage")
+                    if not isinstance(stage, str) or not stage:
+                        stage = None
+                    answered = await _refuse(
+                        ws, "too_large", "incoming queue full", stage=stage
+                    )
+                    if not answered:
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            ws.close(), timeout=SEND_FAILURE_CLOSE_TIMEOUT
+                        )
+                    except Exception:
+                        transport = getattr(ws, "transport", None)
+                        if transport is not None:
+                            try:
+                                transport.abort()
+                            except Exception:
+                                pass
+                    break
         except Exception as exc:
             # An abrupt disconnect is normal (GH closed, Blender quit); a handler
             # bug is not. Only the latter deserves a traceback in the log.
@@ -552,7 +658,21 @@ class GhServer(object):
             except Exception:
                 pass
             if closed:
-                prefs.log("[stageloom] client disconnected: %r" % (exc,), flush=True)
+                close = getattr(exc, "sent", None) or getattr(exc, "rcvd", None)
+                if getattr(close, "code", None) == 1009:
+                    # websockets raised the error while enforcing max_size; the
+                    # transport has already sent its 1009 close frame, so there
+                    # is no open socket on which to send an application error.
+                    prefs.log(
+                        "[stageloom] client message over transport cap: %r"
+                        % (exc,),
+                        flush=True,
+                    )
+                else:
+                    prefs.log(
+                        "[stageloom] client disconnected: %r" % (exc,),
+                        flush=True,
+                    )
             else:
                 import traceback
 

@@ -19,6 +19,7 @@ the decoded values agree, every decoded byte comes from the frame payload, and
 re-encoding the decoded values reproduces the same sections.
 """
 
+import array
 import os
 import random
 import struct
@@ -356,7 +357,9 @@ def _check_decoded(frame, header, sections):
         nbytes = entry["bytes"]
         values = sections[name]
         item_size = codec._DTYPE_FMT[dtype][1]
-        assert isinstance(values, tuple), "decoded values are not a tuple"
+        assert isinstance(values, (array.array, tuple)), "decoded values are not compact"
+        if isinstance(values, array.array):
+            assert values.itemsize == item_size, "decoded array item size disagrees with dtype"
         assert len(values) * item_size == nbytes, "decoded element count disagrees with bytes"
         raw = codec.section_bytes(name, dtype, values)
         assert raw == body[offset:offset + nbytes].tobytes(), "decoded bytes differ from the payload"

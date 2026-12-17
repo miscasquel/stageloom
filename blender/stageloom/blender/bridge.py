@@ -14,11 +14,175 @@ session looks exactly like the old global values, while several sessions derive
 deterministic values.
 """
 
+import collections
 import queue
 import threading
 import time
 
-INCOMING = queue.Queue()  # (header dict, sections dict[, session_id])
+from ..core import codec
+
+# Admission budgets for decoded frames waiting for the main thread. The steady
+# budget is modest (matching the C# outbox): a burst of frames cannot grow the
+# queue beyond a fixed footprint. Like the C# outbox, an empty queue still
+# admits one frame up to the protocol message cap, so a legal large response is
+# not refused merely because it exceeds the steady backlog budget.
+INCOMING_MAX_ITEMS = 32
+INCOMING_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _section_nbytes(values):
+    """Byte footprint of one decoded section value, without copying it."""
+    try:
+        return memoryview(values).nbytes
+    except (TypeError, ValueError):
+        nbytes = getattr(values, "nbytes", None)
+        if isinstance(nbytes, int):
+            return nbytes
+        try:
+            return len(values) * 4
+        except TypeError:
+            return 0
+
+
+def _declared_section_bytes(header):
+    """Section payload bytes from a validated header table, or None."""
+    table = header.get("sections") if isinstance(header, dict) else None
+    if not isinstance(table, list):
+        return None
+    total = 0
+    for entry in table:
+        if not isinstance(entry, dict):
+            return None
+        nbytes = entry.get("bytes")
+        if isinstance(nbytes, bool) or not isinstance(nbytes, int) or nbytes < 0:
+            return None
+        total += nbytes
+    return total
+
+
+def incoming_size(header, sections):
+    """Accounted bytes of one decoded frame: header plus section payload."""
+    try:
+        size = 4 + len(codec.canonical_json(header).encode("utf-8"))
+    except Exception:
+        # Direct/legacy callers can pass synthetic headers; the frame still
+        # occupies an item slot, and any real section bytes are counted below.
+        size = 0
+    payload = _declared_section_bytes(header)
+    if payload is None and isinstance(sections, dict):
+        payload = sum(_section_nbytes(values) for values in sections.values())
+    return size + (payload or 0)
+
+
+class IncomingQueue(object):
+    """Thread-safe FIFO with explicit item/byte admission budgets.
+
+    The queue keeps its item shape ``(header, sections[, session_id])`` and the
+    ``queue.Queue`` methods the engine/playback/tests use, while accounting the
+    bytes admitted so every removal (``drain_incoming``, ``get_nowait`` or a
+    playback ``get``) releases the budget. ``try_put`` is the explicit
+    non-blocking capacity API used by the server handler; ``put`` keeps its
+    blocking queue semantics for direct/legacy callers.
+    """
+
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._entries = collections.deque()
+        self._bytes = 0
+
+    def qsize(self):
+        with self._condition:
+            return len(self._entries)
+
+    def empty(self):
+        with self._condition:
+            return not self._entries
+
+    @property
+    def buffered_bytes(self):
+        with self._condition:
+            return self._bytes
+
+    def usage(self):
+        """Current ``(item_count, byte_count)`` under one lock."""
+        with self._condition:
+            return len(self._entries), self._bytes
+
+    def try_put(self, item, size):
+        """Admit one item if both budgets allow it; never blocks."""
+        size = max(0, int(size))
+        with self._condition:
+            if not self._room_locked(size):
+                return False
+            self._entries.append((item, size))
+            self._bytes += size
+            self._condition.notify()
+            return True
+
+    def put(self, item, block=True, timeout=None):
+        size = incoming_size(item[0], item[1])
+        with self._condition:
+            if size > codec.MAX_MESSAGE_BYTES or INCOMING_MAX_ITEMS <= 0:
+                raise queue.Full
+            if not self._room_locked(size):
+                if not block:
+                    raise queue.Full
+                deadline = None if timeout is None else time.monotonic() + timeout
+                while not self._room_locked(size):
+                    if deadline is None:
+                        self._condition.wait()
+                    else:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise queue.Full
+                        self._condition.wait(remaining)
+            self._entries.append((item, size))
+            self._bytes += size
+            self._condition.notify()
+
+    def put_nowait(self, item):
+        self.put(item, block=False)
+
+    def _room_locked(self, size):
+        if len(self._entries) >= INCOMING_MAX_ITEMS:
+            return False
+        if self._bytes + size <= INCOMING_MAX_BYTES:
+            return True
+        # Mirror the C# outbox: a single legal frame may exceed the steady byte
+        # budget only when the queue is otherwise empty.
+        return (not self._entries) and size <= codec.MAX_MESSAGE_BYTES
+
+    def _take_locked(self):
+        item, size = self._entries.popleft()
+        self._bytes -= size
+        self._condition.notify_all()
+        return item
+
+    def get_nowait(self):
+        with self._condition:
+            if not self._entries:
+                raise queue.Empty
+            return self._take_locked()
+
+    def get(self, block=True, timeout=None):
+        with self._condition:
+            if not self._entries:
+                if not block:
+                    raise queue.Empty
+                if timeout is None:
+                    while not self._entries:
+                        self._condition.wait()
+                else:
+                    deadline = time.monotonic() + timeout
+                    while not self._entries:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise queue.Empty
+                        self._condition.wait(remaining)
+            return self._take_locked()
+
+
+INCOMING = IncomingQueue()  # (header dict, sections dict[, session_id])
 
 state = {
     "listening": False,
@@ -122,16 +286,37 @@ def _hello_fields(header):
     return doc, caps, keys
 
 
+def try_post_incoming(header, sections, session_id=None, size=None):
+    """Try to admit one decoded frame for the main thread.
+
+    ``session_id`` is None for direct/legacy callers; a server frame carries
+    the connection session that sent it. ``size`` is the wire frame size when
+    the caller already has it (the server passes ``len(message)``), otherwise
+    it is counted from the header and compact section buffers. Returns True
+    when queued, False when the item/byte budget is full; the caller decides
+    whether to backpressure or drop/close the offending connection.
+    """
+    if session_id is None:
+        item = (header, sections)
+    else:
+        item = (header, sections, session_id)
+    if size is None:
+        size = incoming_size(header, sections)
+    return INCOMING.try_put(item, size)
+
+
 def post_incoming(header, sections, session_id=None):
     """Queue one decoded frame for the main thread.
 
-    ``session_id`` is None for direct/legacy callers; a server frame carries
-    the connection session that sent it.
+    Backwards-compatible entry point; returns the admission bool from
+    :func:`try_post_incoming` (False when the queue budget is full).
     """
-    if session_id is None:
-        INCOMING.put((header, sections))
-    else:
-        INCOMING.put((header, sections, session_id))
+    return try_post_incoming(header, sections, session_id)
+
+
+def incoming_usage():
+    """Current incoming queue ``(items, bytes)`` for diagnostics/tests."""
+    return INCOMING.usage()
 
 
 def drain_incoming():

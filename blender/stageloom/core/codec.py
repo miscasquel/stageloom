@@ -18,9 +18,11 @@ section is validated before it is indexed, and every rejection is a
 that code directly; the message is for the log, not for parsing.
 """
 
+import array
 import json
 import math
 import struct
+import sys
 
 from ._protocol_tables import CODEC_CODES as CODEC_CODES
 from ._protocol_tables import DTYPE_FORMATS as _DTYPE_FMT
@@ -33,6 +35,17 @@ MAX_HEADER_BYTES = 1024 * 1024
 MAX_MESSAGE_BYTES = 512 * 1024 * 1024
 
 _HEADER_LEN = struct.Struct("<I")
+# Decoded sections stay in compact stdlib arrays instead of expanding to
+# Python tuples: one element per C slot preserves the wire bytes and keeps a
+# 512 MiB section within a bounded, predictable footprint. The typecodes match
+# the generated dtype table's format characters on every supported CPython
+# build; they are native and byteswapped on big-endian hosts.
+_ARRAY_TYPES = {
+    "f32": "f",
+    "i32": "i",
+    "u32": "I",
+    "u8": "B",
+}
 
 # PROTOCOL_VERSION, CODEC_CODES, _DTYPE_FMT and _NP_DTYPE are generated from
 # protocol/sections.json. CODEC_CODES are the protocol §4.6 codes this codec
@@ -184,6 +197,20 @@ def section_bytes(name, dtype, array_like):
         if hasattr(array_like, "astype") and hasattr(array_like, "tobytes"):
             return array_like.astype(_NP_DTYPE[dtype], copy=False).reshape(-1).tobytes()
 
+        # A decoded section is already an array of the requested dtype: return
+        # its bytes directly, converting only endianness on big-endian hosts.
+        typecode = _ARRAY_TYPES.get(dtype)
+        if (
+            isinstance(array_like, array.array)
+            and array_like.typecode == typecode
+            and array_like.itemsize == _DTYPE_FMT[dtype][1]
+        ):
+            if sys.byteorder == "little" or array_like.itemsize == 1:
+                return array_like.tobytes()
+            swapped = array.array(array_like.typecode, array_like)
+            swapped.byteswap()
+            return swapped.tobytes()
+
         flat = array_like
         if hasattr(flat, "reshape"):
             flat = flat.reshape(-1)
@@ -197,7 +224,12 @@ def section_bytes(name, dtype, array_like):
 
 
 def unpack_section(name, dtype, raw):
-    """Decode one section's bytes into a tuple of numbers."""
+    """Decode one section's bytes into a compact stdlib :class:`array.array`.
+
+    The array holds native values in the section's dtype; callers consume it
+    with ``np.asarray`` or sequence operations without a tuple expansion. On
+    big-endian hosts the little-endian wire bytes are byteswapped in place.
+    """
     if not isinstance(dtype, str) or dtype not in _DTYPE_FMT:
         raise SectionError("bad_frame", "unknown dtype %r for section %r" % (dtype, name))
     try:
@@ -211,9 +243,19 @@ def unpack_section(name, dtype, raw):
         raise SectionError(
             "bad_frame", "section %r length %d is not a multiple of %d" % (name, len(view), size)
         )
+    typecode = _ARRAY_TYPES.get(dtype)
     try:
+        if typecode is not None:
+            values = array.array(typecode)
+            if values.itemsize == size:
+                values.frombytes(view)
+                if sys.byteorder != "little" and size > 1:
+                    values.byteswap()
+                return values
+        # Only reachable if an exotic CPython build reports a different array
+        # item size than the protocol dtype; retain deterministic decoding.
         return struct.unpack_from("<%d%s" % (len(view) // size, char), view, 0)
-    except (struct.error, TypeError) as exc:
+    except (struct.error, TypeError, ValueError) as exc:
         raise SectionError(
             "bad_frame", "section %r cannot be decoded as %s: %s" % (name, dtype, exc)
         )
@@ -463,10 +505,12 @@ def decode_header(frame):
 def decode_frame(frame):
     """Decode one frame. Returns ``(header, sections)``.
 
-    ``sections`` maps each section name to its decoded tuple of numbers. Raises
-    :class:`HeaderError` or :class:`SectionError` (both carry ``.code``, either
-    ``bad_frame`` or ``too_large``) or :class:`CodecError` (``proto_mismatch``)
-    on anything inconsistent, per protocol §4 and §5.
+    ``sections`` maps each section name to a compact stdlib :class:`array.array`
+    of numbers (or, only on an exotic platform whose array item size differs
+    from the protocol dtype, a tuple). Raises :class:`HeaderError` or
+    :class:`SectionError` (both carry ``.code``, either ``bad_frame`` or
+    ``too_large``) or :class:`CodecError` (``proto_mismatch``) on anything
+    inconsistent, per protocol §4 and §5.
     """
     try:
         view = memoryview(frame).cast("B")
