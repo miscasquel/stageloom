@@ -75,7 +75,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
   makes no C# coverage claim.
 - **CI tests Blender 5.3 only**, while the add-on declares Blender 5.2 as its
   compatibility floor.
-- **`docs/code-health.md` is stale.** Regenerate with `scripts/code-health`.
 - **The current `dist/` zip does not match the documented v0.8.1 release hash.**
   This is a working-tree rebuild after T12, not evidence that the published
   GitHub asset is wrong. `dist/` is ignored by Git.

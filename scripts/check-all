@@ -193,12 +193,14 @@ GATE_START="$(now_ms)"
 if [ "$MODE" = "quick" ]; then
   echo "check-all: quick gate (docs, protocol tables, core, ruff); full gate adds Blender, bench, extension, reproducibility, .gha reproducibility, C#"
   run_step "check-docs" "$CAP_DOCS" scripts/check-docs
+  run_step "code-health" "$CAP_DOCS" scripts/code-health --check
   run_step "check-protocol-tables" "$CAP_PROTOCOL" scripts/check-protocol-tables
   run_step "test-core" "$CAP_CORE" scripts/test-core
   run_step "ruff" "$CAP_RUFF" "${RUFF[@]}" check --output-format=concise .
 else
   echo "check-all: full gate from $REPO"
   run_step "check-docs" "$CAP_DOCS" scripts/check-docs
+  run_step "code-health" "$CAP_DOCS" scripts/code-health --check
   run_step "check-protocol-tables" "$CAP_PROTOCOL" scripts/check-protocol-tables
   run_step "ruff" "$CAP_RUFF" "${RUFF[@]}" check --output-format=concise .
   run_step "test-core" "$CAP_CORE" scripts/test-core
