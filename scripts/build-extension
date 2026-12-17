@@ -15,6 +15,15 @@ OUT="$REPO/dist"
 VERSION="$("$REPO/scripts/version")"
 ZIP="$OUT/stageloom-$VERSION.zip"
 
+# Release builds start from a checkout with Git metadata: the staged tree is
+# built from the tracked index only, so untracked scratch files under
+# blender/stageloom can never ride into the zip. A source tarball without .git
+# is not a supported release input.
+if ! git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "build-extension requires a git checkout at $REPO" >&2
+  exit 1
+fi
+
 # Run Blender with its output filtered for the noisy DEBUG lines, but keep the
 # exit status authoritative. The previous pipe through `grep ... || true` let a
 # failed validation or build fall through to an older zip.
@@ -50,17 +59,39 @@ fi
 # The manifest, its wheel, and the add-on code must validate before building.
 run_blender --command extension validate "$SOURCE"
 
-# Stage without caches: the extension declares the official pure-Python wheel
-# (manifest `wheels`), so the zip stays platform-neutral and there is no
-# vendored tree to exclude.
+# Stage only tracked extension files. The extension declares the official
+# pure-Python wheel (manifest `wheels`), so the zip stays platform-neutral, and
+# git ls-files keeps caches, untracked experiments and editor leftovers out.
 STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+TRACKED="$(mktemp)"
+trap 'rm -rf "$STAGE"; rm -f "$TRACKED"' EXIT
 mkdir -p "$STAGE"
-tar -C "$SOURCE" \
-  --exclude '__pycache__' \
-  --exclude '*.pyc' \
-  --exclude '*.pyo' \
-  -cf - . | tar -C "$STAGE" -xf -
+git -C "$REPO" ls-files -z -- blender/stageloom > "$TRACKED"
+if [ ! -s "$TRACKED" ]; then
+  echo "build-extension found no tracked files under blender/stageloom" >&2
+  exit 1
+fi
+while IFS= read -r -d '' REL; do
+  SRC="$REPO/$REL"
+  if [ ! -f "$SRC" ] && [ ! -L "$SRC" ]; then
+    echo "tracked extension file is missing from the working tree: $REL" >&2
+    exit 1
+  fi
+  DEST="$STAGE/${REL#blender/stageloom/}"
+  mkdir -p "$(dirname "$DEST")"
+  if [ -L "$SRC" ]; then
+    cp -P -- "$SRC" "$DEST"
+  else
+    cp -p -- "$SRC" "$DEST"
+  fi
+done < "$TRACKED"
+
+for REQUIRED in blender_manifest.toml __init__.py wheels/websockets-17.2-py3-none-any.whl; do
+  if [ ! -f "$STAGE/$REQUIRED" ]; then
+    echo "tracked extension source is missing $REQUIRED" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$OUT"
 run_blender --command extension build --source-dir "$STAGE" --output-dir "$OUT"

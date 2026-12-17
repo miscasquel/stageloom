@@ -314,7 +314,9 @@ jobs.
 ## Development
 
 The release path builds from this tree; the development path symlinks it into
-Blender instead.
+Blender instead. `scripts/build-extension` requires a git checkout and stages
+only tracked files under `blender/stageloom`, so untracked files and caches
+never enter the zip.
 
 ```
 scripts/build-extension          # builds dist/stageloom-<version>.zip

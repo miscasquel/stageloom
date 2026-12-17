@@ -28,6 +28,14 @@ deploy script that assumes one developer's user is wrong on every other prefix.
   `Publication.cs` and the `hello` example in `docs/protocol.md` to it. T11
   bumps the manifest and those checked claims together; a forgotten literal is
   a docs-check failure, not a silent drift.
+- **Packaging stages only tracked files.** `scripts/build-extension` requires
+  Git metadata in the checkout and copies only the files returned by
+  `git ls-files -z -- blender/stageloom` into the staging directory. Caches,
+  untracked scratch files and other working-tree leftovers under
+  `blender/stageloom` never enter the zip; a release build must run from a git
+  checkout, not a bare source export. `scripts/test-extension` injects an
+  untracked probe file, builds, asserts it is absent from the archive and
+  removes it on exit.
 - **The extension zip is normalized.** `scripts/build-extension` rewrites the
   Blender-built archive before validation: entries sorted by name, timestamp
   `1980-01-01 00:00:00`, fixed Unix file/directory/symlink modes, preserved

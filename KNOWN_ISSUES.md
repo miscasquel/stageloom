@@ -78,9 +78,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 - **The current `dist/` zip does not match the documented v0.8.1 release hash.**
   This is a working-tree rebuild after T12, not evidence that the published
   GitHub asset is wrong. `dist/` is ignored by Git.
-- **Extension packaging includes untracked files under `blender/stageloom`.**
-  Only caches and native/archive files are rejected; release builds should start
-  from a clean or allow-listed tree.
 
 ---
 

@@ -10,10 +10,20 @@ TESTDIR="${EXTENSION_TEST_DIR:-/tmp/opencode/bl-extension-test}"
 VERSION="$("$REPO/scripts/version")"
 ZIP="$REPO/dist/stageloom-$VERSION.zip"
 
+# Inject an untracked source file and prove the build stages only tracked files.
+PROBE="$REPO/blender/stageloom/untracked-build-probe-$$.txt"
+trap 'rm -f "$PROBE"' EXIT
+printf 'this file must not ship\n' > "$PROBE"
+
 "$REPO/scripts/build-extension" >/dev/null
 
 if [ ! -f "$ZIP" ]; then
   echo "no extension zip at $ZIP after the build" >&2
+  exit 1
+fi
+
+if unzip -Z1 "$ZIP" | grep -Fq "$(basename "$PROBE")"; then
+  echo "extension zip included untracked source file $(basename "$PROBE")" >&2
   exit 1
 fi
 
