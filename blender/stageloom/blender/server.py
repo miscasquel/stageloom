@@ -66,6 +66,17 @@ class GhServer(object):
         self._clients = []  # live sockets; only touched on the loop thread
         self._sockets = {}  # session id -> live socket; loop thread only
         self._next_session_id = 0
+        # Serialises loop ownership transitions and bridge state publication:
+        # an old worker must not clear a newer server's/test's bridge state.
+        self._lock = threading.RLock()
+
+    def _set_error(self, message, loop=None):
+        """Record a server error only while this loop still owns the server."""
+        with self._lock:
+            if loop is not None and self._loop is not loop:
+                return False
+            bridge.state["error"] = message
+            return True
 
     # ------------------------------------------------------------------ start
     def start(self, port):
@@ -84,37 +95,44 @@ class GhServer(object):
             )
             return False
         bridge.state["notice"] = ""
-        if self._thread and self._thread.is_alive() and self._port == port:
-            return True
+        with self._lock:
+            if self._thread and self._thread.is_alive() and self._port == port:
+                return True
         self.stop()
-        self._port = port
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="stageloom-server", daemon=True)
-        self._thread.start()
+        with self._lock:
+            self._port = port
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._run, name="stageloom-server", daemon=True
+            )
+            self._thread.start()
         return True
 
     def stop(self):
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
+            loop = self._loop
+            stop_event = self._stop_event
+            thread = self._thread
         # Wake the serve loop instead of waiting out its poll interval. The
         # serve task still closes its connections on the live loop; stopping
         # the loop directly here would make websockets schedule its close on a
         # dead loop (noisy RuntimeError at interpreter shutdown).
-        loop = self._loop
-        stop_event = self._stop_event
         if loop is not None and stop_event is not None:
             try:
                 loop.call_soon_threadsafe(stop_event.set)
             except RuntimeError:
                 # The loop closed between the read and the scheduling.
                 pass
-        if self._thread is not None:
-            self._thread.join(timeout=STOP_JOIN_TIMEOUT)
-        self._thread = None
-        self._loop = None
-        self._stop_event = None
-        bridge.close_all_sessions()
-        bridge.set_listening(False)
-        bridge.set_disconnected("server stopped")
+        if thread is not None:
+            thread.join(timeout=STOP_JOIN_TIMEOUT)
+        with self._lock:
+            self._thread = None
+            self._loop = None
+            self._stop_event = None
+            bridge.close_all_sessions()
+            bridge.set_listening(False)
+            bridge.set_disconnected("server stopped")
 
     @property
     def running(self):
@@ -193,26 +211,35 @@ class GhServer(object):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         stop_event = asyncio.Event()
-        self._loop = loop
-        self._stop_event = stop_event
+        with self._lock:
+            # A stop/restart that already retired this worker before it began
+            # must not install its loop or touch shared state.
+            if self._thread is not threading.current_thread():
+                loop.close()
+                return
+            self._loop = loop
+            self._stop_event = stop_event
         try:
             loop.run_until_complete(self._serve(stop_event))
         except Exception as exc:  # pragma: no cover - surfaced in the UI
-            bridge.state["error"] = "server error: %r" % (exc,)
+            self._set_error("server error: %r" % (exc,), loop)
         finally:
-            # A stop that timed out can leave this thread finishing after a
-            # restart already installed the next loop. Only clear our own.
-            if self._loop is loop:
-                bridge.close_all_sessions()
-                self._loop = None
-                self._sockets.clear()
-            bridge.set_listening(False)
-            bridge.set_disconnected("server stopped")
-            if self._stop_event is stop_event:
-                self._stop_event = None
+            with self._lock:
+                # A stop that timed out can leave this thread finishing after a
+                # restart already installed the next loop. Only clear our own,
+                # and only write the stopped state while we still own the loop.
+                if self._loop is loop:
+                    bridge.close_all_sessions()
+                    self._loop = None
+                    self._sockets.clear()
+                    if self._stop_event is stop_event:
+                        self._stop_event = None
+                    bridge.set_listening(False)
+                    bridge.set_disconnected("server stopped")
             loop.close()
 
     async def _serve(self, stop_event):
+        loop = asyncio.get_running_loop()
         self._send_queue = asyncio.Queue()
         try:
             # The keepalive closes a peer that stops answering: with the
@@ -229,11 +256,15 @@ class GhServer(object):
                 ping_interval=5.0,
                 ping_timeout=20.0,
             ):
-                bridge.set_listening(True)
-                # Bind succeeded, so anything a previous bind or a previous
-                # shutdown wrote here is stale: leaving it up shows a running
-                # server as stopped, which is how a restart looks broken.
-                bridge.state["error"] = ""
+                with self._lock:
+                    if self._loop is not loop:
+                        return
+                    bridge.set_listening(True)
+                    # Bind succeeded, so anything a previous bind or a previous
+                    # shutdown wrote here is stale: leaving it up shows a
+                    # running server as stopped, which is how a restart looks
+                    # broken.
+                    bridge.state["error"] = ""
                 sender = asyncio.create_task(self._sender())
                 try:
                     # stop() wakes this immediately. A start/stop race before
@@ -243,7 +274,7 @@ class GhServer(object):
                 finally:
                     sender.cancel()
         except OSError as exc:
-            bridge.state["error"] = "cannot listen on %s: %s" % (self._port, exc)
+            self._set_error("cannot listen on %s: %s" % (self._port, exc), loop)
 
     async def _sender(self):
         while True:
@@ -259,6 +290,10 @@ class GhServer(object):
                 pass
 
     async def _on_connect(self, ws):
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if self._loop is not loop:
+                return
         self._next_session_id += 1
         sid = self._next_session_id
         self._clients.append(ws)
@@ -271,7 +306,7 @@ class GhServer(object):
                 try:
                     header, sections = codec.decode_frame(message)
                 except codec.CodecError as exc:
-                    bridge.state["error"] = "bad frame: %s" % (exc,)
+                    self._set_error("bad frame: %s" % (exc,), loop)
                     # Answer with the protocol's own code (§4.6) instead of
                     # silence: a wrong version additionally ends the connection
                     # (returning from this handler closes it). The codec carries
@@ -317,7 +352,7 @@ class GhServer(object):
             else:
                 import traceback
 
-                bridge.state["error"] = "handler error: %r" % (exc,)
+                self._set_error("handler error: %r" % (exc,), loop)
                 prefs.log("[stageloom] handler error: %r\n%s" % (exc, traceback.format_exc()), flush=True)
         finally:
             try:
@@ -326,8 +361,13 @@ class GhServer(object):
                 pass
             self._sockets.pop(sid, None)
             bridge.session_close(sid)
-            if not self._clients:
-                bridge.set_disconnected("client disconnected")
+            with self._lock:
+                if (
+                    self._loop is loop
+                    and not self._clients
+                    and not bridge.has_sessions()
+                ):
+                    bridge.set_disconnected("client disconnected")
 
 
 SERVER = GhServer()

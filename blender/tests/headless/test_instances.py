@@ -7,13 +7,14 @@ import unittest
 import bpy
 import numpy as np
 
+from harness import ManualSession
 from stageloom.blender import geometry_io  # noqa: E402
 from stageloom.core import codec  # noqa: E402
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import apply as engine_apply
 from stageloom.blender.engine import request as engine_request
 from stageloom.blender.engine import triggers as engine_triggers
-from stageloom.blender import bridge, nodes
+from stageloom.blender import nodes
 from stageloom.blender import server
 
 
@@ -1951,7 +1952,7 @@ class EnginePrefixTests(unittest.TestCase):
         # multi-part definition is shipped as one single-part definition per
         # part with a visible note, never as a frame an old peer would collapse.
         holder, stage, stack_mod = self._multipart_scene()
-        bridge.state["caps"] = []
+        session = ManualSession([stage.key], caps=[])
         ENGINE.prefix_memo.clear()
         ENGINE.prefix_batch.clear()
         ENGINE.prefix_batch_built = False
@@ -1972,7 +1973,7 @@ class EnginePrefixTests(unittest.TestCase):
 
             # A peer that does advertise it gets the native two-part frame and
             # the warning goes away.
-            bridge.state["caps"] = ["blocks/2"]
+            session.update(caps=["blocks/2"])
             ENGINE.prefix_memo.clear()
             ENGINE.prefix_batch.clear()
             ENGINE.prefix_batch_built = False
@@ -1985,7 +1986,7 @@ class EnginePrefixTests(unittest.TestCase):
             self.assertIn("idef.0.1.mesh.verts", names)
             self.assertEqual(stage.input_warnings, "")
         finally:
-            bridge.state["caps"] = []
+            session.close()
 
     def test_stage_before_the_instance_modifier_ships_none(self):
         holder, stage, _group, _modifier, stack_mod = self._scene()
@@ -2032,23 +2033,25 @@ class EngineUpdateTests(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.preferences.addon_enable(module="stageloom")
-        from stageloom.blender import bridge
 
         self.server = server
-        self.bridge = bridge
         self._original_send = server.SERVER.send
-        self._original_connected = bridge.state.get("connected", False)
+        self.session = None
         self.frames = []
         server.SERVER.send = lambda frame: self.frames.append(frame) or True
-        bridge.state["connected"] = True
 
     def tearDown(self):
+        if self.session is not None:
+            self.session.close()
         self.server.SERVER.send = self._original_send
-        self.bridge.state["connected"] = self._original_connected
 
     def _capture(self, obj, record, stage):
         from stageloom.core import codec
 
+        if self.session is None or stage.key not in self.session.stages:
+            if self.session is not None:
+                self.session.close()
+            self.session = ManualSession([stage.key])
         engine_request._process_stage(obj, record, stage)
         header, sections = codec.decode_frame(self.frames[-1])
         return header, sections

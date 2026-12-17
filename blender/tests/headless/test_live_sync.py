@@ -11,6 +11,7 @@ import numpy as np
 
 from harness import (
     SCALE,
+    ManualSession,
     free_port,
     helper_max,
     isolate_data_root,
@@ -1560,6 +1561,7 @@ class SelfHealingTests(LiveSyncTestCase):
     def test_05_a_client_leaving_between_the_check_and_the_send_is_not_recorded(self):
         import stageloom.blender.bridge as bridge
         import stageloom.blender.server as server
+        from stageloom.core import codec
 
         engine = self.engine
         record = self.stack_mod.stack_of(self.obj)
@@ -1575,14 +1577,16 @@ class SelfHealingTests(LiveSyncTestCase):
         ENGINE.verify.clear()
         ENGINE.clear_runtimes()
         ENGINE.dirty.clear()
-        previous = (bridge.state["clients"], bridge.state["connected"])
-        # The stale observation the old send() trusted: a client count with no
-        # socket behind it, the exact window between its check and its enqueue.
-        bridge.state["clients"] = 1
-        bridge.state["connected"] = True
+        # The exact window between the check and the send: a live session owns
+        # the stage, but there is no socket behind it to carry the frame.
+        session = ManualSession([self.stage.key], doc="undelivered.gh")
         try:
             self.assertFalse(
-                server.SERVER.send(b"a frame with no socket"),
+                server.SERVER.send(
+                    codec.encode_frame(
+                        {"type": "request", "stage": self.stage.key}
+                    )
+                ),
                 "send claimed a frame was carried with no client socket",
             )
             undelivered = ENGINE.stats()["undelivered"]
@@ -1603,7 +1607,7 @@ class SelfHealingTests(LiveSyncTestCase):
             )
             self.assertEqual(self.stage.state, self.stack_mod.STATE_DISCONNECTED)
         finally:
-            bridge.state["clients"], bridge.state["connected"] = previous
+            session.close()
             type(self).fake = start_fake(
                 self.stage.key, self.report, port=self.port
             )

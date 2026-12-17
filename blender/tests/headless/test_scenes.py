@@ -11,7 +11,7 @@ import unittest
 import bpy
 import numpy as np
 
-from harness import isolate_data_root
+from harness import ManualSession, isolate_data_root
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import lifecycle as engine_lifecycle
 from stageloom.blender.engine import playback as engine_playback
@@ -24,20 +24,17 @@ class SceneScopeTests(unittest.TestCase):
     def setUpClass(cls):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.preferences.addon_enable(module="stageloom")
-        import stageloom.blender.bridge as bridge
         import stageloom.blender.engine as engine
         import stageloom.blender.helpers as helpers
         import stageloom.blender.server as server
         import stageloom.blender.stack as stack_mod
 
-        cls.bridge = bridge
         cls.engine = engine
         cls.helpers = helpers
         cls.server = server
         cls.stack_mod = stack_mod
         cls.real_send = server.SERVER.send
         cls.enterClassContext(isolate_data_root("stageloom-scenes-"))
-        cls.previous_connected = dict(bridge.state)
 
         scene_a = bpy.context.scene
         scene_b = bpy.data.scenes.new("Other Stage Scene")
@@ -90,7 +87,9 @@ class SceneScopeTests(unittest.TestCase):
         ENGINE.playback_sync = False
         ENGINE.playback_scene = None
         engine_lifecycle._rebuild_index()
-        self.bridge.state.update(connected=True, clients=1, doc="multi-scene.gh")
+        self.session = ManualSession(
+            [self.stage_a.key, self.stage_b.key], doc="multi-scene.gh"
+        )
 
     def tearDown(self):
         ENGINE.clear_runtimes()
@@ -101,8 +100,7 @@ class SceneScopeTests(unittest.TestCase):
         ENGINE.playback_sync = False
         ENGINE.playback_scene = None
         self.server.SERVER.send = self.real_send
-        self.bridge.state.clear()
-        self.bridge.state.update(self.previous_connected)
+        self.session.close()
         self.window.scene = self.scene_a
 
     def test_01_each_request_uses_its_objects_scene_frame(self):

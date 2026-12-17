@@ -12,6 +12,7 @@ Run with ``scripts/test-blender``; a single module is selected with
 
 import atexit
 import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -37,6 +38,81 @@ def free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+_MANUAL_SESSION_IDS = itertools.count(1)
+
+
+class ManualSession:
+    """A real bridge connection session with no socket behind it.
+
+    Tests that fake a connected client claim their stages through the session
+    registry instead of mutating the legacy global ``bridge.state`` flags, so
+    ownership, capabilities and document identity follow the same path as a
+    real websocket client. Use it as a context manager or call ``close()`` in
+    ``tearDown``/``finally``.
+    """
+
+    def __init__(self, stages=(), caps=None, doc="manual-test.gh"):
+        from stageloom.blender import bridge
+
+        self._bridge = bridge
+        self.session_id = "test-session-%d-%d-%d" % (
+            os.getpid(),
+            time.time_ns(),
+            next(_MANUAL_SESSION_IDS),
+        )
+        self.stages = list(stages)
+        self.caps = list(caps or ())
+        self.doc = doc
+        self._open = False
+        if not bridge.session_open(self.session_id):
+            raise AssertionError("could not open test session %r" % self.session_id)
+        self._open = True
+        try:
+            self._hello()
+        except Exception:
+            self.close()
+            raise
+
+    def _hello(self):
+        accepted, conflict = self._bridge.session_hello(
+            self.session_id,
+            {
+                "type": "hello",
+                "doc": self.doc,
+                "caps": list(self.caps),
+                "stages": [{"key": key} for key in self.stages],
+            },
+        )
+        if not accepted:
+            raise AssertionError(
+                "test session could not claim stage %r; another session owns it"
+                % (conflict,)
+            )
+
+    def update(self, stages=None, caps=None, doc=None):
+        """Re-send this session's hello with updated claims/caps/doc."""
+        if stages is not None:
+            self.stages = list(stages)
+        if caps is not None:
+            self.caps = list(caps)
+        if doc is not None:
+            self.doc = doc
+        if self._open:
+            self._hello()
+
+    def close(self):
+        if self._open:
+            self._open = False
+            self._bridge.session_close(self.session_id)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+        return False
 
 
 def pump(seconds=8.0, until=None, step=0.01):
