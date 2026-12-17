@@ -300,6 +300,164 @@ class BaselineGateTests(unittest.TestCase):
             baseline.validate_baseline(document)
         self.assertIn("exactly", str(caught.exception))
 
+    def test_build_requires_exactly_three_runs(self):
+        for count in (1, 2, 4):
+            with self.assertRaises(baseline.BaselineError) as caught:
+                baseline.build_baseline([make_report() for _ in range(count)])
+            self.assertIn("exactly 3", str(caught.exception))
+
+    def test_baseline_requires_three_run_provenance(self):
+        cases = [
+            ("run_count", lambda doc: doc.pop("run_count"), "run_count"),
+            ("run_count4", lambda doc: doc.__setitem__("run_count", 4), "run_count"),
+            ("source_runs", lambda doc: doc.pop("source_runs"), "provenance"),
+            ("source_runs2", lambda doc: doc["source_runs"].pop(), "provenance"),
+            (
+                "source_path",
+                lambda doc: doc["source_runs"][0].pop("path"),
+                "path",
+            ),
+            (
+                "source_hash",
+                lambda doc: doc["source_runs"][0].__setitem__("sha256", "bad"),
+                "sha256",
+            ),
+            (
+                "p50_runs",
+                lambda doc: doc["metrics"]["playback.frame_ms"].pop("p50_runs"),
+                "p50_runs",
+            ),
+            (
+                "p95_runs2",
+                lambda doc: doc["metrics"]["playback.frame_ms"]["p95_runs"].pop(),
+                "p95_runs",
+            ),
+            (
+                "aggregate",
+                lambda doc: doc.__setitem__("aggregate", "median run"),
+                "best run",
+            ),
+        ]
+        for name, mutate, text in cases:
+            with self.subTest(name=name):
+                document = copy.deepcopy(self.baseline)
+                mutate(document)
+                with self.assertRaises(baseline.BaselineError) as caught:
+                    baseline.validate_baseline(document)
+                self.assertIn(text, str(caught.exception))
+
+    def test_missing_any_metric_including_ungated_is_rejected(self):
+        for metric_id in ("multistage.idle_pass_ms", "pipeline.100k.hash_ms"):
+            with self.subTest(metric=metric_id):
+                document = copy.deepcopy(self.baseline)
+                del document["metrics"][metric_id]
+                with self.assertRaises(baseline.BaselineError) as caught:
+                    baseline.validate_baseline(document)
+                self.assertIn(metric_id, str(caught.exception))
+
+    def test_inconsistent_stored_statistics_are_rejected(self):
+        metric_id = "playback.frame_ms"
+        cases = [
+            ("p50", lambda entry: entry.__setitem__("p50", entry["p50"] + 1.0), "p50"),
+            ("p95", lambda entry: entry.__setitem__("p95", entry["p95"] + 1.0), "p95"),
+            (
+                "p50_runs",
+                lambda entry: entry["p50_runs"].__setitem__(0, entry["p50_runs"][0] + 1.0),
+                "p50_runs",
+            ),
+            (
+                "p95_runs",
+                lambda entry: entry["p95_runs"].__setitem__(0, entry["p95_runs"][0] + 1.0),
+                "p95_runs",
+            ),
+            (
+                "sample_count",
+                lambda entry: entry.__setitem__("sample_count", entry["sample_count"] - 1),
+                "sample_count",
+            ),
+            (
+                "samples",
+                lambda entry: entry.__setitem__(
+                    "samples", [value * 2.0 for value in entry["samples"]]
+                ),
+                "samples",
+            ),
+            ("min", lambda entry: entry.__setitem__("min", 0.0), "min"),
+            ("max", lambda entry: entry.__setitem__("max", 999.0), "max"),
+            ("mean", lambda entry: entry.__setitem__("mean", 999.0), "mean"),
+            ("median", lambda entry: entry.__setitem__("median", 999.0), "median"),
+        ]
+        for name, mutate, text in cases:
+            with self.subTest(name=name):
+                document = copy.deepcopy(self.baseline)
+                mutate(document["metrics"][metric_id])
+                with self.assertRaises(baseline.BaselineError) as caught:
+                    baseline.validate_baseline(document)
+                self.assertIn("baseline metric", str(caught.exception))
+                self.assertIn(text, str(caught.exception))
+
+    def test_non_finite_and_non_positive_values_are_rejected(self):
+        metric_id = "playback.frame_ms"
+        cases = [
+            ("sample_nan", lambda entry: entry["samples"].__setitem__(0, float("nan")), "sample"),
+            ("sample_inf", lambda entry: entry["samples"].__setitem__(1, float("inf")), "sample"),
+            ("p50_nan", lambda entry: entry.__setitem__("p50", float("nan")), "p50"),
+            ("p95_inf", lambda entry: entry.__setitem__("p95", float("inf")), "p95"),
+            (
+                "p50_run_nan",
+                lambda entry: entry["p50_runs"].__setitem__(0, float("nan")),
+                "p50_runs",
+            ),
+            ("p50_zero", lambda entry: entry.__setitem__("p50", 0.0), "p50"),
+            ("sample_negative", lambda entry: entry["samples"].__setitem__(0, -1.0), "sample"),
+        ]
+        for name, mutate, text in cases:
+            with self.subTest(name=name):
+                document = copy.deepcopy(self.baseline)
+                mutate(document["metrics"][metric_id])
+                with self.assertRaises(baseline.BaselineError) as caught:
+                    baseline.validate_baseline(document)
+                self.assertIn(text, str(caught.exception))
+
+    def test_duplicate_metric_key_is_rejected_when_loading(self):
+        document = copy.deepcopy(self.baseline)
+        text = json.dumps(document, indent=2)
+        metric_id = "playback.frame_ms"
+        duplicate = json.dumps(metric_id) + ": " + json.dumps(document["metrics"][metric_id])
+        text = text.replace('"metrics": {', '"metrics": {\n    ' + duplicate + ',', 1)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            handle.write(text)
+            path = handle.name
+        try:
+            with self.assertRaises(baseline.BaselineError) as caught:
+                baseline.load_baseline(path)
+            self.assertIn("duplicate", str(caught.exception))
+            self.assertIn(metric_id, str(caught.exception))
+        finally:
+            os.unlink(path)
+
+    def test_valid_three_run_baseline_loads_and_validates(self):
+        document = baseline.build_baseline(
+            [make_report(), make_report(), make_report()],
+            created="2026-11-16",
+        )
+        self.assertEqual(document["run_count"], 3)
+        self.assertEqual(len(document["source_runs"]), 3)
+        self.assertIs(baseline.validate_baseline(document), document)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(document, handle)
+            path = handle.name
+        try:
+            self.assertEqual(baseline.load_baseline(path)["run_count"], 3)
+        finally:
+            os.unlink(path)
+        for metric in baseline.METRICS:
+            entry = document["metrics"][metric.id]
+            self.assertEqual(len(entry["p50_runs"]), 3)
+            self.assertEqual(len(entry["p95_runs"]), 3)
+            self.assertAlmostEqual(entry["p50"], min(entry["p50_runs"]), places=9)
+            self.assertAlmostEqual(entry["p95"], min(entry["p95_runs"]), places=9)
+
 
 if __name__ == "__main__":
     unittest.main()

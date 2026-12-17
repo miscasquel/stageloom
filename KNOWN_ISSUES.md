@@ -65,8 +65,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 
 ## Tooling and test gaps
 
-- **Baseline validation is weaker than documented.** One-run baselines, missing
-  ungated metrics, and inconsistent stored statistics are accepted.
 - **The default test port is not isolated.** Enabling the add-on starts the
   server on the default `59130`. If another Blender instance owns that port, the
   add-on's initial start fails with the bind error (without clearing simulated
@@ -90,6 +88,20 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The weak baseline-validation issue formerly listed under Tooling is fixed in the
+working tree: `benchmarks/baseline.py build` now requires exactly three reports
+with matching per-run sample counts and records provenance for all three runs;
+validation rejects one-run or non-three-run baselines, missing run provenance,
+missing gated or ungated metrics, unknown/duplicate metric keys (duplicate JSON
+keys are rejected on load), non-finite or non-positive stored values, and
+stored p50/p95/per-run statistics or optional min/max/mean/median fields that do
+not match the samples under the shared type-7 percentile definition. The
+2026-11-17 stored reference baseline still validates; the older 2026-11-16
+historical file is rejected as a legacy median-run baseline. Focused coverage is
+in `blender/tests/core/test_bench_baseline.py`, and
+`scripts/test-bench-baseline` now builds its synthetic baseline from three runs
+and mutates samples consistently.
 
 The silent C# fixture-runner pass issue formerly listed under Tooling is fixed
 in the working tree: fixture directories missing `frame.bin` or `expect.json`

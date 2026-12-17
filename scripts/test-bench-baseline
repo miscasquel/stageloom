@@ -62,7 +62,8 @@ expect_text() {
 }
 
 python3 benchmarks/baseline.py build \
-  --run "$RUN" --out "$TMP/self.json" --created 2026-11-16 >/dev/null
+  --run "$RUN" --run "$RUN" --run "$RUN" \
+  --out "$TMP/self.json" --created 2026-11-16 >/dev/null
 
 run_case 0 "identical run" "$TMP/identical.log" \
   scripts/bench --check-baseline-only \
@@ -77,12 +78,20 @@ mutate() {
 import json
 import sys
 
+sys.path.insert(0, "benchmarks")
+import baseline
+
 factor = float(sys.argv[1])
 source, target = sys.argv[2:4]
 document = json.load(open(source))
 metric = document["metrics"]["pipeline.100k.total_ms"]
-for stat in ("p50", "p95"):
-    metric[stat] = metric[stat] / factor
+metric["samples"] = [value / factor for value in metric["samples"]]
+chunk = len(metric["samples"]) // 3
+runs = [metric["samples"][index * chunk:(index + 1) * chunk] for index in range(3)]
+metric["p50_runs"] = [baseline.percentile(run, 0.50) for run in runs]
+metric["p95_runs"] = [baseline.percentile(run, 0.95) for run in runs]
+metric["p50"] = min(metric["p50_runs"])
+metric["p95"] = min(metric["p95_runs"])
 json.dump(document, open(target, "w"), indent=2)
 PY
 }

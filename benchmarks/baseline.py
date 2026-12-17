@@ -281,10 +281,19 @@ def statistics_for(samples):
     }
 
 
+def _no_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise BaselineError("duplicate JSON object key %r" % key)
+        result[key] = value
+    return result
+
+
 def _load_json(path):
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            return json.load(handle)
+            return json.load(handle, object_pairs_hook=_no_duplicate_keys)
     except FileNotFoundError:
         raise BaselineError("cannot read %s: file not found" % path)
     except OSError as exc:
@@ -354,6 +363,14 @@ def _source_run_record(path, root=None):
     return record
 
 
+def _memory_run_record(index, report):
+    encoded = json.dumps(report, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "path": "<memory:run%d>" % index,
+        "sha256": hashlib.sha256(encoded).hexdigest(),
+    }
+
+
 def build_baseline(reports, source_paths=(), created=None, root=None):
     """Combine clean run reports into the stored baseline.
 
@@ -363,8 +380,16 @@ def build_baseline(reports, source_paths=(), created=None, root=None):
     the baseline, and a sustained code regression still moves every run. The
     per-run values make the choice auditable.
     """
-    if not reports:
-        raise BaselineError("no benchmark runs to build a baseline from")
+    reports = list(reports)
+    if len(reports) != 3:
+        raise BaselineError(
+            "a baseline requires exactly 3 sequential benchmark runs; got %d" % len(reports)
+        )
+    source_paths = list(source_paths or ())
+    if source_paths and len(source_paths) != len(reports):
+        raise BaselineError(
+            "expected 3 source run paths to match the 3 reports; got %d" % len(source_paths)
+        )
     machines = [_machine_of(report, "run %d" % (index + 1)) for index, report in enumerate(reports)]
     machine = machines[0]
     for index, other in enumerate(machines[1:], 2):
@@ -383,6 +408,12 @@ def build_baseline(reports, source_paths=(), created=None, root=None):
             if not samples:
                 raise BaselineError("run %d has no samples for %s" % (index, metric.id))
             run_samples.append(samples)
+        lengths = {len(samples) for samples in run_samples}
+        if len(lengths) != 1:
+            raise BaselineError(
+                "runs disagree on the sample count for %s: %s"
+                % (metric.id, sorted(lengths))
+            )
         p50_runs = [percentile(samples, 0.50) for samples in run_samples]
         p95_runs = [percentile(samples, 0.95) for samples in run_samples]
         pooled = [value for samples in run_samples for value in samples]
@@ -399,6 +430,11 @@ def build_baseline(reports, source_paths=(), created=None, root=None):
             "sample_count": len(pooled),
         }
 
+    source_runs = (
+        [_source_run_record(path, root) for path in source_paths]
+        if source_paths
+        else [_memory_run_record(index, report) for index, report in enumerate(reports, 1)]
+    )
     document = {
         "format": FORMAT,
         "created": created or time.strftime("%Y-%m-%d"),
@@ -406,10 +442,23 @@ def build_baseline(reports, source_paths=(), created=None, root=None):
         "aggregate": "best run",
         "machine": machine,
         "run_count": len(reports),
-        "source_runs": [_source_run_record(path, root) for path in source_paths],
+        "source_runs": source_runs,
         "metrics": metrics,
     }
+    validate_baseline(document)
     return document
+
+
+def _finite_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _close(left, right):
+    return math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-12)
 
 
 def validate_baseline(document):
@@ -420,16 +469,36 @@ def validate_baseline(document):
             "baseline format is %r; expected %r" % (document.get("format"), FORMAT)
         )
     threshold = document.get("threshold_pct")
-    if not isinstance(threshold, (int, float)) or float(threshold) != THRESHOLD_PCT:
+    if not _finite_number(threshold) or float(threshold) != THRESHOLD_PCT:
         raise BaselineError(
             "baseline threshold is %r; the gate is exactly %.1f%%"
             % (threshold, THRESHOLD_PCT)
         )
-    if document.get("aggregate") not in ("best run", "median run"):
+    if document.get("aggregate") != "best run":
         raise BaselineError(
-            "baseline aggregate is %r; expected 'best run' (or legacy 'median run')"
-            % document.get("aggregate")
+            "baseline aggregate is %r; expected 'best run'" % document.get("aggregate")
         )
+    run_count = document.get("run_count")
+    if isinstance(run_count, bool) or run_count != 3:
+        raise BaselineError(
+            "baseline run_count is %r; expected 3 sequential runs" % (run_count,)
+        )
+    source_runs = document.get("source_runs")
+    if not isinstance(source_runs, list) or len(source_runs) != 3:
+        raise BaselineError("baseline must record provenance for exactly 3 source runs")
+    for index, record in enumerate(source_runs, 1):
+        if not isinstance(record, dict):
+            raise BaselineError("baseline source run %d is not an object" % index)
+        path = record.get("path")
+        if not isinstance(path, str) or not path:
+            raise BaselineError("baseline source run %d has no path" % index)
+        digest = record.get("sha256")
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)
+        ):
+            raise BaselineError("baseline source run %d has no valid sha256" % index)
     machine = document.get("machine")
     if not isinstance(machine, dict):
         raise BaselineError("baseline has no machine object")
@@ -453,7 +522,7 @@ def validate_baseline(document):
             )
         for field in ("p50", "p95"):
             value = entry.get(field)
-            if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            if not _finite_number(value):
                 raise BaselineError("baseline metric %r has no finite %s" % (metric_id, field))
             if float(value) <= 0.0:
                 raise BaselineError("baseline metric %r has a non-positive %s" % (metric_id, field))
@@ -461,12 +530,77 @@ def validate_baseline(document):
         if not isinstance(samples, list) or not samples:
             raise BaselineError("baseline metric %r has no raw samples" % metric_id)
         for value in samples:
-            if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            if not _finite_number(value):
                 raise BaselineError("baseline metric %r has a non-finite sample" % metric_id)
+            if float(value) < 0.0:
+                raise BaselineError("baseline metric %r has a negative sample" % metric_id)
+        values = [float(value) for value in samples]
 
-    missing = [metric.id for metric in METRICS if metric.gated and metric.id not in metrics]
+        for field in ("p50_runs", "p95_runs"):
+            runs = entry.get(field)
+            if not isinstance(runs, list) or len(runs) != 3:
+                raise BaselineError(
+                    "baseline metric %r must have exactly 3 %s values" % (metric_id, field)
+                )
+            for value in runs:
+                if not _finite_number(value) or float(value) <= 0.0:
+                    raise BaselineError(
+                        "baseline metric %r has an invalid %s value" % (metric_id, field)
+                    )
+        p50_runs = entry["p50_runs"]
+        p95_runs = entry["p95_runs"]
+        if not _close(entry["p50"], min(p50_runs)):
+            raise BaselineError(
+                "baseline metric %r p50 does not equal the fastest per-run p50"
+                % metric_id
+            )
+        if not _close(entry["p95"], min(p95_runs)):
+            raise BaselineError(
+                "baseline metric %r p95 does not equal the fastest per-run p95"
+                % metric_id
+            )
+        sample_count = entry.get("sample_count")
+        if (
+            isinstance(sample_count, bool)
+            or not isinstance(sample_count, int)
+            or sample_count != len(values)
+        ):
+            raise BaselineError(
+                "baseline metric %r sample_count %r does not match %d samples"
+                % (metric_id, sample_count, len(values))
+            )
+        if len(values) % 3 != 0:
+            raise BaselineError(
+                "baseline metric %r samples do not cover 3 equal runs" % metric_id
+            )
+        chunk = len(values) // 3
+        for field, fraction in (("p50_runs", 0.50), ("p95_runs", 0.95)):
+            for run_index in range(3):
+                part = values[run_index * chunk:(run_index + 1) * chunk]
+                expected = percentile(part, fraction)
+                stored = entry[field][run_index]
+                if not _close(stored, expected):
+                    raise BaselineError(
+                        "baseline metric %r %s[%d] = %r does not match the samples percentile %r"
+                        % (metric_id, field, run_index + 1, stored, expected)
+                    )
+        for field, expected in (
+            ("min", min(values)),
+            ("max", max(values)),
+            ("mean", sum(values) / len(values)),
+            ("median", percentile(values, 0.50)),
+        ):
+            if field in entry:
+                stored = entry[field]
+                if not _finite_number(stored) or not _close(stored, expected):
+                    raise BaselineError(
+                        "baseline metric %r %s = %r is inconsistent with its samples"
+                        % (metric_id, field, stored)
+                    )
+
+    missing = [metric.id for metric in METRICS if metric.id not in metrics]
     if missing:
-        raise BaselineError("baseline is missing gated metric(s): " + ", ".join(missing))
+        raise BaselineError("baseline is missing metric(s): " + ", ".join(missing))
     return document
 
 
