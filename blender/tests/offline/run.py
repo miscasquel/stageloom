@@ -5,10 +5,12 @@ Run by ``scripts/test-blender`` as a *second* Blender process, without
 rest of the engine tests need the server; this process starts with factory
 settings, where ``bpy.app.online_access`` is false, and proves the add-on does
 not listen and explains why. It then enables online access, presses Start, and
-proves the server comes up without a restart.
+proves the server comes up without a restart. It allocates its own free port
+and exports ``STAGELOOM_TEST_PORT`` so concurrent runs never share a port.
 """
 
 import os
+import socket
 import sys
 import time
 
@@ -23,6 +25,23 @@ WHEEL = os.path.join(
 for path in (REPO, os.path.join(REPO, "blender"), WHEEL):
     if path not in sys.path:
         sys.path.insert(0, path)
+
+TEST_PORT_ENV = "STAGELOOM_TEST_PORT"
+DEFAULT_PORT = 59130
+
+
+def _free_port():
+    for _ in range(32):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port != DEFAULT_PORT:
+            return port
+    raise SystemExit("could not allocate a free test port")
+
+
+PORT = _free_port()
+os.environ[TEST_PORT_ENV] = str(PORT)
 
 
 failures = []
@@ -52,9 +71,10 @@ def main():
 
     bpy.context.preferences.system.use_online_access = True
     check("online access now on", bpy.app.online_access)
-    # This process shares the machine with a user's Blender, which may already
-    # hold the default port. The gate is about online access, not the port.
-    bpy.context.preferences.addons["stageloom"].preferences.port = 9166
+    # This process shares the machine with other Blender instances, so use the
+    # runner-allocated free port instead of a fixed or default one. The gate is
+    # about online access, not the port.
+    bpy.context.preferences.addons["stageloom"].preferences.port = PORT
     result = bpy.ops.stageloom.start_server()
     time.sleep(0.3)
     check("Start brings the server up", "FINISHED" in result and server.SERVER.running)

@@ -283,6 +283,12 @@ comparison) and
 `scripts/test-reproducible-gha` (two-build plus copied-tree `.gha`
 comparison) are its steps.
 
+Headless runs isolate the add-on's initial server port: the headless runner and
+offline gate each pick a free loopback port and export `STAGELOOM_TEST_PORT`,
+and preference registration applies that test-only port only while the
+preference is still on the production default `59130`. Saved non-default ports
+and production runs without the variable keep their normal precedence.
+
 Coverage floors: core **93.50%** (90% floor), engine/geometry **89.46%** (80%)
 and pure C# core **93.36%** (80%, with the two RhinoCommon files named as
 exclusions). The 200-stage/100k-triangle/10k-instance scale run passes 38/38

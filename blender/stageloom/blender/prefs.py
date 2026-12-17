@@ -13,6 +13,11 @@ OLD_DATA_ROOT = "~/.local/share/gh-stack"
 # 9130 is BlenderKit's; do not use it for the Stageloom endpoint.
 DEFAULT_PORT = 59130
 OLD_DEFAULT_PORT = 9130
+# Test-only hook: the headless runner picks a free port for each Blender
+# process and exports it here before any test enables the add-on. Registration
+# replaces only the default port; a changed/saved preference still wins, and
+# production (no variable) keeps DEFAULT_PORT.
+TEST_PORT_ENV = "STAGELOOM_TEST_PORT"
 
 
 def _default_data_root():
@@ -172,11 +177,44 @@ def _migrate_old_port():
         )
 
 
+def _test_port():
+    """The port requested by the headless test runner, or None outside tests."""
+    raw = os.environ.get(TEST_PORT_ENV)
+    if not raw:
+        return None
+    try:
+        port = int(raw)
+    except ValueError:
+        return None
+    if not 1024 <= port <= 65535 or port == DEFAULT_PORT:
+        return None
+    return port
+
+
+def _apply_test_port():
+    """Isolate an unmodified default port during headless test registration.
+
+    Only a preference still at the production default is replaced. A saved
+    non-default port (or a later preference change) is left alone, so saved
+    port behavior and re-enables are unchanged.
+    """
+    port = _test_port()
+    if port is None:
+        return
+    try:
+        settings = bpy.context.preferences.addons[__package__.rsplit(".", 1)[0]].preferences
+    except (KeyError, AttributeError):
+        return
+    if settings.port == DEFAULT_PORT:
+        settings.port = port
+
+
 def register():
     bpy.utils.register_class(StageloomPreferences)
     refresh_log_level()
     _migrate_old_port()
     _migrate_old_data_root()
+    _apply_test_port()
 
 
 def unregister():

@@ -65,10 +65,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 
 ## Tooling and test gaps
 
-- **The default test port is not isolated.** Enabling the add-on starts the
-  server on the default `59130`. If another Blender instance owns that port, the
-  add-on's initial start fails with the bind error (without clearing simulated
-  connection state) until a test class starts its own free port.
 - **Native Rhino geometry and instance checks skip under Wine.** The C# suites
   print explicit `SKIP native ...` lines.
 - **C# and `.gha` reproducibility are local-only.** CI explicitly skips them and
@@ -82,6 +78,16 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The default test port isolation issue formerly listed under Tooling is fixed
+in the working tree: the headless runner and offline gate each pick a free
+loopback port and export `STAGELOOM_TEST_PORT`; add-on preference registration
+applies that test-only port only to an unmodified production default, while
+saved non-default preferences, later preference changes and production (no
+variable) keep their normal behavior. Concurrent headless runs no longer
+collide on `59130` or a fixed offline port. See
+`blender/tests/headless/test_registration.py` and
+`blender/tests/offline/run.py`.
 
 The weak baseline-validation issue formerly listed under Tooling is fixed in the
 working tree: `benchmarks/baseline.py build` now requires exactly three reports

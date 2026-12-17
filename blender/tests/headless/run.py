@@ -10,6 +10,7 @@ exceeds the cap, so CI and the shell both see it.
 
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -34,10 +35,31 @@ for _path in (
         sys.path.insert(0, _path)
 
 DEFAULT_TIMEOUT = 120.0
+# The add-on reads this test-only port at add-on registration. Keeping the
+# runner out of the user's default port lets concurrent Blender test processes
+# coexist even when another Blender owns 59130.
+TEST_PORT_ENV = "STAGELOOM_TEST_PORT"
+DEFAULT_PORT = 59130
 # A test stuck in C code cannot be interrupted by a Python signal. The
 # watchdog waits one extra second for the SIGALRM path to record its error,
 # then reports the test id and terminates the process.
 WATCHDOG_GRACE = 1.0
+
+
+def _free_test_port():
+    """A loopback port not used by another process and not the production default."""
+    for _ in range(32):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port != DEFAULT_PORT:
+            return port
+    raise SystemExit("could not allocate a free test port")
+
+
+def _configure_test_port():
+    """Give this Blender test process its own add-on registration port."""
+    os.environ[TEST_PORT_ENV] = str(_free_test_port())
 
 
 def _timeout_from_environment():
@@ -216,6 +238,7 @@ class _TimeoutLoader(unittest.TestLoader):
 
 
 def main():
+    _configure_test_port()
     pattern = os.environ.get("STAGELOOM_TEST_PATTERN", "test_*.py")
     try:
         suite = _TimeoutLoader().discover(

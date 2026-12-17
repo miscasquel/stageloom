@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import bpy
 
@@ -14,6 +15,76 @@ from stageloom.blender import bridge
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import diagnostics as engine_diagnostics
 from stageloom.blender.engine import triggers as engine_triggers
+
+
+class DefaultPortIsolationTests(unittest.TestCase):
+    """The headless runner's isolated port owns an initial add-on enable."""
+
+    @classmethod
+    def setUpClass(cls):
+        from stageloom.blender import prefs as prefs_mod
+
+        cls.env_port = int(os.environ[prefs_mod.TEST_PORT_ENV])
+        # Hold the production default busy when it is free; if an external
+        # process already owns it, that reproduces the same conflict.
+        cls.blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            cls.blocker.bind(("127.0.0.1", prefs_mod.DEFAULT_PORT))
+            cls.blocker.listen(1)
+        except OSError:
+            cls.blocker.close()
+            cls.blocker = None
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.preferences.addon_enable(module="stageloom")
+
+    @classmethod
+    def tearDownClass(cls):
+        bpy.ops.preferences.addon_disable(module="stageloom")
+        if cls.blocker is not None:
+            cls.blocker.close()
+
+    def test_01_initial_enable_binds_the_isolated_test_port(self):
+        from stageloom.blender import prefs as prefs_mod
+        from stageloom.blender import server as server_mod
+
+        self.assertNotEqual(self.env_port, prefs_mod.DEFAULT_PORT)
+        self.assertTrue(server_mod.SERVER.running)
+        self.assertEqual(server_mod.SERVER.port, self.env_port)
+        self.assertEqual(bridge.state["error"], "")
+
+    def test_02_test_hook_only_replaces_the_default_port(self):
+        from stageloom.blender import prefs as prefs_mod
+
+        settings = bpy.context.preferences.addons["stageloom"].preferences
+        original = settings.port
+        try:
+            settings.port = prefs_mod.DEFAULT_PORT
+            prefs_mod._apply_test_port()
+            self.assertEqual(settings.port, self.env_port)
+
+            custom = free_port()
+            while custom == prefs_mod.DEFAULT_PORT:
+                custom = free_port()
+            settings.port = custom
+            prefs_mod._apply_test_port()
+            self.assertEqual(
+                settings.port,
+                custom,
+                "the test hook overrode a changed/saved preference",
+            )
+
+            settings.port = prefs_mod.DEFAULT_PORT
+            with mock.patch.dict(os.environ, clear=False) as environment:
+                environment.pop(prefs_mod.TEST_PORT_ENV, None)
+                self.assertIsNone(prefs_mod._test_port())
+                prefs_mod._apply_test_port()
+            self.assertEqual(
+                settings.port,
+                prefs_mod.DEFAULT_PORT,
+                "production registration without the test variable changed the default",
+            )
+        finally:
+            settings.port = original
 
 
 class RegistrationOrderTests(unittest.TestCase):
