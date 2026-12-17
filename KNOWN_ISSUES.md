@@ -76,8 +76,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 - **CI tests Blender 5.3 only**, while the add-on declares Blender 5.2 as its
   compatibility floor.
 - **`docs/code-health.md` is stale.** Regenerate with `scripts/code-health`.
-- **`fake_gh` exits 0 when it fails to connect.** `main()` returns 1, but the
-  return value is not passed to `SystemExit`.
 - **The current `dist/` zip does not match the documented v0.8.1 release hash.**
   This is a working-tree rebuild after T12, not evidence that the published
   GitHub asset is wrong. `dist/` is ignored by Git.

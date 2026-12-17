@@ -539,6 +539,6 @@ def _with_extras(sections, scale):
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        raise SystemExit(asyncio.run(main()))
     except KeyboardInterrupt:
         pass
