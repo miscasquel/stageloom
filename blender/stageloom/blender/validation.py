@@ -8,18 +8,19 @@ validators and is shared by the response apply path and the geometry writers,
 so a malformed peer frame is rejected (or, for the attribute notes the C#
 side skips, reported and skipped) before any Blender datablock is touched.
 
-Pure standard library: no numpy and no bpy.  Containers may be stdlib
-``array.array`` values (what the codec decodes), numpy-like arrays (the tests
-and internal callers pass these) or plain Python sequences.  A typed container
-must carry the wire dtype; it is never coerced.
+This is the Blender-side semantic boundary: no bpy dependency, stdlib only
+except for a lazy optional numpy import when ``vectorized=True``.
+Containers may be stdlib ``array.array`` values (what the codec decodes),
+numpy-like arrays (the tests and internal callers pass these) or plain Python
+sequences.  A typed container must carry the wire dtype; it is never coerced.
 """
 
 import array
 import math
 
-from ._protocol_tables import DTYPE_FORMATS as DTYPE_FORMATS
-from ._protocol_tables import NUMPY_DTYPES as NUMPY_DTYPES
-from ._protocol_tables import WIRE_TYPES as WIRE_TYPES
+from ..core._protocol_tables import DTYPE_FORMATS as DTYPE_FORMATS
+from ..core._protocol_tables import NUMPY_DTYPES as NUMPY_DTYPES
+from ..core._protocol_tables import WIRE_TYPES as WIRE_TYPES
 
 
 class ValidationError(Exception):

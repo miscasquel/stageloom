@@ -14,10 +14,10 @@ import unittest
 import bpy
 import numpy as np
 
-from stageloom.blender import geometry_io, helpers
+from stageloom.blender import geometry_io, helpers, validation
 from stageloom.blender.engine import apply as engine_apply
 from stageloom.core import attributes as attr_mod
-from stageloom.core import codec, validation
+from stageloom.core import codec
 
 
 class SemanticValidationTests(unittest.TestCase):

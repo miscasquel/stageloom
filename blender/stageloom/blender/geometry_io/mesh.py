@@ -6,7 +6,7 @@ side.
 
 import numpy as np
 
-from ...core import validation
+from .. import validation
 from .common import (CREASE_ATTRIBUTE, GeometryIOError, _active_color,
                      _color_bytes, _count_note, _note, crv_sections,
                      write_color_attribute)

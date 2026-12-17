@@ -1,6 +1,6 @@
 """Layer A: the shared semantic validation boundary (issue #13).
 
-Pure-core tests for ``core/validation.py``: the declarative section schema,
+Pure-Python tests for ``blender/validation.py``: the declarative section schema,
 dtype/shape/group checks, attribute descriptor grammar (C# note-and-skip
 parity), instance row all-or-nothing pairing, and the shared malformed vectors
 in ``protocol/validation-cases.json``. No Blender, no numpy.
@@ -14,7 +14,8 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from blender.stageloom.core import codec, validation  # noqa: E402
+from blender.stageloom.blender import validation  # noqa: E402
+from blender.stageloom.core import codec  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 VECTORS = os.path.join(ROOT, "protocol", "validation-cases.json")

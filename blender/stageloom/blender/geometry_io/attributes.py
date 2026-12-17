@@ -7,7 +7,7 @@ in both directions; ``WIRE_TYPES`` (in core) owns which types travel.
 import numpy as np
 
 from ...core import attributes as attr_mod
-from ...core import validation
+from .. import validation
 
 from .common import (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE, GeometryIOError,
                      _active_color, _count_note)

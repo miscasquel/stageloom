@@ -5,7 +5,7 @@ poly/NURBS/bezier spline builders.
 import numpy as np
 
 from ...core import attributes as attr_mod
-from ...core import validation
+from .. import validation
 from .. import prefs
 from .attributes import _attribute_values, _emit_mapped
 from .common import (GeometryIOError, _count_note, _note, crv_sections)

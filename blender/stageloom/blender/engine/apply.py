@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 
 from ...core import attributes as attributes_mod
-from ...core import validation
+from .. import validation
 from .. import geometry_io, helpers, nodes, prefs
 from .. import stack as stack_mod
 from .lifecycle import _ordered_stages

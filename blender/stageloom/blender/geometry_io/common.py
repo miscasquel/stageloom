@@ -3,8 +3,8 @@ transfer shared by meshes and point clouds, and the one ``crv.*`` builder."""
 
 import numpy as np
 
-from ...core import validation
-from ...core.validation import ValidationError
+from .. import validation
+from ..validation import ValidationError
 
 CREASE_ATTRIBUTE = "crease_edge"
 COLOR_ATTRIBUTE = "Col"

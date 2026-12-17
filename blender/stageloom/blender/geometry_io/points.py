@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ...core import validation
+from .. import validation
 from .common import (GeometryIOError, _active_color, _color_bytes,
                      write_color_attribute)
 
