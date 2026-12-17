@@ -24,6 +24,7 @@ run_csc \
   /out:"$(win_path "$EXE")" \
   /r:System.Numerics.dll \
   "$(win_path "$PWD/grasshopper/src/core/Json.cs")" \
+  "$(win_path "$PWD/grasshopper/src/core/ProtocolTables.generated.cs")" \
   "$(win_path "$PWD/grasshopper/src/core/Frame.cs")" \
   "$(win_path "$PWD/grasshopper/src/core/ParamValues.cs")" \
   "$(win_path "$PWD/grasshopper/bench/ParamBench.cs")"

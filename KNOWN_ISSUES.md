@@ -65,9 +65,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 
 ## Tooling and test gaps
 
-- **`scripts/bench-gha` does not compile.** It omits
-  `grasshopper/src/core/ProtocolTables.generated.cs`; `Frame.cs` references
-  `ProtocolTables`.
 - **The C# fixture runner can pass silently.** Fixture directories missing
   `frame.bin` or `expect.json` are skipped, and typed-accessor failures are added
   after `Report()` so they are never counted.
