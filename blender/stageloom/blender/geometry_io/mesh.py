@@ -6,9 +6,10 @@ side.
 
 import numpy as np
 
+from ...core import validation
 from .common import (CREASE_ATTRIBUTE, GeometryIOError, _active_color,
                      _color_bytes, _count_note, _note, crv_sections,
-                     sections_by_name, write_color_attribute)
+                     write_color_attribute)
 from .attributes import mesh_attributes, wire_attributes
 from .points import POINT_RADIUS_DEFAULT
 
@@ -272,7 +273,8 @@ def select_mesh_group(by_name):
     return None
 
 
-def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None):
+def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None,
+                     validated=False):
     """Update ``mesh`` from sections, in place.
 
     Exactly one complete group is selected first (``select_mesh_group``). Its
@@ -287,15 +289,21 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None):
     ``mesh.loops`` at all. A present-but-different token rebuilds directly (the
     token already proves the topology differs), and an absent token keeps the
     verified comparison for old peers. Extra sections (curves, points) are
-    ignored here; they belong to other components.
+    ignored here; they belong to other components. ``validated`` is used only
+    by the apply path after the shared whole-frame validator already ran.
     """
-    by_name = sections_by_name(sections)
+    if validated:
+        by_name = validation.index_sections(sections)
+    else:
+        by_name = validation.validate_sections(sections, vectorized=True)
 
     group = select_mesh_group(by_name)
     if group is None:
         raise GeometryIOError("sections need verts, face_counts and face_indices")
     prefix = group + "."
 
+    # Every dtype/count/index rule was validated by the shared boundary above;
+    # this conversion therefore never coerces a mismatched wire array.
     try:
         verts = np.ascontiguousarray(by_name[prefix + "verts"], dtype=np.float32).reshape(-1, 3)
         counts = np.ascontiguousarray(by_name[prefix + "face_counts"], dtype=np.uint32).reshape(-1)
@@ -303,18 +311,6 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None):
     except (TypeError, ValueError):
         raise GeometryIOError(
             "%sverts must be N x 3 floats and face arrays flat integers" % prefix
-        )
-    total = int(counts.sum())
-    if len(indices) != total:
-        raise GeometryIOError(
-            "face_indices length %d != sum(face_counts) %d" % (len(indices), total)
-        )
-    if len(counts) and int(counts.min()) < 3:
-        raise GeometryIOError("face_counts must be at least 3 vertices per face")
-    if len(indices) and int(indices.max()) >= len(verts):
-        raise GeometryIOError(
-            "face_indices refer to vertex %d, but only %d vertices were sent"
-            % (int(indices.max()), len(verts))
         )
 
     lengths_match = (
@@ -438,6 +434,13 @@ def write_creases(mesh, creases, notes=None):
         attr = mesh.attributes.new(CREASE_ATTRIBUTE, "FLOAT", "EDGE")
     values = np.zeros(len(mesh.edges), dtype=np.float32)
     if creases is not None:
+        for label, raw_values, expected in (
+            ("crease_edges", creases[0], "u32"),
+            ("crease_values", creases[1], "f32"),
+        ):
+            problem = validation.dtype_problem(label, raw_values, expected)
+            if problem is not None:
+                raise GeometryIOError(problem)
         edges = np.asarray(creases[0], dtype=np.uint32).reshape(-1, 2)
         cv = np.asarray(creases[1], dtype=np.float32).reshape(-1)
         if len(edges) != len(cv):

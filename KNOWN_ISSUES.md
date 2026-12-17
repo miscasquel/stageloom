@@ -24,19 +24,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ### Medium
 
-#### 13. Blender-side semantic validation is weaker than the C# side
-
-Blender validates section names and byte counts, but not every protocol-required
-dtype, attribute descriptor count/component value, or instance row pairing.
-Geometry dtypes are coerced with NumPy where C# rejects mismatches; malformed
-attribute descriptors are written where C# notes and skips them; mismatched
-instance row pairs are truncated to the shorter side where C# drops all rows. A
-malformed or buggy peer can therefore be silently coerced or partially applied
-instead of being reported.
-
-**Workaround:** use the shipped Grasshopper plugin. Treat third-party or scripted
-protocol peers as untrusted and validate their output before use.
-
 #### 14. Response application is not fully atomic
 
 Definition namespaces, descriptors, and row targets are prevalidated, but
@@ -124,6 +111,18 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The weaker Blender semantic validation issue formerly listed as Medium issue
+#13 is fixed in the working tree: one shared validator at the response/apply
+boundary checks every protocol geometry group's dtype, shape, count and
+completeness before any Blender mutation, rejects NumPy-coerced dtype
+mismatches, validates attribute descriptors strictly (components/count/section/
+offsets/definition; malformed fields are noted and skipped like C#, malformed
+targets are a classified `bad_frame`), and makes instance row pairs
+all-or-nothing without truncation. Shared valid/malformed vectors in
+`protocol/validation-cases.json` run in both the Python and C# suites. See
+[docs/protocol.md](docs/protocol.md) §5 and
+`blender/tests/headless/test_semantic_validation.py`.
 
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer

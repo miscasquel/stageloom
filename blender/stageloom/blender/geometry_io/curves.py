@@ -5,10 +5,10 @@ poly/NURBS/bezier spline builders.
 import numpy as np
 
 from ...core import attributes as attr_mod
+from ...core import validation
 from .. import prefs
 from .attributes import _attribute_values, _emit_mapped
-from .common import (GeometryIOError, _count_note, _note, crv_sections,
-                     sections_by_name)
+from .common import (GeometryIOError, _count_note, _note, crv_sections)
 
 CURVE_POLY, CURVE_BEZIER, CURVE_NURBS = 0, 1, 2
 
@@ -358,7 +358,7 @@ def _component_bezier_net(positions, handle_left, handle_right, first, length, i
     return net
 
 
-def sections_to_curve(curve, sections):
+def sections_to_curve(curve, sections, validated=False):
     """Rebuild a Blender Curve datablock from ``crv.*`` sections, in place.
 
     The whole group is validated before ``curve`` is touched: section lengths,
@@ -366,105 +366,49 @@ def sections_to_curve(curve, sections):
     weight. A malformed group raises ``GeometryIOError``; it is never truncated
     or completed with an invented zero weight.
     """
-    by_name = sections_by_name(sections)
-
     names = (
         "crv.points", "crv.counts", "crv.types", "crv.orders",
         "crv.knots_mode", "crv.cyclic",
     )
-    if not any(name in by_name for name in names):
+    if hasattr(sections, "keys"):
+        section_names = list(sections.keys())
+    else:
+        try:
+            section_names = [
+                entry[0] if isinstance(entry, (tuple, list)) and entry
+                else None
+                for entry in sections
+            ]
+        except TypeError:
+            section_names = []
+    if not any(
+        isinstance(name, str) and name.startswith("crv.")
+        for name in section_names
+    ):
         raise GeometryIOError("curve sections need crv.points and crv.counts")
-    if "crv.points" not in by_name or "crv.counts" not in by_name:
-        raise GeometryIOError("curve group is incomplete: crv.points/crv.counts missing")
+    if validated:
+        by_name = validation.index_sections(sections)
+    else:
+        by_name = validation.validate_sections(sections, vectorized=True)
 
     try:
-        points = np.asarray(by_name["crv.points"], dtype=np.float32)
-        if points.size % 4:
-            raise ValueError
-        points = points.reshape(-1, 4)
+        points = np.asarray(by_name["crv.points"], dtype=np.float32).reshape(-1, 4)
         counts = np.asarray(by_name["crv.counts"], dtype=np.uint32).reshape(-1)
-    except (TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
         raise GeometryIOError("crv.points must be N x 4 floats and crv.counts a u32 list")
 
     n_curves = len(counts)
     arrays = {}
     for name in names[2:]:
         if name not in by_name:
-            if n_curves == 0:
-                arrays[name] = np.zeros(0, dtype=np.uint8)
-                continue
-            raise GeometryIOError("%s is missing for %d curves" % (name, n_curves))
-        try:
-            values = np.asarray(by_name[name]).reshape(-1)
-            if len(values) != n_curves:
-                raise GeometryIOError(
-                    "%s has %d entries for %d curves" % (name, len(values), n_curves)
-                )
-            if len(values) and (values.min() < 0 or values.max() > 255):
-                raise GeometryIOError("%s has a value outside u8 range" % name)
-            arrays[name] = values.astype(np.uint8)
-        except GeometryIOError:
-            raise
-        except (TypeError, ValueError) as exc:
-            raise GeometryIOError("%s is not a u8 list: %s" % (name, exc))
+            arrays[name] = np.zeros(0, dtype=np.uint8)
+            continue
+        arrays[name] = np.asarray(by_name[name], dtype=np.uint8).reshape(-1)
 
     types = arrays["crv.types"]
     orders = arrays["crv.orders"]
     modes = arrays["crv.knots_mode"]
     cyclic = arrays["crv.cyclic"]
-
-    total = int(counts.sum())
-    if total != len(points):
-        raise GeometryIOError(
-            "crv.points length %d != sum(crv.counts) %d" % (len(points), total)
-        )
-
-    at = 0
-    for i in range(n_curves):
-        raw_count = int(counts[i])
-        if raw_count < 2:
-            raise GeometryIOError(
-                "curve %d has %d points; at least 2 are required" % (i, raw_count)
-            )
-        chunk = points[at : at + raw_count]
-        at += raw_count
-        type_value = int(types[i])
-        mode = int(modes[i])
-        order = int(orders[i])
-        if type_value > CURVE_NURBS:
-            raise GeometryIOError("curve %d has type %d" % (i, type_value))
-        if mode > KNOTS_BEZIER:
-            raise GeometryIOError("curve %d has knot mode %d" % (i, mode))
-        if cyclic[i] > 1:
-            raise GeometryIOError("curve %d cyclic flag is %d" % (i, cyclic[i]))
-
-        bezier = type_value == CURVE_BEZIER or (
-            type_value == CURVE_NURBS and mode == KNOTS_BEZIER
-        )
-        if bezier:
-            if raw_count < 4 or (raw_count - 1) % 3:
-                raise GeometryIOError(
-                    "curve %d is a Bezier net with %d points; expected 3k+1"
-                    % (i, raw_count)
-                )
-        elif type_value == CURVE_NURBS:
-            if order < 2 or order > 6:
-                raise GeometryIOError(
-                    "curve %d NURBS order is %d; expected 2..6" % (i, order)
-                )
-            if order > raw_count:
-                raise GeometryIOError(
-                    "curve %d NURBS order %d exceeds its %d control points"
-                    % (i, order, raw_count)
-                )
-
-        weights = chunk[:, 3]
-        if not np.all(np.isfinite(weights)) or not np.all(weights > 0.0):
-            bad = int(np.nonzero(~np.isfinite(weights) | (weights <= 0.0))[0][0])
-            raise GeometryIOError(
-                "curve %d point %d has weight %r; weights must be finite and positive"
-                % (i, bad, float(weights[bad]))
-            )
 
     curve.splines.clear()
     at = 0

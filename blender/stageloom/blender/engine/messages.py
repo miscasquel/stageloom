@@ -3,6 +3,7 @@
 import time
 import traceback
 
+from ...core import validation
 from .. import bridge, geometry_io, nodes, prefs, props
 from .. import stack as stack_mod
 from . import apply as apply_mod, lifecycle as lifecycle_mod
@@ -499,6 +500,9 @@ def _handle_response(header, sections):
         changed = out_hash != stage.applied_out_hash
         repair = False
         try:
+            # Check the header's declared dtypes against the protocol schema
+            # before the plan/apply boundary touches any helper.
+            validation.validate_header_sections(header, sections)
             repair = changed or apply_mod._needs_repair(
                 obj, stage, sections, attributes, definitions
             )

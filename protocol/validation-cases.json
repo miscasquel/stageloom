@@ -1,0 +1,2659 @@
+{
+  "cases": [
+    {
+      "direction": "both",
+      "expect": {
+        "reject": false
+      },
+      "kind": "geometry",
+      "name": "geometry: valid triangle mesh",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh verts dtype i32 is rejected",
+      "sections": [
+        {
+          "dtype": "i32",
+          "name": "mesh.verts",
+          "values": [
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh face_counts dtype f32 is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh face_indices dtype u8 is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh colors dtype f32 is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "mesh.colors",
+          "values": [
+            255.0,
+            0.0,
+            0.0,
+            255.0,
+            0.0,
+            255.0,
+            0.0,
+            255.0,
+            0.0,
+            0.0,
+            255.0,
+            255.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh verts not xyz triples is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh face sum short is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh face sum long is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh face index out of range is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh repeated vertex is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: mesh colors count mismatch is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "mesh.colors",
+          "values": [
+            255.0,
+            0.0,
+            0.0,
+            255.0,
+            0.0,
+            255.0,
+            0.0,
+            255.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: valid partial mesh group is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: subd verts dtype i32 is rejected",
+      "sections": [
+        {
+          "dtype": "i32",
+          "name": "subd.verts",
+          "values": [
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "subd.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "subd.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": false
+      },
+      "kind": "geometry",
+      "name": "geometry: valid subd triangle",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "subd.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "subd.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "subd.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": false
+      },
+      "kind": "geometry",
+      "name": "geometry: valid polyline curve",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve points dtype i32 is rejected",
+      "sections": [
+        {
+          "dtype": "i32",
+          "name": "crv.points",
+          "values": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve types dtype u32 is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.types",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve missing types is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve counts sum mismatch is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve unknown type is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve NURBS order out of range is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            7
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            1
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve malformed Bezier net is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            4
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: curve zero weight is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "crv.points",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "crv.counts",
+          "values": [
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.types",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.orders",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.knots_mode",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "crv.cyclic",
+          "values": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": false
+      },
+      "kind": "geometry",
+      "name": "geometry: valid point cloud",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "pts.positions",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            2.0,
+            3.0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "pts.radii",
+          "values": [
+            0.01,
+            0.02
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "pts.colors",
+          "values": [
+            255,
+            0,
+            0,
+            255,
+            0,
+            255,
+            0,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: point positions dtype u32 is rejected",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "pts.positions",
+          "values": [
+            0,
+            0,
+            0,
+            1,
+            2,
+            3
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "pts.radii",
+          "values": [
+            0.01,
+            0.02
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "pts.colors",
+          "values": [
+            255,
+            0,
+            0,
+            255,
+            0,
+            255,
+            0,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: point positions bad shape is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "pts.positions",
+          "values": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "pts.radii",
+          "values": [
+            0.01,
+            0.02
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "pts.colors",
+          "values": [
+            255,
+            0,
+            0,
+            255,
+            0,
+            255,
+            0,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: point radii count mismatch is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "pts.positions",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            2.0,
+            3.0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "pts.radii",
+          "values": [
+            0.01
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "pts.colors",
+          "values": [
+            255,
+            0,
+            0,
+            255,
+            0,
+            255,
+            0,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: point colors count mismatch is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "pts.positions",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            2.0,
+            3.0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "pts.radii",
+          "values": [
+            0.01,
+            0.02
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "pts.colors",
+          "values": [
+            255,
+            0,
+            0,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "reject": true
+      },
+      "kind": "geometry",
+      "name": "geometry: incomplete point group is rejected",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "pts.radii",
+          "values": [
+            0.01,
+            0.02
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": true,
+        "rows": 2
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: matching pair reads all rows",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "inst.ref_def",
+          "values": [
+            0,
+            0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "inst.transforms",
+          "values": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": false
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: extra transforms drop all rows",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "inst.ref_def",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "inst.transforms",
+          "values": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": false
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: extra refs drop all rows",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "inst.ref_def",
+          "values": [
+            0,
+            0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "inst.transforms",
+          "values": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": false
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: transforms not 16-float aligned drop all rows",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "inst.ref_def",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "inst.transforms",
+          "values": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": false
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: ref_def wrong dtype drops all rows",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "inst.ref_def",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "inst.transforms",
+          "values": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": false
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: transforms wrong dtype drops all rows",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "inst.ref_def",
+          "values": [
+            0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "inst.transforms",
+          "values": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "direction": "both",
+      "expect": {
+        "ok": false
+      },
+      "header": {
+        "definitions": [
+          {
+            "name": "A"
+          }
+        ]
+      },
+      "kind": "rows",
+      "name": "rows: empty pair reads no rows",
+      "sections": [
+        {
+          "dtype": "u32",
+          "name": "inst.ref_def",
+          "values": []
+        },
+        {
+          "dtype": "f32",
+          "name": "inst.transforms",
+          "values": []
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "load",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [
+          "load"
+        ],
+        "skipped": []
+      },
+      "kind": "descriptor",
+      "name": "attribute: valid FLOAT descriptor attaches",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 1,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT_VECTOR"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: components mismatch is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 2,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: count does not match values is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "NOPE"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: unknown type is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "INSTANCE",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: unknown domain is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "bogus",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: unknown group is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: missing section is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: missing count is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": "3",
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: non-integer count is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": "1",
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: non-integer components is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: wrong values dtype is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "i32",
+          "name": "attr.0.values",
+          "values": [
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 1,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "offsets": "attr.0.offsets",
+          "section": "attr.0.values",
+          "type": "STRING"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: malformed STRING offsets are skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "attr.0.values",
+          "values": [
+            97,
+            98,
+            99
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "attr.0.offsets",
+          "values": [
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 1,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "offsets": "attr.0.offsets",
+          "section": "attr.0.values",
+          "type": "STRING"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: STRING without offsets is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "attr.0.values",
+          "values": [
+            97,
+            98,
+            99
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 1,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "offsets": "attr.0.offsets",
+          "section": "attr.0.values",
+          "type": "STRING"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: STRING invalid UTF-8 is skipped",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "u8",
+          "name": "attr.0.values",
+          "values": [
+            195,
+            40
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "attr.0.offsets",
+          "values": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "descriptors": [
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "bad",
+          "section": "attr.0.values",
+          "type": "NOPE"
+        },
+        {
+          "components": 1,
+          "count": 3,
+          "domain": "POINT",
+          "group": "mesh",
+          "name": "good",
+          "section": "attr.0.values",
+          "type": "FLOAT"
+        }
+      ],
+      "direction": "both",
+      "expect": {
+        "attached": [
+          "good"
+        ],
+        "skipped": [
+          "bad"
+        ]
+      },
+      "kind": "descriptor",
+      "name": "attribute: malformed descriptor does not block a valid neighbour",
+      "sections": [
+        {
+          "dtype": "f32",
+          "name": "mesh.verts",
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_counts",
+          "values": [
+            3
+          ]
+        },
+        {
+          "dtype": "u32",
+          "name": "mesh.face_indices",
+          "values": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "dtype": "f32",
+          "name": "attr.0.values",
+          "values": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ]
+    }
+  ],
+  "version": 1
+}

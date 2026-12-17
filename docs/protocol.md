@@ -259,10 +259,14 @@ attribute contributes one `attr.<i>.values` section plus one entry in the frame'
 ```
 
 - `group` is the geometry group it belongs to: `mesh`, `subd`, `crv`, or `pts`.
-- `name` is the attribute's name; `domain` is `POINT`, `EDGE`, `FACE`, `CORNER`,
-  `CURVE` or `INSTANCE`; `type` is Blender's attribute vocabulary: `FLOAT`,
-  `INT`, `BOOLEAN`, `STRING`, `FLOAT_VECTOR`, `FLOAT2`, `FLOAT4`, `FLOAT_COLOR`,
-  `BYTE_COLOR`, `QUATERNION`, `FLOAT4X4`, `INT8`, `INT16_2D`, `INT32_2D`.
+- `name` is the attribute's name; `type` is Blender's attribute vocabulary:
+  `FLOAT`, `INT`, `BOOLEAN`, `STRING`, `FLOAT_VECTOR`, `FLOAT2`, `FLOAT4`,
+  `FLOAT_COLOR`, `BYTE_COLOR`, `QUATERNION`, `FLOAT4X4`, `INT8`, `INT16_2D`,
+  `INT32_2D`. Allowed domains depend on the group: `POINT`, `EDGE`, `FACE`,
+  `CORNER` for `mesh`/`subd`; `POINT` for `pts`; `CURVE`, `EDGE`, `POINT`,
+  `CURVE_POINT` for `crv` (`CURVE_POINT` is the curve-local storage form of a
+  per-point list). An unknown group/domain/type is a malformed descriptor that
+  is noted and skipped.
 - `components` is the values per element, `count` the elements. The section dtype
   follows from the type: `f32` for floats and compound types, `i32` for
   `INT`/`INT8`/`INT16_2D`/`INT32_2D`, `u8` for `BOOLEAN` (0/1) and `BYTE_COLOR`.
@@ -284,6 +288,42 @@ attribute contributes one `attr.<i>.values` section plus one entry in the frame'
   `domain: "CURVE"` (one value per edge/curve) and its POINT attributes to
   `group: "crv"`, `domain: "POINT"` (two values per edge, in edge order `a, b`).
   Vertices with no edge map to `group: "pts"`, `domain: "POINT"`.
+
+**Semantic validation (consumer side).** Framing (header, section table, item
+sizes and declared byte counts) is the codec's job; the fixed geometry groups
+above have a second, semantic validation boundary before any geometry is
+mutated. Both Blender's response apply path and the C# conversion/attribute/
+instance code enforce the same rules. Blender uses a vectorized NumPy predicate
+for typed wire/numpy arrays (falling back to the pure-Python reference validator
+for plain sequences or to report the exact error) and validates the whole
+response once before the geometry writers run:
+
+- Every known geometry section must carry its table dtype exactly (no NumPy
+  coercion), its fixed shape/count relationship, and complete groups: mesh/SubD
+  `verts` is xyz triples, each face count is `>= 3`, `face_counts` sums to
+  `face_indices`, every index is in range and no face repeats a vertex; curve
+  points are xyzw, counts sum to points, per-curve flags/orders/types are in
+  range and weights are finite and positive; point positions are xyz triples
+  with matching radii and RGBA colours. A malformed group is a `bad_frame`
+  (a classified stage error on Blender) and is never partially applied.
+- Instance rows are all-or-nothing. `inst.ref_def` must be `u32` and
+  `inst.transforms` `f32` with a whole number of 16-float rows; the two sides
+  must hold the same row count. A missing half, wrong dtype, unaligned
+  transforms or mismatched length is reported and contributes **no** rows
+  (every row is dropped, never truncated to the shorter side).
+- Attribute descriptors are validated from their fields and data. A descriptor
+  whose `definition`/`part` is invalid, or whose `section`/`offsets` namespace
+  does not match that definition/part, is a `bad_frame` (§5.2). A correctly
+  targeted descriptor with malformed fields or data (unknown/missing
+  group/name/type/domain/section/count, components not matching the type,
+  wrong value dtype, count not matching the section or target domain, missing
+  or malformed STRING offsets, invalid UTF-8) is reported as a note and
+  skipped, matching C# `AttributeStore.Attach`; a valid neighbour in the same
+  frame still attaches. Duplicate attribute names on one target follow the C#
+  dictionary rule (the later descriptor wins).
+- `protocol/validation-cases.json` holds shared valid/malformed vectors for
+  geometry, row pairs and descriptor handling, checked by both the Python
+  core suite and the C# instance/grammar suite.
 
 ### 5.2 Instances
 
@@ -329,7 +369,9 @@ order:
 - Rows are `inst.ref_def` (u32, `[R]`) and `inst.transforms` (f32, `[R,16]`):
   one definition index and one 4x4 matrix per row. Both sections are
   all-or-nothing; `inst.ref_def` length is `R` and `inst.transforms` length is
-  `R*16`.
+  `R*16`. A missing half, wrong dtype, unaligned transforms or mismatched pair
+  length is reported and drops **all** rows; it is never truncated to the
+  shorter side.
 - Definition `i`'s own nested rows are `idef.<i>.inst.ref_def` /
   `idef.<i>.inst.transforms`, referencing other definitions in the table. They
   stay at definition level for a multi-part definition too: there is no
@@ -362,6 +404,10 @@ Blender → GH instance builder), not by the generic section codec:
   malformed entry is a `bad_frame`. A cycle among definition rows is rejected
   with a warning (never by recursing forever). Dropping the bad part silently
   is not allowed.
+- Descriptor field/data errors inside a correctly targeted descriptor (unknown
+  group/type/domain, components/count mismatch, missing section/offsets,
+  malformed STRING) are noted and skipped per attribute, not fatal to the
+  frame; valid neighbours and geometry still apply.
 - Multi-part output (`parts > 1`) requires the peer to have advertised
   `blocks/2` in `hello`/`request`; without it the sender falls back as §8
   describes.
@@ -478,6 +524,11 @@ Both the Python and C# codecs must decode every fixture to the same values, and 
 - C# under wine: `scripts/test-gha`, via `grasshopper/tests/console/StageloomCoreTests.exe`.
 - Regenerate with `python3 scripts/make-fixtures`.
 
+`protocol/validation-cases.json` complements the golden fixtures with semantic
+valid/malformed vectors (geometry dtype/shape/count errors, row pair mismatches
+and malformed attribute descriptors). `blender/tests/core/test_validation.py`
+and `grasshopper/tests/console/InstanceTests.cs` both check every case.
+
 The fourteen fixtures (named and noted in `protocol/sections.json` and checked
 against the directories by `scripts/check-protocol-tables`) cover `ping`,
 `hello`, `schema`, a `ref` request, a mesh request, a SubD request, a request
@@ -593,3 +644,11 @@ frame without it.
   refused ref cancels that snapshot and a recovered `full` waits for its own
   batch (§4.3, §4.4, §7,
   [ADR 0025](decisions/0025-solve-input-snapshots.md)).
+- 2026-12-17: no wire change. Blender's response boundary now runs one shared
+  semantic validator matching the C# conversion/attribute/instance rules before
+  any geometry mutation: fixed section dtypes/shapes/counts and group
+  completeness, strict attribute descriptor components/count/section/offsets/
+  definition validation (malformed descriptors noted and skipped, matching C#),
+  and all-or-nothing instance row pairing without truncation. Shared valid and
+  malformed vectors live in `protocol/validation-cases.json` and run in both
+  the Python and C# suites (§5).

@@ -3,12 +3,16 @@ transfer shared by meshes and point clouds, and the one ``crv.*`` builder."""
 
 import numpy as np
 
+from ...core import validation
+from ...core.validation import ValidationError
+
 CREASE_ATTRIBUTE = "crease_edge"
 COLOR_ATTRIBUTE = "Col"
 
 
-class GeometryIOError(Exception):
-    pass
+# The semantic protocol validator owns the classified error; the geometry
+# layer keeps its historical public name as an alias.
+GeometryIOError = ValidationError
 
 
 def _note(notes, text):
@@ -86,6 +90,9 @@ def write_color_attribute(owner, colors, section_name):
         if attr is not None and attr.name == COLOR_ATTRIBUTE:
             owner.color_attributes.remove(attr)
         return
+    problem = validation.dtype_problem(section_name, colors, "u8")
+    if problem is not None:
+        raise GeometryIOError(problem)
     if colors.ndim != 2 or colors.shape[1] != 4:
         raise GeometryIOError("%s must be N x 4" % section_name)
     attr = owner.color_attributes.get(COLOR_ATTRIBUTE)

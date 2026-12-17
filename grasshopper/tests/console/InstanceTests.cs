@@ -16,6 +16,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using Grasshopper.Kernel.Types;
@@ -50,6 +51,7 @@ namespace Stageloom.Tests.Console
             CheckOutboundCycle();
             CheckOutboundAttributes();
             CheckEmitEntryGuards();
+            CheckValidationVectors(root);
 
             if (CanBuildRhinoGeometry())
             {
@@ -1766,6 +1768,186 @@ namespace Stageloom.Tests.Console
             entry["name"] = name;
             entry["parts"] = parts;
             return entry;
+        }
+
+        // ---------------------------------------------- shared validation cases
+
+        private static void CheckValidationVectors(string root)
+        {
+            string path = Path.Combine(root, "..", "validation-cases.json");
+            if (!File.Exists(path))
+            {
+                Check("validation vectors: protocol/validation-cases.json is present",
+                    false, path);
+                return;
+            }
+            var document = Json.Parse(File.ReadAllText(path)) as Dictionary<string, object>;
+            var cases = document == null ? null : Json.Get(document, "cases") as List<object>;
+            if (cases == null)
+            {
+                Check("validation vectors: cases array is readable", false, path);
+                return;
+            }
+            foreach (object rawCase in cases)
+            {
+                var vector = rawCase as Dictionary<string, object>;
+                if (vector == null)
+                {
+                    Check("validation vector: entry is an object", false, "not an object");
+                    continue;
+                }
+                string name = Json.GetString(vector, "name") ?? "(unnamed)";
+                string kind = Json.GetString(vector, "kind");
+                var header = Json.Get(vector, "header") as Dictionary<string, object>;
+                List<Section> sections = VectorSections(vector);
+                var expect = Json.Get(vector, "expect") as Dictionary<string, object>;
+                DecodedFrame frame = DecodedFrame.FromSections(
+                    header == null ? new Dictionary<string, object>() : header, sections);
+
+                if (kind == "geometry")
+                {
+                    bool rejected = false;
+                    string detail = "";
+                    try
+                    {
+                        DefinitionGroupValidation.Validate(frame, "");
+                    }
+                    catch (FrameException ex)
+                    {
+                        rejected = ex.Code == "bad_frame";
+                        detail = ex.Code + ": " + ex.Message;
+                    }
+                    catch (Exception ex)
+                    {
+                        detail = ex.GetType().Name + ": " + ex.Message;
+                    }
+                    bool wantReject = expect != null && Json.Get(expect, "reject") is bool
+                        && (bool)Json.Get(expect, "reject");
+                    Check("validation vector [" + name + "]", rejected == wantReject,
+                        detail.Length > 0 ? detail : "rejected=" + rejected);
+                    continue;
+                }
+                if (kind == "rows")
+                {
+                    long[] refs;
+                    List<Transform> transforms;
+                    var notes = new List<string>();
+                    bool ok = Instances.ReadRows(frame, "", 1.0, out refs, out transforms,
+                        delegate(string text) { notes.Add(text); });
+                    bool wantOk = expect != null && Json.Get(expect, "ok") is bool
+                        && (bool)Json.Get(expect, "ok");
+                    int wantRows = expect != null && Json.Get(expect, "rows") is long
+                        ? (int)(long)Json.Get(expect, "rows") : 0;
+                    bool good = ok == wantOk
+                        && (!wantOk || (refs != null && refs.Length == wantRows));
+                    Check("validation vector [" + name + "]", good,
+                        "ok=" + ok + " rows=" + (refs == null ? -1 : refs.Length)
+                        + " notes=" + Notes(notes));
+                    continue;
+                }
+                if (kind == "descriptor")
+                {
+                    var descriptors = new List<Dictionary<string, object>>();
+                    var rawDescriptors = Json.Get(vector, "descriptors") as List<object>;
+                    if (rawDescriptors != null)
+                        foreach (object item in rawDescriptors)
+                        {
+                            var descriptor = item as Dictionary<string, object>;
+                            if (descriptor != null) descriptors.Add(descriptor);
+                        }
+                    var rootAttributes = new ArchivableDictionary();
+                    var notes = new List<string>();
+                    AttributeStore.Attach(rootAttributes, "mesh", descriptors, sections,
+                        null, delegate(string text) { notes.Add(text); });
+                    string detail = "";
+                    bool good = true;
+                    var attached = expect == null ? null : Json.Get(expect, "attached") as List<object>;
+                    if (attached != null)
+                        foreach (object item in attached)
+                        {
+                            string expectedName = item as string;
+                            string type, domain;
+                            object values;
+                            if (expectedName == null
+                                || !AttributeStore.TryGet(rootAttributes, expectedName,
+                                    out type, out domain, out values))
+                            {
+                                good = false;
+                                detail = "missing attached " + expectedName;
+                                break;
+                            }
+                        }
+                    var skipped = expect == null ? null : Json.Get(expect, "skipped") as List<object>;
+                    if (good && skipped != null)
+                        foreach (object item in skipped)
+                        {
+                            string skippedName = item as string;
+                            string type, domain;
+                            object values;
+                            if (skippedName != null
+                                && AttributeStore.TryGet(rootAttributes, skippedName,
+                                    out type, out domain, out values))
+                            {
+                                good = false;
+                                detail = "attached skipped " + skippedName;
+                                break;
+                            }
+                        }
+                    Check("validation vector [" + name + "]", good,
+                        detail.Length > 0 ? detail : RootNames(rootAttributes));
+                    continue;
+                }
+                Check("validation vector [" + name + "]", false, "unknown kind " + kind);
+            }
+        }
+
+        private static List<Section> VectorSections(Dictionary<string, object> vector)
+        {
+            var result = new List<Section>();
+            var raw = Json.Get(vector, "sections") as List<object>;
+            if (raw == null) return result;
+            foreach (object item in raw)
+            {
+                var entry = item as Dictionary<string, object>;
+                if (entry == null) continue;
+                string name = Json.GetString(entry, "name");
+                string dtype = Json.GetString(entry, "dtype");
+                var values = Json.Get(entry, "values") as List<object>;
+                if (values == null) values = new List<object>();
+                if (dtype == "f32")
+                {
+                    var data = new float[values.Count];
+                    for (int i = 0; i < values.Count; i++)
+                        data[i] = Convert.ToSingle(values[i], CultureInfo.InvariantCulture);
+                    result.Add(Section.Floats(name, data));
+                }
+                else if (dtype == "u32")
+                {
+                    var data = new uint[values.Count];
+                    for (int i = 0; i < values.Count; i++)
+                        data[i] = Convert.ToUInt32(values[i], CultureInfo.InvariantCulture);
+                    result.Add(Section.U32(name, data));
+                }
+                else if (dtype == "i32")
+                {
+                    var data = new int[values.Count];
+                    for (int i = 0; i < values.Count; i++)
+                        data[i] = Convert.ToInt32(values[i], CultureInfo.InvariantCulture);
+                    result.Add(Section.Ints(name, data));
+                }
+                else if (dtype == "u8")
+                {
+                    var data = new byte[values.Count];
+                    for (int i = 0; i < values.Count; i++)
+                        data[i] = Convert.ToByte(values[i], CultureInfo.InvariantCulture);
+                    result.Add(Section.Bytes(name, data));
+                }
+                else
+                {
+                    result.Add(new Section(name, dtype ?? "unknown", new byte[0]));
+                }
+            }
+            return result;
         }
 
         private static List<Section> MeshSections(string prefix)

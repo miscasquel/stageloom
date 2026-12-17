@@ -2,8 +2,9 @@
 
 import numpy as np
 
+from ...core import validation
 from .common import (GeometryIOError, _active_color, _color_bytes,
-                     sections_by_name, write_color_attribute)
+                     write_color_attribute)
 
 
 # Blender's default point radius: absent ``pts.radii`` resets every point here.
@@ -45,13 +46,16 @@ def read_point_colors(cloud):
     return _color_bytes(attr, len(cloud.points))
 
 
-def sections_to_points(cloud, sections):
+def sections_to_points(cloud, sections, validated=False):
     """Rebuild a point cloud from ``pts.*`` sections, in place.
 
     Absent ``pts.radii`` means "no per-point radii": every radius is reset to
     Blender's default rather than keeping a previous response's values.
     """
-    by_name = sections_by_name(sections)
+    if validated:
+        by_name = validation.index_sections(sections)
+    else:
+        by_name = validation.validate_sections(sections, vectorized=True)
 
     positions = by_name.get("pts.positions")
     if positions is None:
@@ -59,10 +63,9 @@ def sections_to_points(cloud, sections):
             raise GeometryIOError("point group is incomplete: pts.positions is missing")
         cloud.resize(0)
         return cloud
-    try:
-        positions = np.asarray(positions, dtype=np.float32).reshape(-1, 3)
-    except (TypeError, ValueError):
-        raise GeometryIOError("pts.positions must be N x 3 floats")
+    # The shared validator checked dtype, xyz shape, radii and colour counts;
+    # conversions below cannot coerce a mismatched wire container.
+    positions = np.asarray(positions, dtype=np.float32).reshape(-1, 3)
     n = len(positions)
     cloud.resize(n)
     cloud.points.foreach_set("co", positions.reshape(-1))
@@ -74,10 +77,6 @@ def sections_to_points(cloud, sections):
         )
     else:
         radii = np.asarray(radii, dtype=np.float32).reshape(-1)
-        if len(radii) != n:
-            raise GeometryIOError(
-                "pts.radii has %d entries for %d points" % (len(radii), n)
-            )
         cloud.points.foreach_set("radius", radii)
     cloud.points.update()
 

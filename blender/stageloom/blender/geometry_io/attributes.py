@@ -7,6 +7,7 @@ in both directions; ``WIRE_TYPES`` (in core) owns which types travel.
 import numpy as np
 
 from ...core import attributes as attr_mod
+from ...core import validation
 
 from .common import (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE, GeometryIOError,
                      _active_color, _count_note)
@@ -379,9 +380,10 @@ def write_attributes(owner, entries, prune=False):
     """Create or update attributes from decoded wire sections.
 
     ``entries`` is ``(descriptor, values, offsets)`` per attribute, straight
-    from a decoded frame. Values that do not fit the target domain are dropped
-    with a note in the returned list — a wrong count is a topology mismatch, and
-    writing it anyway would be silent corruption.
+    from a decoded frame. Descriptor fields, wire dtype, components, count,
+    target domain length and STRING offsets are validated here through the
+    shared semantic validator; a malformed entry is noted and skipped (never
+    written), matching C# ``AttributeStore.Attach``.
 
     ``prune`` removes stage-owned generic attributes the frame no longer
     carries. The native colour channel and the crease attribute are managed by
@@ -391,33 +393,116 @@ def write_attributes(owner, entries, prune=False):
     notes = []
     written = set()
     for descriptor, values, offsets in entries:
-        name = descriptor.get("name") or "?"
-        domain = descriptor.get("domain") or "POINT"
+        if not isinstance(descriptor, dict):
+            notes.append("attribute descriptor is not an object")
+            continue
+        name = descriptor.get("name")
+        if not isinstance(name, str) or not name:
+            notes.append("attribute %s: name must be a non-empty string" % _label(descriptor))
+            continue
+        group = descriptor.get("group")
+        if group not in validation.ATTRIBUTE_DOMAINS:
+            notes.append("attribute %r: unknown group %r" % (name, group))
+            continue
         type_name = descriptor.get("type")
         spec = attr_mod.WIRE_TYPES.get(type_name)
         if spec is None:
             notes.append("attribute %r: unknown type %r" % (name, type_name))
             continue
+        domain = descriptor.get("domain")
+        if not isinstance(domain, str) or not domain:
+            notes.append("attribute %r: domain must be a non-empty string" % (name,))
+            continue
+        if domain not in validation.ATTRIBUTE_DOMAINS[group]:
+            notes.append(
+                "attribute %r: %s has no %s domain"
+                % (name, describe(owner), domain)
+            )
+            continue
+        components = descriptor.get("components")
+        if components is not None:
+            if (isinstance(components, bool) or not isinstance(components, int)
+                    or components <= 0):
+                notes.append(
+                    "attribute %r: components must be a positive integer" % (name,)
+                )
+                continue
+            if components != spec[1]:
+                notes.append(
+                    "attribute %r: components must be %d, not %d"
+                    % (name, spec[1], components)
+                )
+                continue
+        declared_count = descriptor.get("count")
+        if declared_count is not None:
+            if (isinstance(declared_count, bool)
+                    or not isinstance(declared_count, int)
+                    or declared_count < 0):
+                notes.append(
+                    "attribute %r: count must be a non-negative integer" % (name,)
+                )
+                continue
+        section_name = descriptor.get("section")
+        if section_name is not None and (
+            not isinstance(section_name, str) or not section_name
+        ):
+            notes.append(
+                "attribute %r: section must be a non-empty string" % (name,)
+            )
+            continue
+        offsets_name = descriptor.get("offsets")
+        if offsets_name is not None and (
+            not isinstance(offsets_name, str) or not offsets_name
+        ):
+            notes.append(
+                "attribute %r: offsets must be a non-empty string" % (name,)
+            )
+            continue
+
+        expected_dtype = spec[0]
+        actual_dtype = validation.value_dtype(values)
+        if (actual_dtype is not validation.UNTYPED
+                and actual_dtype != expected_dtype):
+            notes.append(
+                "attribute %r: %s values must be %s, not %s"
+                % (name, type_name, expected_dtype, actual_dtype)
+            )
+            continue
+        if offsets is not None:
+            offset_dtype = validation.value_dtype(offsets)
+            if (offset_dtype is not validation.UNTYPED
+                    and offset_dtype != "u32"):
+                notes.append(
+                    "attribute %r: offsets must be u32, not %s"
+                    % (name, offset_dtype)
+                )
+                continue
+
         target = _domain_length(owner, domain)
         if target is None:
             notes.append("attribute %r: %s has no %s domain" % (name, describe(owner), domain))
             continue
 
         if type_name == "STRING":
-            try:
-                data = _decode_strings(values, offsets)
-            except GeometryIOError as exc:
-                # One malformed STRING must not take the whole frame down.
-                notes.append("attribute %r: %s" % (name, exc))
+            strings, problem = validation.decode_strings(values, offsets)
+            if problem is not None:
+                notes.append("attribute %r: %s" % (name, problem))
                 continue
-            if len(data) != target:
+            count = len(strings)
+            if declared_count is not None and declared_count != count:
+                notes.append(
+                    "attribute %r: count %d does not match %d strings"
+                    % (name, declared_count, count)
+                )
+                continue
+            if count != target:
                 notes.append(
                     "attribute %r: %d strings for %d %s elements"
-                    % (name, len(data), target, domain.lower())
+                    % (name, count, target, domain.lower())
                 )
                 continue
             attr = _attribute_for(owner, name, domain, type_name)
-            for i, raw in enumerate(data):
+            for i, raw in enumerate(strings):
                 attr.data[i].value = raw
             written.add(name)
             continue
@@ -425,7 +510,20 @@ def write_attributes(owner, entries, prune=False):
         prop, _read_dtype, write_dtype = _FOREACH[type_name]
         comps = spec[1]
         arr = np.asarray(values)
-        count = arr.size // comps
+        total = int(arr.size)
+        if total % comps != 0:
+            notes.append(
+                "attribute %r: %d values are not a multiple of %d components"
+                % (name, total, comps)
+            )
+            continue
+        count = total // comps
+        if declared_count is not None and declared_count != count:
+            notes.append(
+                "attribute %r: count %d does not match %d values (%d per element)"
+                % (name, declared_count, count, comps)
+            )
+            continue
         if count != target:
             notes.append(
                 "attribute %r: %d values for %d %s elements"
@@ -451,6 +549,15 @@ def write_attributes(owner, entries, prune=False):
                 # cloud's position). They are internal and cannot be removed.
                 pass
     return notes
+
+
+def _label(descriptor):
+    """A short diagnostic label for a descriptor without a valid name."""
+    if isinstance(descriptor, dict):
+        name = descriptor.get("name")
+        if isinstance(name, str) and name:
+            return repr(name)
+    return "(unnamed)"
 
 
 def describe(owner):
@@ -491,31 +598,10 @@ def _domain_length(owner, domain):
 def _decode_strings(values, offsets):
     """The wire's concatenated UTF-8 bytes plus per-string lengths, as bytes.
 
-    A short slice or sum mismatch is a malformed STRING: raise, and let the
-    caller skip just that attribute.
+    Delegates to the shared validator so STRING splitting (range, exact cover
+    and strict UTF-8) has one owner.
     """
-    raw = (
-        np.asarray(values, dtype=np.uint8).tobytes()
-        if not isinstance(values, (bytes, bytearray))
-        else bytes(values)
-    )
-    if offsets is None:
-        if raw:
-            raise GeometryIOError("STRING values have no offsets section")
-        return []
-    lengths = [int(length) for length in offsets]
-    data = []
-    at = 0
-    for length in lengths:
-        if length < 0 or at + length > len(raw):
-            raise GeometryIOError(
-                "length %d at offset %d runs past the %d value bytes"
-                % (length, at, len(raw))
-            )
-        data.append(raw[at : at + length])
-        at += length
-    if at != len(raw):
-        raise GeometryIOError(
-            "offsets cover %d of %d value bytes" % (at, len(raw))
-        )
+    data, problem = validation.decode_strings(values, offsets)
+    if problem is not None:
+        raise GeometryIOError(problem)
     return data

@@ -6,6 +6,7 @@ import bpy
 import numpy as np
 
 from ...core import attributes as attributes_mod
+from ...core import validation
 from .. import geometry_io, helpers, nodes, prefs
 from .. import stack as stack_mod
 from .lifecycle import _ordered_stages
@@ -110,15 +111,17 @@ def _geometry_groups(sections):
 def _row_pair(sections, prefix, log=True):
     """The raw ``inst.*`` row pair ``(refs, transforms, count)`` or None.
 
-    One parse of the pair's completeness and length rule for the full apply
-    (which materializes matrices) and the same-hash inventory (which only needs
-    refs and row counts). Warnings are logged only by the apply path.
+    One parse of the pair's completeness, dtype and length rules for the full
+    apply (which materializes matrices) and the same-hash inventory (which only
+    needs refs and row counts). Warnings are logged only by the apply path.
+    Both halves are all-or-nothing, matching C# ``InstanceBuild.ReadRows``: a
+    mismatched pair drops every row instead of truncating to the shorter side.
     """
     refs = sections.get(prefix + "inst.ref_def")
     mats = sections.get(prefix + "inst.transforms")
     if refs is None and mats is None:
         return None
-    if refs is None or mats is None or _element_count(mats) < 16:
+    if refs is None or mats is None:
         if log:
             prefs.log(
                 "[stageloom] %sinst.* rows are incomplete (ref_def=%s, transforms=%s); skipped"
@@ -126,15 +129,21 @@ def _row_pair(sections, prefix, log=True):
                 flush=True,
             )
         return None
-    matrix_count = _element_count(mats, 16)
-    ref_count = _element_count(refs)
-    if ref_count != matrix_count and log:
-        prefs.log(
-            "[stageloom] %sinst.* row pair lengths differ (%d rows vs %d matrices); the shorter side is used"
-            % (prefix, ref_count, matrix_count),
-            flush=True,
-        )
-    return refs, mats, min(ref_count, matrix_count)
+    count, problem = validation.validate_row_pair(
+        refs, mats,
+        prefix + "inst.ref_def", prefix + "inst.transforms",
+    )
+    if problem is not None:
+        if log:
+            prefs.log(
+                "[stageloom] %sinst.* rows rejected (%s); all rows skipped"
+                % (prefix, problem),
+                flush=True,
+            )
+        return None
+    if count == 0:
+        return None
+    return refs, mats, count
 
 
 def _rows_from_summary(summary):
@@ -247,9 +256,21 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True):
     The plan is the single inventory source: geometry groups, definitions,
     attributes and instance rows are all derived here, then the full apply
     writes it and the same-hash repair check compares Blender state against it.
+    All semantic validation happens here, before any Blender data is mutated.
     """
     table, strict = _definition_table(definitions, sections)
-    _validate_attribute_descriptors(attributes, table)
+    validation.validate_sections(sections, vectorized=True)
+
+    def descriptor_note(message):
+        if log:
+            prefs.log(
+                "[stageloom] %s: %s" % (stage_key, message),
+                flush=True,
+            )
+
+    valid_attributes = _validate_attribute_descriptors(
+        sections, attributes, table, note=descriptor_note
+    )
     base, groups = _geometry_groups(sections)
     top_summary = _row_pair(sections, "", log=log)
     nested_summaries = _nested_row_summaries(sections, log=log)
@@ -287,7 +308,7 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True):
         "nested_counts": nested_counts,
         "keep": keep,
         "parts_by_index": parts_by_index,
-        "attributes": _attribute_plan(sections, attributes, parts_by_index),
+        "attributes": _attribute_plan(sections, valid_attributes, parts_by_index),
     }
 
 
@@ -626,22 +647,10 @@ def _definition_split(name):
     """``(index, part, rest)`` when a section name is inside a definition
     group, else ``(None, None, name)``.
 
-    ``idef.<i>.mesh.verts`` is a single-part fragment: ``part`` is None.
-    ``idef.<i>.<p>.mesh.verts`` is a part fragment. ``rest`` is the remainder
-    after the namespace, so a definition-level ``inst.*`` row of a multi-part
-    definition keeps ``part`` None (§5.2).
+    Delegates to the shared validator's parser so every consumer agrees on the
+    definition/part namespace grammar.
     """
-    if not isinstance(name, str) or not name.startswith("idef."):
-        return None, None, name
-    parts = name.split(".", 2)
-    if len(parts) != 3 or not parts[1].isascii() or not parts[1].isdigit():
-        return None, None, name
-    index = int(parts[1])
-    rest = parts[2]
-    head, separator, inner = rest.partition(".")
-    if separator and inner and head.isascii() and head.isdigit():
-        return index, int(head), inner
-    return index, None, rest
+    return validation.split_definition_name(name)
 
 
 def _definition_table(definitions, sections):
@@ -766,82 +775,17 @@ def _validate_definition_rest(name, rest, multi, definition_level):
         )
 
 
-def _validate_attribute_descriptors(attributes, table):
-    """Check every descriptor's ``definition``/``part`` against the table and
-    the section it names (§5.2). A descriptor is part of the frame's meaning,
-    so a mismatch rejects the frame instead of writing one part's values onto
-    another part's helper."""
-    for position, descriptor in enumerate(attributes or []):
-        if not isinstance(descriptor, dict):
-            raise geometry_io.GeometryIOError(
-                "attribute descriptor %d is not an object" % position
-            )
-        definition = descriptor.get("definition")
-        part = descriptor.get("part")
-        if definition is None:
-            if part is not None:
-                raise geometry_io.GeometryIOError(
-                    "attribute descriptor %d has a part but no definition" % position
-                )
-            section = descriptor.get("section")
-            if isinstance(section, str) and section.startswith("idef."):
-                raise geometry_io.GeometryIOError(
-                    "attribute descriptor %d names definition section %r without "
-                    "a definition index" % (position, section)
-                )
-            offsets = descriptor.get("offsets")
-            if isinstance(offsets, str) and offsets.startswith("idef."):
-                raise geometry_io.GeometryIOError(
-                    "attribute descriptor %d names definition offsets %r without "
-                    "a definition index" % (position, offsets)
-                )
-            continue
-        if (
-            isinstance(definition, bool)
-            or not isinstance(definition, int)
-            or definition not in table
-        ):
-            raise geometry_io.GeometryIOError(
-                "attribute descriptor %d names definition %r outside the table"
-                % (position, definition)
-            )
-        parts = table[definition]
-        if parts == 1:
-            if part is not None:
-                raise geometry_io.GeometryIOError(
-                    "attribute descriptor %d has a part on single-part definition %d"
-                    % (position, definition)
-                )
-        elif (
-            isinstance(part, bool)
-            or not isinstance(part, int)
-            or part < 0
-            or part >= parts
-        ):
-            raise geometry_io.GeometryIOError(
-                "attribute descriptor %d names part %r outside 0..%d"
-                % (position, part, parts - 1)
-            )
-        section = descriptor.get("section")
-        if not isinstance(section, str):
-            raise geometry_io.GeometryIOError(
-                "attribute descriptor %d has no section name" % position
-            )
-        index, section_part, _rest = _definition_split(section)
-        expected_part = None if parts == 1 else part
-        if index != definition or section_part != expected_part:
-            raise geometry_io.GeometryIOError(
-                "attribute descriptor %d section %r does not match definition %d part %r"
-                % (position, section, definition, expected_part)
-            )
-        offsets = descriptor.get("offsets")
-        if offsets is not None:
-            offset_index, offset_part, _offset_rest = _definition_split(offsets)
-            if offset_index != definition or offset_part != expected_part:
-                raise geometry_io.GeometryIOError(
-                    "attribute descriptor %d offsets %r do not match its definition/part"
-                    % (position, offsets)
-                )
+def _validate_attribute_descriptors(sections, attributes, table, note=None,
+                                    section_table=None):
+    """Validate descriptors and return the ones that can be applied.
+
+    Definition/part/section target mismatches are raised as a classified frame
+    error (§5.2); malformed descriptor fields or data are reported through
+    ``note`` and skipped, matching C#'s note-and-skip attribute behaviour.
+    """
+    return validation.validate_frame_descriptors(
+        attributes, table, sections, section_table=section_table, note=note
+    )
 
 
 def _validate_row_targets(table, top_counts, nested_counts):
@@ -1199,6 +1143,21 @@ def _apply_attributes(obj, stage, sections, attributes, parts_by_index,
         helper.update_tag()
 
 
+def _prepare_entries(entries):
+    """Pair each section value with its protocol dtype without coercing it.
+
+    Container values (decoded ``array.array`` or numpy arrays) keep their own
+    dtype so the shared validator rejects a mismatch; a plain Python sequence
+    (legacy direct callers) carries no container dtype and is converted by the
+    geometry writer after validation.
+    """
+    prepared = []
+    for name, values in entries:
+        dtype = validation.section_dtype(name) or _dtype_of(name)
+        prepared.append((name, dtype, values))
+    return prepared
+
+
 def _apply_mesh(helper, entries, topology=None, previous=None):
     """Write one mesh helper's group and return the topology now displayed.
 
@@ -1216,18 +1175,9 @@ def _apply_mesh(helper, entries, topology=None, previous=None):
             helper.update_tag()
         return None
     _bump_id(helper)
-    prepared = []
-    for name, values in entries:
-        arr = np.asarray(values)
-        if name.endswith(".verts"):
-            arr = arr.reshape(-1, 3)
-        elif name.endswith(".colors"):
-            arr = arr.reshape(-1, 4)
-        elif name.endswith(".crease_edges"):
-            arr = arr.reshape(-1, 2)
-        prepared.append((name, _dtype_of(name), arr))
     geometry_io.sections_to_mesh(
-        mesh, prepared, topology=topology, previous=previous
+        mesh, _prepare_entries(entries), topology=topology, previous=previous,
+        validated=True,
     )
     helper.update_tag()
     return topology
@@ -1241,13 +1191,9 @@ def _apply_curves(helper, entries):
             helper.update_tag()
         return
     _bump_id(helper)
-    prepared = []
-    for name, values in entries:
-        arr = np.asarray(values)
-        if name.endswith(".points"):
-            arr = arr.reshape(-1, 4)
-        prepared.append((name, _dtype_of(name), arr))
-    geometry_io.sections_to_curve(helper.data, prepared)
+    geometry_io.sections_to_curve(
+        helper.data, _prepare_entries(entries), validated=True
+    )
     helper.update_tag()
 
 
@@ -1259,15 +1205,9 @@ def _apply_points(helper, entries):
             helper.update_tag()
         return
     _bump_id(helper)
-    prepared = []
-    for name, values in entries:
-        arr = np.asarray(values)
-        if name.endswith(".positions"):
-            arr = arr.reshape(-1, 3)
-        elif name.endswith(".colors"):
-            arr = arr.reshape(-1, 4)
-        prepared.append((name, _dtype_of(name), arr))
-    geometry_io.sections_to_points(helper.data, prepared)
+    geometry_io.sections_to_points(
+        helper.data, _prepare_entries(entries), validated=True
+    )
     helper.update_tag()
 
 
