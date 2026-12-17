@@ -8,9 +8,6 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 FAKE_GH = os.path.join(ROOT, "tools", "fake_gh", "fake_gh.py")
-WHEEL = os.path.join(
-    ROOT, "blender", "stageloom", "wheels", "websockets-17.2-py3-none-any.whl"
-)
 
 
 def _closed_port():
@@ -21,10 +18,6 @@ def _closed_port():
 
 class FakeGhEntryPointTests(unittest.TestCase):
     def test_connect_failure_exits_nonzero(self):
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join(
-            [WHEEL] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
-        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -37,7 +30,6 @@ class FakeGhEntryPointTests(unittest.TestCase):
                 "1",
             ],
             cwd=ROOT,
-            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
