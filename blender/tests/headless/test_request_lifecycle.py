@@ -411,9 +411,19 @@ class SolveFailureTests(RequestLifecycleTestCase):
         cls.obj, cls.stage = cls.add_cube("Fails")
         keyframe_scale(cls.obj, cls.stage, [1.0, 2.0, 3.0])
         cls.report = cls.report_path("solve_failure")
-        # The second response fails; the first (frame 1) settles the class, and
-        # the third is the recovery after the next change.
-        cls.fake = start_fake(cls.stage.key, cls.report, "--fail-after", "2", port=cls.port)
+        # The frame-1 solve settles the class; test_01 arms a one-shot marker
+        # for the frame-2 solve, and the next change recovers.
+        cls.fail_marker = os.path.join(
+            tempfile.gettempdir(), "fake_gh_fail_%s.marker" % cls.stage.key
+        )
+        try:
+            os.remove(cls.fail_marker)
+        except OSError:
+            pass
+        cls.fake = start_fake(
+            cls.stage.key, cls.report, "--fail-marker", cls.fail_marker,
+            port=cls.port,
+        )
         cls.await_client()
         scrub(cls.obj, 1)
         pump(seconds=10.0, until=lambda: cls.stage.state == "ok")
@@ -421,11 +431,17 @@ class SolveFailureTests(RequestLifecycleTestCase):
     @classmethod
     def tearDownClass(cls):
         stop_fake(getattr(cls, "fake", None))
+        try:
+            os.remove(cls.fail_marker)
+        except OSError:
+            pass
         super().tearDownClass()
 
     def test_01_error_arrives_without_the_timeout(self):
         self.assertEqual(self.stage.state, "ok", self.stage.error)
         timeouts_before = ENGINE.stats()["timeouts"]
+        with open(self.fail_marker, "w") as handle:
+            handle.write("fail the next request once\n")
         started = time.time()
         scrub(self.obj, 2)
         self.assertTrue(

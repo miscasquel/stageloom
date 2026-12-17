@@ -576,6 +576,29 @@ class _BakeFixture(unittest.TestCase):
             filepath=os.path.join(self.blend_dir, "bake.blend")
         )
 
+    @staticmethod
+    def _failure_marker(stage):
+        path = os.path.join(
+            tempfile.gettempdir(), "fake_gh_fail_%s.marker" % stage.key
+        )
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return path
+
+    @staticmethod
+    def _arm_failure(path):
+        with open(path, "w") as handle:
+            handle.write("fail the next request once\n")
+
+    @staticmethod
+    def _disarm_failure(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
     def _same_object_chain(self):
         obj = _cube("BakeChain", calc_uvs=False)
         stage_a = _add_stage(obj, "A")
@@ -722,7 +745,8 @@ class BakeFreezeTests(_BakeFixture):
         obj, stage_a, stage_b = self._same_object_chain()
         # The first request settles the stage; the next one lands inside the
         # native bake and fails the solve.
-        self._start_fake(stage_a, "--fail-after", "2")
+        marker = self._failure_marker(stage_a)
+        self._start_fake(stage_a, "--fail-marker", marker)
         self._start_fake(stage_b)
         self._wait_clients(2)
         self._settle(stage_a, stage_b)
@@ -730,8 +754,12 @@ class BakeFreezeTests(_BakeFixture):
 
         # The operator reports the failure as an ERROR; Blender raises it here
         # instead of returning a result, which is exactly the visible failure.
-        with self.assertRaises(RuntimeError) as caught:
-            self._bake(obj, 1)
+        self._arm_failure(marker)
+        try:
+            with self.assertRaises(RuntimeError) as caught:
+                self._bake(obj, 1)
+        finally:
+            self._disarm_failure(marker)
         self.assertIn("bake failed", str(caught.exception))
         self.assertFalse(stage_b.baked, "a failed bake left the stage baked")
         self.assertFalse(stage_b.frozen, "a failed bake left the stage frozen")
@@ -1014,15 +1042,20 @@ class BakeFreezeTests(_BakeFixture):
         obj, stage_a, stage_b, stage_c = self._three_stage_chain()
         self._start_fake(stage_a)
         self._start_fake(stage_b)
-        self._start_fake(stage_c, "--fail-after", "2")
+        marker = self._failure_marker(stage_c)
+        self._start_fake(stage_c, "--fail-marker", marker)
         self._wait_clients(3)
         self._settle(stage_a, stage_b, stage_c)
         stage_c.frozen = True
         self.engine.freeze(obj, stage_c)
         self._save()
 
-        with self.assertRaises(RuntimeError) as caught:
-            self._bake(obj, 1)
+        self._arm_failure(marker)
+        try:
+            with self.assertRaises(RuntimeError) as caught:
+                self._bake(obj, 1)
+        finally:
+            self._disarm_failure(marker)
         self.assertIn("bake failed: dependent", str(caught.exception))
         self.assertIn(stage_c.key, str(caught.exception))
         self.assertIn("frame 1", str(caught.exception))
@@ -1219,14 +1252,19 @@ class BakeFreezeTests(_BakeFixture):
         _unrelated, _unrelated_stage = make_stack("Unrelated", "Unrelated", params=None)
         # The upstream closure stage fails on the request inside the native
         # bake; the unrelated unbound stage must not mask that failure.
-        self._start_fake(stage_a, "--fail-after", "2")
+        marker = self._failure_marker(stage_a)
+        self._start_fake(stage_a, "--fail-marker", marker)
         self._start_fake(stage_b)
         self._wait_clients(2)
         self._settle(stage_a, stage_b)
         self._save()
 
-        with self.assertRaises(RuntimeError) as caught:
-            self._bake(obj, 1)
+        self._arm_failure(marker)
+        try:
+            with self.assertRaises(RuntimeError) as caught:
+                self._bake(obj, 1)
+        finally:
+            self._disarm_failure(marker)
         self.assertIn("bake failed", str(caught.exception))
         self.assertFalse(stage_b.baked, "a closure failure left the stage baked")
         self.assertFalse(stage_b.frozen, "a closure failure left the stage frozen")

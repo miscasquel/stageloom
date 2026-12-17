@@ -56,6 +56,7 @@ class StageState(object):
         self.schema_updates = 0  # changed schemas re-sent
         self.refusals = 0  # refs answered with unknown_ref instead of a result
         self.dropped = 0  # requests superseded by a newer one in a solve window
+        self.marker_failed = False  # one-shot failure armed by --fail-marker
 
 
 def _summarise(state):
@@ -115,6 +116,9 @@ async def main():
     ap.add_argument("--fail-after", type=int, default=0,
                     help="answer response N with a gh_solve_failed error instead of "
                          "geometry (once; later requests succeed)")
+    ap.add_argument("--fail-marker", default="",
+                    help="answer one request with gh_solve_failed when this file exists "
+                         "(once; later requests succeed)")
     ap.add_argument("--no-stage-out", action="store_true",
                     help="report has_stage_out=false and never answer: models a "
                          "Stage In-only definition (one-way stage)")
@@ -350,7 +354,12 @@ async def session(ws, args, state):
             # A solver step: the same request legitimately answers differently.
             # The increment is small enough to keep the geometry recognisable.
             scale += 0.01 * state.responses
-        if args.fail_after and state.responses == args.fail_after:
+        fail_now = bool(args.fail_after and state.responses == args.fail_after)
+        if (not fail_now and args.fail_marker and not state.marker_failed
+                and os.path.exists(args.fail_marker)):
+            state.marker_failed = True
+            fail_now = True
+        if fail_now:
             # One solve fails: the error response a broken plugin stage has to
             # send (protocol 4.4). Blender must land on `error` immediately,
             # not after its timeout, and must not immediately re-ask.
