@@ -334,11 +334,12 @@ async def session(ws, args, state):
                     "error": {"code": "unknown_ref", "message": "no geometry stored"},
                     "warnings": [],
                 }
-            await ws.send(codec.encode_frame(refusal))
             state.refusals += 1
-            # Refresh the report: a refusal is a request that arrived, and tests
-            # need to see it (a refusal is not a response).
+            # Refresh the report before the reply leaves so tests that observe
+            # the answer cannot race a stale report (a refusal is a request
+            # that arrived, not a response).
             _write_report(args, state)
+            await ws.send(codec.encode_frame(refusal))
             continue
 
         scale = float((header.get("params") or {}).get(args.scale_param, 1.0))
@@ -363,8 +364,8 @@ async def session(ws, args, state):
                 "warnings": [],
                 "counts": {"meshes": 0, "subd": 0, "curves": 0, "points": 0, "approximated_curves": 0},
             }
-            await ws.send(codec.encode_frame(failure))
             _write_report(args, state)
+            await ws.send(codec.encode_frame(failure))
             print("[fake-gh] response %d (gh_solve_failed, %s)" % (state.responses, mode), flush=True)
             continue
         out_sections = _scaled_sections(state.sections, scale, state.attributes)
@@ -388,17 +389,17 @@ async def session(ws, args, state):
         if state.attributes:
             reply["attributes"] = state.attributes
         frame = codec.encode_frame(reply, out_sections)
-        await ws.send(frame)
         _write_report(args, state)
+        await ws.send(frame)
         print("[fake-gh] response %d (scale %.3f, %s)" % (state.responses, scale, mode), flush=True)
 
         # Optional scripted events, one response count each, for the request
         # lifecycle tests (they drive the engine's routing and quiet rules
         # deterministically).
         if args.echo_after and state.responses == args.echo_after:
-            await ws.send(frame)  # byte-for-byte identical
             state.echoes += 1
             _write_report(args, state)
+            await ws.send(frame)  # byte-for-byte identical
         if args.gh_edit_after and state.responses == args.gh_edit_after:
             # A GH-side definition change: same request, different answer.
             edited_sections = _scaled_sections(state.sections, 42.0, state.attributes)
@@ -417,14 +418,14 @@ async def session(ws, args, state):
             }
             if state.attributes:
                 edited_reply["attributes"] = state.attributes
-            await ws.send(codec.encode_frame(edited_reply, edited_sections))
             state.edits += 1
             _write_report(args, state)
+            await ws.send(codec.encode_frame(edited_reply, edited_sections))
             print("[fake-gh] gh-edit response for rid %s" % (header.get("rid"),), flush=True)
         if args.schema_after and state.responses == args.schema_after:
-            await ws.send(codec.encode_frame(_schema_message(args.stage, args.scale_param, suffix=" v2")))
             state.schema_updates += 1
             _write_report(args, state)
+            await ws.send(codec.encode_frame(_schema_message(args.stage, args.scale_param, suffix=" v2")))
             print("[fake-gh] schema v2 sent", flush=True)
 
 
