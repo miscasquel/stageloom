@@ -133,17 +133,19 @@ run_engine() {
   echo "== engine/geometry coverage (floor ${ENGINE_MIN}%) =="
   set +e
   if command -v timeout >/dev/null 2>&1; then
+    STAGELOOM_BLENDER="$blender" \
     STAGELOOM_COVERAGE_PATH="$target" \
     STAGELOOM_COVERAGE_DATA="$data" \
     STAGELOOM_REPO="$PWD" \
       timeout --signal=TERM --kill-after=30 "$cap" \
-      STAGELOOM_BLENDER="$blender" scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
+      scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
       --python scripts/coverage-blender.py >"$log" 2>&1
   else
+    STAGELOOM_BLENDER="$blender" \
     STAGELOOM_COVERAGE_PATH="$target" \
     STAGELOOM_COVERAGE_DATA="$data" \
     STAGELOOM_REPO="$PWD" \
-      STAGELOOM_BLENDER="$blender" scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
+      scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
       --python scripts/coverage-blender.py >"$log" 2>&1
   fi
   code=$?
