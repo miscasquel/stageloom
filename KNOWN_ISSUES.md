@@ -22,21 +22,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ## Open product issues
 
-### Medium
-
-#### 14. Response application is not fully atomic
-
-Definition namespaces, descriptors, and row targets are prevalidated, but
-geometry, colour, crease, point, and attribute writes are not transactional. A
-failure in a later group can leave earlier helpers or definitions updated, and
-definitions removed earlier in the apply are not restored.
-
-**Workaround:** save before applying sensitive or third-party output. If a
-response fails mid-apply, Push/Pull or reopen the file to restore a consistent
-state.
-
----
-
 ### Low
 
 - **C# `FLOAT_COLOR` colour space needs a decision.** Grasshopper colours are
@@ -111,6 +96,19 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The response-application atomicity issue formerly listed as Medium issue #14
+is fixed in the working tree: every response is fully planned and validated
+before any Blender data is touched, and the commit phase runs under a stage
+snapshot. A failing geometry, colour, crease, curve, point, attribute,
+definition, instance-row or node-group writer restores the previously visible
+helpers, definitions (including definitions and clouds removed earlier in the
+apply), row clouds and node group, without advancing `applied_out_hash`,
+`applied_topology` or the settled stage state. Same-topology mesh writes use a
+fast channel snapshot instead of copying topology, so the repeat-apply path
+stays within its performance budget. See [docs/protocol.md](docs/protocol.md)
+§5 and §6.4, [ADR 0027](docs/decisions/0027-atomic-response-apply.md) and
+`blender/tests/headless/test_apply_rollback.py`.
 
 The weaker Blender semantic validation issue formerly listed as Medium issue
 #13 is fixed in the working tree: one shared validator at the response/apply

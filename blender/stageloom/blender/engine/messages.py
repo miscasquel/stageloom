@@ -3,6 +3,8 @@
 import time
 import traceback
 
+import bpy
+
 from .. import validation
 from .. import bridge, geometry_io, nodes, prefs, props
 from .. import stack as stack_mod
@@ -380,6 +382,41 @@ def _answer_pending(record, stage, rid):
     return sent_at
 
 
+def _ensure_group_atomic(stack_obj, stage_key, nested_rows):
+    """Reconcile the node group, restoring the previous graph on failure."""
+    name = nodes.group_name(stage_key)
+    group = bpy.data.node_groups.get(name)
+    backup = nodes.snapshot_group(group) if group is not None else None
+    object_names = nodes.object_references(group)
+    try:
+        nodes.ensure_group(stack_obj, stage_key, nested_rows)
+    except BaseException:
+        current = bpy.data.node_groups.get(name)
+        if backup is None:
+            if current is not None:
+                try:
+                    bpy.data.node_groups.remove(current)
+                except (ReferenceError, RuntimeError):
+                    pass
+        else:
+            if current is not None and group is not None and (
+                current.as_pointer() == group.as_pointer()
+            ):
+                nodes.restore_group(current, backup, object_names=object_names)
+            else:
+                if current is not None:
+                    try:
+                        bpy.data.node_groups.remove(current)
+                    except (ReferenceError, RuntimeError):
+                        pass
+                restored = bpy.data.node_groups.new(name, "GeometryNodeTree")
+                nodes.restore_group(restored, backup, object_names=object_names)
+        nodes.discard_group_snapshot(backup)
+        raise
+    else:
+        nodes.discard_group_snapshot(backup)
+
+
 def _handle_response(header, sections):
     key = header.get("stage")
     rid = header.get("rid")
@@ -530,8 +567,9 @@ def _handle_response(header, sections):
             # The displayed answer is already this one and every owned channel
             # is present; only the node group may still predate the current
             # format. Rebuilding is cheap and repairs it without rewriting
-            # geometry.
-            nodes.ensure_group(obj, stage.key, _nested_rows_of(sections))
+            # geometry. Keep that repair atomic too: if the builder fails
+            # halfway, the old graph is restored in place.
+            _ensure_group_atomic(obj, stage.key, _nested_rows_of(sections))
         _set(stage, "warnings", _warnings_text(header))
         # An unchanged output is still the solver's current state: it settles
         # normally; a frozen or disabled stage keeps its flag state.

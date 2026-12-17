@@ -3,8 +3,14 @@
 import numpy as np
 
 from .. import validation
-from .common import (GeometryIOError, _active_color, _color_bytes,
-                     write_color_attribute)
+from . import common as _common
+from .common import GeometryIOError, _active_color, _color_bytes
+
+
+def write_color_attribute(owner, colors, section_name):
+    """Resolve the shared colour writer dynamically so module-level patches of
+    either this module or ``geometry_io.common`` take effect."""
+    return _common.write_color_attribute(owner, colors, section_name)
 
 
 # Blender's default point radius: absent ``pts.radii`` resets every point here.
@@ -64,27 +70,26 @@ def sections_to_points(cloud, sections, validated=False):
         cloud.resize(0)
         return cloud
     # The shared validator checked dtype, xyz shape, radii and colour counts;
-    # conversions below cannot coerce a mismatched wire container.
+    # finish every conversion before touching the live cloud so an unexpected
+    # conversion failure leaves it intact.
     positions = np.asarray(positions, dtype=np.float32).reshape(-1, 3)
     n = len(positions)
-    cloud.resize(n)
-    cloud.points.foreach_set("co", positions.reshape(-1))
-
     radii = by_name.get("pts.radii")
     if radii is None:
-        cloud.points.foreach_set(
-            "radius", np.full(n, POINT_RADIUS_DEFAULT, dtype=np.float32)
-        )
+        radii_array = np.full(n, POINT_RADIUS_DEFAULT, dtype=np.float32)
     else:
-        radii = np.asarray(radii, dtype=np.float32).reshape(-1)
-        cloud.points.foreach_set("radius", radii)
-    cloud.points.update()
-
+        radii_array = np.asarray(radii, dtype=np.float32).reshape(-1)
     colors = by_name.get("pts.colors")
-    write_point_colors(
-        cloud,
-        None if colors is None else np.asarray(colors, dtype=np.uint8).reshape(-1, 4),
+    colors_array = (
+        None if colors is None
+        else np.ascontiguousarray(colors, dtype=np.uint8).reshape(-1, 4)
     )
+
+    cloud.resize(n)
+    cloud.points.foreach_set("co", positions.reshape(-1))
+    cloud.points.foreach_set("radius", radii_array)
+    cloud.points.update()
+    write_point_colors(cloud, colors_array)
     return cloud
 
 

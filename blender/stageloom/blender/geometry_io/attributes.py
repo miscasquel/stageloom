@@ -385,13 +385,17 @@ def write_attributes(owner, entries, prune=False):
     shared semantic validator; a malformed entry is noted and skipped (never
     written), matching C# ``AttributeStore.Attach``.
 
+    Validation and value conversion run as one preparation pass before any
+    attribute is created, written or pruned, so a conversion error cannot leave
+    half of an attribute group updated.
+
     ``prune`` removes stage-owned generic attributes the frame no longer
     carries. The native colour channel and the crease attribute are managed by
     their own paths and are never removed here; leading-dot names are Blender's
     internals.
     """
     notes = []
-    written = set()
+    actions = []
     for descriptor, values, offsets in entries:
         if not isinstance(descriptor, dict):
             notes.append("attribute descriptor is not an object")
@@ -501,10 +505,7 @@ def write_attributes(owner, entries, prune=False):
                     % (name, count, target, domain.lower())
                 )
                 continue
-            attr = _attribute_for(owner, name, domain, type_name)
-            for i, raw in enumerate(strings):
-                attr.data[i].value = raw
-            written.add(name)
+            actions.append(("string", name, domain, type_name, strings))
             continue
 
         prop, _read_dtype, write_dtype = _FOREACH[type_name]
@@ -530,10 +531,26 @@ def write_attributes(owner, entries, prune=False):
                 % (name, count, target, domain.lower())
             )
             continue
-        attr = _attribute_for(owner, name, domain, type_name)
-        out = arr.astype(np.float32) / 255.0 if type_name == "BYTE_COLOR" else arr.reshape(-1).astype(write_dtype)
-        attr.data.foreach_set(prop, out)
-        written.add(name)
+        out = (
+            arr.astype(np.float32) / 255.0
+            if type_name == "BYTE_COLOR"
+            else arr.reshape(-1).astype(write_dtype)
+        )
+        actions.append(("array", name, domain, type_name, prop, out))
+
+    written = set()
+    for action in actions:
+        if action[0] == "string":
+            _kind, name, domain, type_name, strings = action
+            attr = _attribute_for(owner, name, domain, type_name)
+            for i, raw in enumerate(strings):
+                attr.data[i].value = raw
+            written.add(name)
+        else:
+            _kind, name, domain, type_name, prop, out = action
+            attr = _attribute_for(owner, name, domain, type_name)
+            attr.data.foreach_set(prop, out)
+            written.add(name)
 
     if prune:
         keep = written
@@ -549,7 +566,6 @@ def write_attributes(owner, entries, prune=False):
                 # cloud's position). They are internal and cannot be removed.
                 pass
     return notes
-
 
 def _label(descriptor):
     """A short diagnostic label for a descriptor without a valid name."""

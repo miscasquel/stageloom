@@ -80,6 +80,39 @@ def ensure_group(stack_obj, stage_key, nested_rows=None):
         return group
     if group is None:
         group = bpy.data.node_groups.new(name, "GeometryNodeTree")
+        backup = None
+    else:
+        # A rebuild mutates the existing group in place (callers hold its
+        # pointer and modifiers point at it). Keep a copy-on-write backup so a
+        # failure halfway through the builder restores the exact old graph
+        # instead of leaving a half-cleared node tree live.
+        backup = snapshot_group(group)
+        group_objects = object_references(group)
+    try:
+        _build_group(
+            group, helpers_map, definitions, nested_rows, signature, stage_key
+        )
+    except BaseException:
+        if backup is None:
+            try:
+                bpy.data.node_groups.remove(group)
+            except (ReferenceError, RuntimeError):
+                pass
+        else:
+            try:
+                restore_group(group, backup, object_names=group_objects)
+            finally:
+                discard_group_snapshot(backup)
+        raise
+    else:
+        if backup is not None:
+            discard_group_snapshot(backup)
+    return group
+
+
+def _build_group(group, helpers_map, definitions, nested_rows, signature,
+                 stage_key):
+    """Write the stage graph into ``group`` (which may already hold old nodes)."""
     group.nodes.clear()
     group.interface.clear()
 
@@ -207,7 +240,192 @@ def ensure_group(stack_obj, stage_key, nested_rows=None):
     group.links.new(bake.outputs["Geometry"], output.inputs["Geometry"])
     group["gh_stack_nested"] = signature
     group["gh_stack_format"] = GROUP_FORMAT
-    return group
+
+
+def snapshot_group(group):
+    """A copy of a stage node group for rollback (copy-on-write in Blender)."""
+    return group.copy()
+
+
+def object_references(group):
+    """``{node name: object name}`` for the group's Object Info nodes.
+
+    Blender clears an Object Info node's Object pointer when its target object
+    is deleted during a failed apply. Recording the names separately lets
+    rollback re-link the restored nodes after the objects themselves have been
+    restored.
+    """
+    references = {}
+    if group is None:
+        return references
+    for node in group.nodes:
+        if node.bl_idname != "GeometryNodeObjectInfo":
+            continue
+        try:
+            obj = node.inputs["Object"].default_value
+        except (AttributeError, KeyError):
+            continue
+        if obj is not None:
+            references[node.name] = obj.name
+    return references
+
+
+def discard_group_snapshot(snapshot):
+    """Drop one snapshot returned by :func:`snapshot_group`."""
+    if snapshot is None:
+        return
+    try:
+        if snapshot.name in bpy.data.node_groups:
+            bpy.data.node_groups.remove(snapshot)
+    except (ReferenceError, RuntimeError):
+        pass
+
+
+def restore_group(group, snapshot, object_names=None):
+    """Restore ``group`` in place from a :func:`snapshot_group` copy.
+
+    Keeps the live node-group datablock and its modifiers intact while
+    clearing any half-built nodes, links, interface sockets and custom
+    properties. The builder's graph vocabulary is small (Geometry Nodes with
+    plain scalar/enum/pointer socket defaults); every writable scalar property
+    and socket default is copied so a failure between any two builder steps
+    restores the exact previous tree.
+    """
+    group.nodes.clear()
+    group.interface.clear()
+    for key in list(group.keys()):
+        try:
+            del group[key]
+        except (KeyError, RuntimeError, TypeError):
+            pass
+    for key, value in snapshot.items():
+        try:
+            group[key] = value
+        except (RuntimeError, TypeError, ValueError):
+            pass
+    for item in snapshot.interface.items_tree:
+        if getattr(item, "item_type", "SOCKET") != "SOCKET":
+            continue
+        try:
+            new_item = group.interface.new_socket(
+                name=item.name, in_out=item.in_out, socket_type=item.socket_type
+            )
+            if getattr(item, "description", ""):
+                new_item.description = item.description
+            for attr in ("default_value",):
+                if hasattr(item, attr):
+                    try:
+                        setattr(new_item, attr, getattr(item, attr))
+                    except (AttributeError, TypeError, ValueError):
+                        pass
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            continue
+
+    by_name = {}
+    skip_props = {
+        "rna_type", "name", "bl_idname", "bl_label", "bl_description",
+        "bl_icon", "bl_static_type", "bl_width_default", "bl_width_min",
+        "bl_width_max", "bl_height_default", "bl_height_min", "bl_height_max",
+    }
+    for source in snapshot.nodes:
+        try:
+            target = group.nodes.new(source.bl_idname)
+        except (TypeError, RuntimeError):
+            continue
+        target.name = source.name
+        by_name[source.name] = target
+        for prop in source.bl_rna.properties:
+            name = prop.identifier
+            if (prop.is_readonly or name in skip_props
+                    or prop.type in ("COLLECTION", "POINTER")):
+                continue
+            try:
+                value = getattr(source, name)
+            except (AttributeError, ReferenceError, RuntimeError):
+                continue
+            try:
+                if prop.type == "STRING":
+                    setattr(target, name, value)
+                elif prop.type in ("BOOLEAN", "INT", "FLOAT", "ENUM"):
+                    setattr(target, name, tuple(value) if getattr(prop, "is_array", False) else value)
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                pass
+        if hasattr(source, "bake_items") and hasattr(target, "bake_items"):
+            try:
+                items = list(source.bake_items)
+            except (AttributeError, ReferenceError, RuntimeError):
+                items = []
+            for item in items:
+                try:
+                    target.bake_items.new(
+                        socket_type=item.socket_type, name=item.name
+                    )
+                except (AttributeError, TypeError, ValueError, RuntimeError):
+                    pass
+        try:
+            source_inputs = list(source.inputs)
+            target_inputs = list(target.inputs)
+        except (AttributeError, ReferenceError, RuntimeError):
+            source_inputs, target_inputs = [], []
+        for source_input, target_input in zip(source_inputs, target_inputs):
+            if not (hasattr(source_input, "default_value")
+                    and hasattr(target_input, "default_value")):
+                continue
+            try:
+                value = source_input.default_value
+            except (AttributeError, ReferenceError, RuntimeError):
+                continue
+            try:
+                target_input.default_value = value
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                try:
+                    target_input.default_value = tuple(value)
+                except (AttributeError, TypeError, ValueError, RuntimeError):
+                    pass
+
+    for link in snapshot.links:
+        from_node = by_name.get(link.from_node.name)
+        to_node = by_name.get(link.to_node.name)
+        if from_node is None or to_node is None:
+            continue
+        from_index = _socket_index(link.from_node.outputs, link.from_socket)
+        to_index = _socket_index(link.to_node.inputs, link.to_socket)
+        if from_index is None or to_index is None:
+            continue
+        try:
+            group.links.new(from_node.outputs[from_index], to_node.inputs[to_index])
+        except (AttributeError, IndexError, TypeError, RuntimeError):
+            pass
+
+    if object_names:
+        for node in group.nodes:
+            if node.bl_idname != "GeometryNodeObjectInfo":
+                continue
+            name = object_names.get(node.name)
+            if not name:
+                continue
+            obj = bpy.data.objects.get(name)
+            if obj is None:
+                continue
+            try:
+                node.inputs["Object"].default_value = obj
+            except (AttributeError, KeyError, TypeError, RuntimeError):
+                pass
+
+
+def _socket_index(sockets, wanted):
+    try:
+        socket_list = list(sockets)
+    except (ReferenceError, RuntimeError):
+        return None
+    for index, socket in enumerate(socket_list):
+        if socket == wanted:
+            return index
+    wanted_identifier = getattr(wanted, "identifier", None)
+    for index, socket in enumerate(socket_list):
+        if socket.identifier == wanted_identifier:
+            return index
+    return None
 
 
 def _nested_signature(nested_rows):

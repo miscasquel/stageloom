@@ -8,7 +8,9 @@ import numpy as np
 from ...core import attributes as attributes_mod
 from .. import validation
 from .. import geometry_io, helpers, nodes, prefs
+from ..geometry_io import attributes as geometry_attributes
 from .. import stack as stack_mod
+from .apply_rollback import ApplySnapshot
 from .lifecycle import _ordered_stages
 from .request import _bump_id
 from .runtime import ENGINE
@@ -529,6 +531,157 @@ def _payload_missing(obj, stage, sections, attributes=None,
     return _needs_repair(obj, stage, sections, attributes, definitions)
 
 
+def _helper_data_dirty(helper, kind, entries, attr_entries):
+    """Whether one helper's datablock can be mutated by this response."""
+    if entries or attr_entries:
+        return True
+    data = helper.data
+    if kind == "mesh":
+        if len(data.vertices) or len(data.polygons):
+            return True
+        return _has_generic_attributes(data)
+    if kind == "curves":
+        return bool(len(data.splines))
+    if len(data.points):
+        return True
+    return _has_generic_attributes(data)
+
+
+def _mesh_channels_safe(mesh, entries, topology, previous):
+    """Whether the writer will take the same-topology path for this mesh.
+
+    The fast path only writes positions, colours, creases and generic
+    attributes, never topology, so rollback can snapshot those channels
+    without a copy-on-write mesh copy (and without its write-time detach).
+    Any doubt (no token, changed token, count mismatch, clear) falls back to
+    the full datablock backup.
+    """
+    if not entries or topology is None or previous != topology:
+        return False
+    by_name = {name: values for name, values in entries}
+    try:
+        group = geometry_io.select_mesh_group(by_name)
+    except geometry_io.GeometryIOError:
+        return False
+    if group is None:
+        return False
+    prefix = group + "."
+    try:
+        vertices = _element_count(by_name[prefix + "verts"], 3)
+        polygons = _element_count(by_name[prefix + "face_counts"])
+        loops = _element_count(by_name[prefix + "face_indices"])
+    except KeyError:
+        return False
+    if (len(mesh.vertices), len(mesh.polygons), len(mesh.loops)) != (
+        vertices, polygons, loops,
+    ):
+        return False
+    color = mesh.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
+    if color is not None and color.data_type not in geometry_attributes._FOREACH:
+        return False
+    crease = mesh.attributes.get(geometry_io.CREASE_ATTRIBUTE)
+    if (
+        crease is not None
+        and crease.data_type not in geometry_attributes._FOREACH
+        and crease.data_type != "STRING"
+    ):
+        return False
+    for attr in mesh.attributes:
+        name = attr.name
+        if (
+            name.startswith(".")
+            or name in attributes_mod.SKIP_NAMES
+            or name in (
+                geometry_io.COLOR_ATTRIBUTE,
+                geometry_io.CREASE_ATTRIBUTE,
+            )
+        ):
+            continue
+        if (attr.data_type not in geometry_attributes._FOREACH
+                and attr.data_type != "STRING"):
+            return False
+    return True
+
+
+def _snapshot_data_targets(obj, stage, plan, topology):
+    """Map helper/cloud object names to the rollback capture mode they need.
+
+    ``"full"`` keeps a datablock copy (removals, clears, rebuilds, curves,
+    points, clouds); ``"mesh_channels"`` snapshots only the channels a
+    same-topology mesh write mutates.
+    """
+    targets = {}
+    base = plan["base"]
+    groups = plan["groups"]
+    attribute_plan = plan["attributes"]
+    keep = plan["keep"]
+    parts_by_index = plan["parts_by_index"]
+    previous = stage.applied_topology
+
+    def mark(helper, kind, entries, attr_entries):
+        if not _helper_data_dirty(helper, kind, entries, attr_entries):
+            return
+        if (
+            kind == "mesh"
+            and isinstance(helper.data, bpy.types.Mesh)
+            and _mesh_channels_safe(
+                helper.data, entries, topology, previous
+            )
+        ):
+            targets[helper.name] = "mesh_channels"
+        else:
+            targets[helper.name] = "full"
+
+    for kind in helpers.KINDS:
+        helper = helpers.helper_for(obj, stage.key, kind)
+        if helper is not None:
+            mark(
+                helper, kind, base.get(kind, []),
+                attribute_plan.get((None, None, kind), []),
+            )
+
+    for index, coll in helpers.definition_collections(obj, stage.key).items():
+        if index not in keep:
+            # The whole definition is removed; every helper is restored from
+            # its datablock backup on rollback.
+            for child in coll.objects:
+                targets[child.name] = "full"
+            continue
+        parts_new = parts_by_index.get(index, 1)
+        parts_old = helpers.definition_parts_count(obj, stage.key, index)
+        if parts_old != parts_new:
+            for child in coll.objects:
+                targets[child.name] = "full"
+            continue
+        expected = set()
+        for part in range(parts_new):
+            part_arg = part if parts_new > 1 else None
+            part_key = part if parts_new > 1 else None
+            entry = groups.get((index, part)) or {}
+            for kind in helpers.KINDS:
+                name = helpers.definition_name(
+                    obj, stage.key, index, kind, part=part_arg
+                )
+                expected.add(name)
+                helper = bpy.data.objects.get(name)
+                if helper is None:
+                    continue
+                mark(
+                    helper, kind, entry.get(kind, []),
+                    attribute_plan.get((index, part_key, kind), []),
+                )
+        for child in coll.objects:
+            if child.name not in expected:
+                targets[child.name] = "full"
+
+    for cloud in list(helpers.instance_clouds(obj, stage.key).values()) + list(
+        helpers.nested_clouds(obj, stage.key).values()
+    ):
+        if cloud is not None:
+            targets[cloud.name] = "full"
+    return targets
+
+
 def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITIONS,
            topology=None):
     """Write the response geometry into the stage's helpers, one per kind, then
@@ -571,65 +724,106 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
         index: _rows_from_summary(summary)
         for index, summary in plan["nested_summaries"].items()
     }
+    # Prepare every row cloud's matrices and decomposition before any live
+    # Blender data is touched. A decomposition failure is therefore a clean
+    # rejection, and the commit only does RNA writes.
+    top_groups = {}
+    for target, matrix in top_rows:
+        top_groups.setdefault(target, []).append((target, matrix))
+    prepared_top = {
+        target: _prepare_row_cloud(rows, with_child=False)
+        for target, rows in top_groups.items()
+    }
+    prepared_nested = {
+        index: _prepare_row_cloud(rows, with_child=True)
+        for index, rows in nested_rows.items()
+        if rows
+    }
 
-    # A prefix batch built earlier in this pass evaluated the helpers before
-    # this write. Only the entries *downstream* of this stage in the modifier
-    # stack are stale: an upstream prefix cannot contain this stage's output,
-    # and neither can this stage's own prefix (which ends before its modifier).
-    # Clearing the whole batch on every apply rebuilt all N prefixes for every
-    # stage of a multi-stage pass, which is quadratic on playback.
-    _invalidate_prefix_batch(obj, stage)
-    # The per-helper writes stamp their own geometry, but instance rows,
-    # definition collections and cloud removals only touch helper data the memo
-    # does not watch. Stamp the apply itself so every real apply — including
-    # an instance-only or definition-only frame — retires every prefix memo
-    # downstream of it.
-    _bump_id(stage)
+    # Every failure-prone write now runs under a snapshot. The snapshot keeps
+    # datablock backups (or, for a same-topology mesh fast path, per-channel
+    # captures) and restores the old stage state if a writer raises after an
+    # earlier group was already mutated.
+    snapshot = ApplySnapshot(obj, stage)
+    snapshot.capture(_snapshot_data_targets(obj, stage, plan, topology))
+    try:
+        # A prefix batch built earlier in this pass evaluated the helpers before
+        # this write. Only the entries *downstream* of this stage in the modifier
+        # stack are stale: an upstream prefix cannot contain this stage's output,
+        # and neither can this stage's own prefix (which ends before its modifier).
+        # Clearing the whole batch on every apply rebuilt all N prefixes for every
+        # stage of a multi-stage pass, which is quadratic on playback.
+        _invalidate_prefix_batch(obj, stage)
+        # The per-helper writes stamp their own geometry, but instance rows,
+        # definition collections and cloud removals only touch helper data the memo
+        # does not watch. Stamp the apply itself so every real apply — including
+        # an instance-only or definition-only frame — retires every prefix memo
+        # downstream of it.
+        _bump_id(stage)
 
-    # Definitions the response no longer carries go away whole: collection,
-    # helpers, nested empties and row cloud.
-    for index in list(helpers.definition_collections(obj, stage.key)):
-        if index not in keep:
-            helpers.remove_definition(obj, stage.key, index)
+        # Definitions the response no longer carries go away whole: collection,
+        # helpers, nested empties and row cloud.
+        for index in list(helpers.definition_collections(obj, stage.key)):
+            if index not in keep:
+                helpers.remove_definition(obj, stage.key, index)
 
-    # Data first, wiring after: the node group reads the final definition set.
-    # The response token covers every base and definition mesh group, so all
-    # mesh helpers take the same topology decision and the stage stores the
-    # token once, after the whole apply has succeeded.
-    applied_topology = None
-    for index in sorted(keep):
-        _collection, part_objects = helpers.ensure_definition_parts(
-            obj, stage.key, index, parts_by_index[index]
+        # Data first, wiring after: the node group reads the final definition set.
+        # The response token covers every base and definition mesh group, so all
+        # mesh helpers take the same topology decision and the stage stores the
+        # token once, after the whole apply has succeeded.
+        applied_topology = None
+        for index in sorted(keep):
+            _collection, part_objects = helpers.ensure_definition_parts(
+                obj, stage.key, index, parts_by_index[index]
+            )
+            for part, objects in enumerate(part_objects):
+                entry = groups.get((index, part))
+                if entry is None:
+                    entry = {"mesh": [], "curves": [], "points": []}
+                if _apply_mesh(
+                    objects["mesh"],
+                    entry["mesh"],
+                    topology=topology,
+                    previous=stage.applied_topology,
+                ) is not None:
+                    applied_topology = topology
+                _apply_curves(objects["curves"], entry["curves"])
+                _apply_points(objects["points"], entry["points"])
+
+        if _apply_mesh(
+            helpers.ensure_helper(obj, stage.key, "mesh"),
+            base["mesh"],
+            topology=topology,
+            previous=stage.applied_topology,
+        ) is not None:
+            applied_topology = topology
+        _apply_curves(helpers.ensure_helper(obj, stage.key, "curves"), base["curves"])
+        _apply_points(helpers.ensure_helper(obj, stage.key, "points"), base["points"])
+        _apply_attributes(
+            obj, stage, sections, attributes, parts_by_index, plan["attributes"]
         )
-        for part, objects in enumerate(part_objects):
-            entry = groups.get((index, part))
-            if entry is None:
-                entry = {"mesh": [], "curves": [], "points": []}
-            if _apply_mesh(
-                objects["mesh"],
-                entry["mesh"],
-                topology=topology,
-                previous=stage.applied_topology,
-            ) is not None:
-                applied_topology = topology
-            _apply_curves(objects["curves"], entry["curves"])
-            _apply_points(objects["points"], entry["points"])
+        _apply_instance_rows(
+            obj, stage, keep, top_rows, nested_rows,
+            prepared_top, prepared_nested,
+        )
 
-    if _apply_mesh(
-        helpers.ensure_helper(obj, stage.key, "mesh"),
-        base["mesh"],
-        topology=topology,
-        previous=stage.applied_topology,
-    ) is not None:
-        applied_topology = topology
-    _apply_curves(helpers.ensure_helper(obj, stage.key, "curves"), base["curves"])
-    _apply_points(helpers.ensure_helper(obj, stage.key, "points"), base["points"])
-    _apply_attributes(
-        obj, stage, sections, attributes, parts_by_index, plan["attributes"]
-    )
-    _apply_instance_rows(obj, stage, keep, top_rows, nested_rows)
+        snapshot.capture_group()
+        nodes.ensure_group(obj, stage.key, nested_rows)
+    except BaseException:
+        try:
+            snapshot.rollback()
+        except Exception:
+            prefs.log(
+                "[stageloom] %s: response rollback failed; showing the partial state"
+                % stage.key,
+                flush=True,
+            )
+            import traceback
 
-    nodes.ensure_group(obj, stage.key, nested_rows)
+            prefs.log(traceback.format_exc(), flush=True)
+        raise
+    else:
+        snapshot.commit()
     # The frame is fully on screen: the heartbeat's "applied" stamp. Written
     # here rather than at the callers so every apply path is counted once.
     ENGINE.heartbeat["applied_at"] = time.monotonic()
@@ -864,13 +1058,29 @@ def _rows_of(sections, prefix):
     return _rows_from_summary(_row_pair(sections, prefix))
 
 
-def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows):
+def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows,
+                         prepared_top=None, prepared_nested=None):
     """The row pairs: each definition's top-level rows fill its row cloud, and
     its own rows fill its nested placement cloud (position/rotation/scale, read
     by the node group). Both are the same channel; nested clouds carry the row
     target as an INT ``child`` attribute, which the group's per-child instance
     selections compare against. Nothing bakes: the node group instances the
     child's prototype chain at these points (see nodes.ensure_group)."""
+    if prepared_top is None or prepared_nested is None:
+        clouds = {}
+        for target, matrix in top_rows:
+            clouds.setdefault(target, []).append((target, matrix))
+        if prepared_top is None:
+            prepared_top = {
+                index: _prepare_row_cloud(rows, with_child=False)
+                for index, rows in clouds.items()
+            }
+        if prepared_nested is None:
+            prepared_nested = {
+                index: _prepare_row_cloud(rows, with_child=True)
+                for index, rows in nested_rows.items()
+                if rows
+            }
     # Earlier builds used an Empty with a collection instance for a nested
     # placement; the node graph carries it now, so remove any such object.
     for index in sorted(definitions):
@@ -905,7 +1115,8 @@ def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows):
     for index, rows in sorted(clouds.items()):
         if rows:
             _write_rows_cloud(
-                helpers.ensure_instance_cloud(obj, stage.key, index), rows, stage.key
+                helpers.ensure_instance_cloud(obj, stage.key, index), rows, stage.key,
+                prepared=prepared_top.get(index),
             )
 
     # Nested placements: one cloud per definition that nests something, or
@@ -920,6 +1131,7 @@ def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows):
                 rows,
                 stage.key,
                 with_child=True,
+                prepared=prepared_nested.get(index),
             )
 
 
@@ -1046,7 +1258,45 @@ def _cloud_attribute(data, name, type_name):
     return attr
 
 
-def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
+def _prepare_row_cloud(rows, with_child=False):
+    """Decompose one batch of instance rows before its cloud is mutated.
+
+    ``rows`` is ``[(target, matrix)]``; the result is everything
+    ``_write_rows_cloud`` needs to write in one pass. Running this in the plan
+    phase keeps the mathutils/numpy fallback out of the live commit.
+    """
+    n = len(rows)
+    if not n:
+        return {
+            "n": 0,
+            "positions": np.empty(0, dtype=np.float32),
+            "quaternions": np.empty((0, 4), dtype=np.float32),
+            "scales": np.empty((0, 3), dtype=np.float32),
+            "shear": np.zeros(0, dtype=bool),
+            "child": (
+                np.empty(0, dtype=np.int32) if with_child else None
+            ),
+        }
+    matrices = (
+        np.vstack([matrix for _target, matrix in rows]).astype(np.float32, copy=False)
+    )
+    positions, quaternions, scales, shear = _decompose_rows(matrices)
+    child = (
+        np.fromiter((int(target) for target, _matrix in rows), np.int32, n)
+        if with_child
+        else None
+    )
+    return {
+        "n": n,
+        "positions": positions,
+        "quaternions": quaternions,
+        "scales": scales,
+        "shear": shear,
+        "child": child,
+    }
+
+
+def _write_rows_cloud(cloud, rows, stage_key, with_child=False, prepared=None):
     """One row cloud's data: a point per ``(target, matrix)`` row with
     ``rotation`` / ``scale`` attributes the node group reads by name. A nested
     cloud also carries the target definition index per point, so one
@@ -1055,9 +1305,13 @@ def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
     The whole batch is decomposed and written at once: per-row mathutils calls
     and per-element RNA writes made a 10k-row cloud cost ~80 ms. ``_decompose_rows``
     is the only decomposition owner; this function owns the datablock writes.
+    ``prepared`` is the result of ``_prepare_row_cloud`` when the apply path
+    already decomposed the batch before the commit phase.
     """
+    if prepared is None:
+        prepared = _prepare_row_cloud(rows, with_child=with_child)
     data = cloud.data
-    n = len(rows)
+    n = prepared["n"]
     if len(data.points) != n:
         data.resize(n)
     rotation = _cloud_attribute(data, "rotation", "QUATERNION")
@@ -1066,23 +1320,14 @@ def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
     if with_child:
         child = _cloud_attribute(data, "child", "INT")
 
-    matrices = (
-        np.vstack([matrix for _target, matrix in rows]).astype(np.float32, copy=False)
-        if n
-        else np.empty((0, 16), dtype=np.float32)
-    )
-    positions, quaternions, scales, shear = _decompose_rows(matrices)
-
-    rotation.data.foreach_set("value", quaternions.reshape(-1))
-    scale.data.foreach_set("vector", scales.reshape(-1))
+    rotation.data.foreach_set("value", prepared["quaternions"].reshape(-1))
+    scale.data.foreach_set("vector", prepared["scales"].reshape(-1))
     if child is not None:
-        child.data.foreach_set(
-            "value",
-            np.fromiter((int(target) for target, _matrix in rows), np.int32, n),
-        )
-    data.points.foreach_set("co", positions)
+        child.data.foreach_set("value", prepared["child"])
+    data.points.foreach_set("co", prepared["positions"])
     data.points.update()
     cloud.update_tag()
+    shear = prepared["shear"]
     if shear.any():
         # A shear (or a basis Blender cannot rebuild from position/rotation/
         # scale) is the one shape this channel cannot carry; the first one is

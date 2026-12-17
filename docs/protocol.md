@@ -325,6 +325,24 @@ response once before the geometry writers run:
   geometry, row pairs and descriptor handling, checked by both the Python
   core suite and the C# instance/grammar suite.
 
+**Atomic application (Blender side).** Validation and preparation (dtype/shape
+checks, array conversions, mesh-topology decisions, instance-row
+decomposition and attribute parsing) finish before any live Blender datablock
+is modified. The commit phase then runs under a snapshot of the stage's
+helpers, definition collections and helpers, row clouds and node group. If
+any writer or definition/node-group operation raises, every earlier mutation
+is rolled back: updated mesh/curve/point/attribute data is restored, definitions
+and row clouds removed earlier in the apply are recreated (with their helpers,
+data, links and custom properties), newly created plumbing is removed, and the
+node group is restored in place. `applied_out_hash` and `applied_topology` are
+advanced only after the whole commit succeeds. Same-hash repair applies through
+the same path; a failed repair restores the exact helper/definition/node-group
+state visible before that repair (including any channel that was already
+missing) and leaves the prior `applied_out_hash`/`applied_topology` untouched.
+Same-topology mesh writes snapshot only their mutable channels (positions,
+native colour, creases and generic attributes) instead of copying topology,
+keeping the repeat-apply fast path cheap.
+
 ### 5.2 Instances
 
 Instances are Blender's instance rows (a `GeometrySet`'s instances component) and
@@ -475,6 +493,7 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 3. A response with the current `rid` and a new `out_hash` (GH-initiated change) is applied.
 4. There is no cached result to apply: the next pass for a moved request id or frame sends a new request.
 5. An `error` response keeps the last good output and sets the stage to `error`. A later applied response clears the error.
+6. Applying a response is atomic. If any geometry, colour, crease, curve, point, attribute, definition, instance-row or node-group write raises, the previous helpers, definitions, row clouds and node group are restored exactly and the stage's `applied_out_hash`/`applied_topology`/state are not advanced. A same-hash repair uses the same atomic path (§5).
 
 ## 7. Lifecycle
 

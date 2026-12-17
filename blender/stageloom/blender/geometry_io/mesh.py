@@ -7,11 +7,17 @@ side.
 import numpy as np
 
 from .. import validation
+from . import common as _common
 from .common import (CREASE_ATTRIBUTE, GeometryIOError, _active_color,
-                     _color_bytes, _count_note, _note, crv_sections,
-                     write_color_attribute)
+                     _color_bytes, _count_note, _note, crv_sections)
 from .attributes import mesh_attributes, wire_attributes
 from .points import POINT_RADIUS_DEFAULT
+
+
+def write_color_attribute(owner, colors, section_name):
+    """Resolve the shared colour writer dynamically so module-level patches of
+    either this module or ``geometry_io.common`` take effect."""
+    return _common.write_color_attribute(owner, colors, section_name)
 
 
 def mesh_to_sections(mesh, as_subd=False, prefix="", notes=None):
@@ -329,17 +335,13 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None,
         # verify the arrays, exactly as before.
         same_topology = lengths_match and _topology_matches(mesh, counts, indices)
 
-    if same_topology:
-        mesh.vertices.foreach_set("co", verts.reshape(-1))
-    else:
-        _rebuild_topology(mesh, verts, counts, indices)
-
+    # Prepare colours and creases before the first mutation so an unexpected
+    # conversion or pair error cannot leave earlier topology/positions behind.
     colors = by_name.get("mesh.colors") if group == "mesh" else None
-    write_colors(
-        mesh,
-        None if colors is None else np.asarray(colors, dtype=np.uint8).reshape(-1, 4),
+    color_array = (
+        None if colors is None
+        else np.ascontiguousarray(colors, dtype=np.uint8).reshape(-1, 4)
     )
-
     creases = None
     edge_name = prefix + "crease_edges"
     value_name = prefix + "crease_values"
@@ -349,6 +351,23 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None,
                 "%s and %s must be sent together" % (edge_name, value_name)
             )
         creases = (by_name[edge_name], by_name[value_name])
+    if creases is not None:
+        for label, raw_values, expected in (
+            ("crease_edges", creases[0], "u32"),
+            ("crease_values", creases[1], "f32"),
+        ):
+            problem = validation.dtype_problem(label, raw_values, expected)
+            if problem is not None:
+                raise GeometryIOError(problem)
+        if validation.element_count(creases[0]) != 2 * validation.element_count(creases[1]):
+            raise GeometryIOError("crease_edges and crease_values differ in length")
+
+    if same_topology:
+        mesh.vertices.foreach_set("co", verts.reshape(-1))
+    else:
+        _rebuild_topology(mesh, verts, counts, indices)
+
+    write_colors(mesh, color_array)
     write_creases(mesh, creases, notes=notes)
 
     mesh.update()
@@ -427,12 +446,6 @@ def write_creases(mesh, creases, notes=None):
     ``searchsorted``: the dict loop this replaced made a large creased mesh cost
     a Python iteration per edge.
     """
-    attr = mesh.attributes.get(CREASE_ATTRIBUTE)
-    if attr is None or attr.domain != "EDGE" or attr.data_type != "FLOAT":
-        if attr is not None and attr.name == CREASE_ATTRIBUTE:
-            mesh.attributes.remove(attr)
-        attr = mesh.attributes.new(CREASE_ATTRIBUTE, "FLOAT", "EDGE")
-    values = np.zeros(len(mesh.edges), dtype=np.float32)
     if creases is not None:
         for label, raw_values, expected in (
             ("crease_edges", creases[0], "u32"),
@@ -445,7 +458,10 @@ def write_creases(mesh, creases, notes=None):
         cv = np.asarray(creases[1], dtype=np.float32).reshape(-1)
         if len(edges) != len(cv):
             raise GeometryIOError("crease_edges and crease_values differ in length")
-        # Map the section's vertex pairs to edge indices.
+    values = np.zeros(len(mesh.edges), dtype=np.float32)
+    if creases is not None:
+        # Map the section's vertex pairs to edge indices before mutating the
+        # attribute: a malformed pair or failed lookup leaves it untouched.
         edge_verts = np.empty(len(mesh.edges) * 2, dtype=np.uint32)
         mesh.edges.foreach_get("vertices", edge_verts)
         mesh_keys = _edge_keys(edge_verts.reshape(-1, 2))
@@ -467,4 +483,9 @@ def write_creases(mesh, creases, notes=None):
         _count_note(notes, missing,
                     "crease edge did not match the rebuilt mesh and was dropped",
                     "crease edges did not match the rebuilt mesh and were dropped")
+    attr = mesh.attributes.get(CREASE_ATTRIBUTE)
+    if attr is None or attr.domain != "EDGE" or attr.data_type != "FLOAT":
+        if attr is not None and attr.name == CREASE_ATTRIBUTE:
+            mesh.attributes.remove(attr)
+        attr = mesh.attributes.new(CREASE_ATTRIBUTE, "FLOAT", "EDGE")
     attr.data.foreach_set("value", values)
