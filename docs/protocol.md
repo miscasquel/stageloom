@@ -130,8 +130,8 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
 - `params` maps parameter `id` to a value cast to the schema type before encoding: floats as JSON numbers, ints as integers, bools as `true`/`false`, vectors and colors as arrays of three numbers, value lists as integers (the index), text as strings.
 - `attributes` (optional) lists the attribute sections the request carries (§5.1). It is present only with `sections`, so a `ref` request never carries it.
 - `geom.mode` is `full` or `ref`.
-  - `full`: `sections` carries the geometry (§5). `hash` is the geometry hash.
-  - `ref`: `sections` is empty. `hash` names geometry GH already holds for this stage. If GH does not hold it, GH answers `unknown_ref` and Blender resends `full`.
+  - `full`: `sections` carries the geometry (§5). `hash` is the geometry hash. It replaces the accepted request state and held geometry for the stage, including after an earlier refusal.
+  - `ref`: `sections` is empty. `hash` names geometry GH already holds for this stage. GH validates the ref against its held geometry before accepting the request: a served ref publishes its new `rid`/params with the reused geometry. If GH does not hold that geometry, it answers `unknown_ref` for that `rid`, does not accept the refused `rid`/params, invalidates the held geometry, and answers no solve for the stage under any `rid` until Blender resends `full`. A later `ref` is refused the same way.
 - `units` is always `m`. GH converts to and from document units.
 - `space` is always `stack-local`. The geometry is in the stack object's local coordinates.
 
@@ -181,7 +181,7 @@ Liveness is the WebSocket layer's keepalive (§2).
 | `proto_mismatch` | `v` differs | Answer, drop the frame; the server closes the connection |
 | `bad_frame` | Header or sections inconsistent | Drop the message, log |
 | `unknown_stage` | Stage key not present in the document | Show error on the stage |
-| `unknown_ref` | `ref` for geometry GH does not hold | Blender resends `full` |
+| `unknown_ref` | `ref` for geometry GH does not hold; GH invalidates its held geometry and stops answering that stage until `full` arrives | Blender resends `full` |
 | `duplicate_stage` | A new connection's `hello` claims a key owned by another live connection | Refuse that `hello` naming the key, close the new connection; the existing owner and its state stay unchanged |
 | `gh_solve_failed` | The GH document raised an error during solve | Keep last good output, show the message |
 | `too_large` | Message exceeds the size limit | Reject |
@@ -579,3 +579,9 @@ frame without it.
   the codec keeps the 1 MiB header cap, Blender's incoming and outgoing queues
   are capped at 32 items / 64 MiB (with one up-to-cap frame allowed when
   empty), and decoded sections use compact stdlib arrays (§2).
+- 2026-12-17: no wire change. GH validates an inbound request before replacing
+  accepted state. A refused `ref` keeps the last accepted `rid`/params as
+  history only, invalidates the held geometry, and suppresses all answers for
+  that stage until a `full` request arrives; the `unknown_ref` error still
+  tells Blender to resend in full (§4.3, §4.6,
+  [ADR 0024](decisions/0024-ref-refusal-invalidates-held-geometry.md)).

@@ -1,9 +1,11 @@
 // The per-stage frame and status halves of the link.
 //
 // StageSlot is the only place one stage's inbound frame, request rid and
-// direction verdicts live. ProtocolHandler replaces the frame as one immutable
-// snapshot; RequestScheduler pins the solve rid; Stage In/Out transition the
-// halves. HeldFrame.Empty is the only "no frame".
+// direction verdicts live. ProtocolHandler validates a request before
+// accepting it and replaces the frame as one immutable snapshot; a refused ref
+// invalidates the frame without taking its rid/params. RequestScheduler pins
+// the solve rid; Stage In/Out transition the halves. HeldFrame.Empty is the
+// only "no frame".
 
 using System;
 using System.Collections.Generic;
@@ -69,6 +71,10 @@ namespace Stageloom
         internal bool SolveInFlight = false;
         internal DateTime SolveStartedAt = DateTime.MinValue;
         internal bool Provisional = false;
+        // A refused ref invalidates the held geometry until a full request
+        // replaces it. Rid/Params keep the last accepted request instead of
+        // taking the refused one.
+        internal volatile bool GeometryInvalid = false;
         internal volatile string LastSentRid = "";
         internal volatile string LastSentHash = "";
 
@@ -84,9 +90,23 @@ namespace Stageloom
             LastSentHash = outHash ?? "";
         }
 
-        internal void BeginRequest(string rid, Dictionary<string, object> parameters)
+        internal bool CanServeRef(string hash)
+        {
+            if (GeometryInvalid) return false;
+            HeldFrame current = Frame;
+            return HasFrame(current)
+                && (string.IsNullOrEmpty(hash) || hash == current.GeometryHash);
+        }
+
+        /// <summary>Commits one validated request and its held-frame snapshot
+        /// as the accepted state. Only a validated full request or a servable
+        /// ref may call this.</summary>
+        internal void AcceptRequest(string rid, Dictionary<string, object> parameters,
+                                    HeldFrame frame)
         {
             Rid = rid;
+            Frame = frame;
+            GeometryInvalid = false;
             Status = "waiting";
             Message = "";
             InStatus = "waiting";
@@ -97,6 +117,22 @@ namespace Stageloom
             RequestedAt = DateTime.UtcNow;
             ResolveAttempts = 0;
             Params = parameters;
+        }
+
+        /// <summary>Refuses a ref without touching the last accepted rid or
+        /// params, invalidates the held geometry, and records the refusal.</summary>
+        internal void RefuseRef(string message)
+        {
+            Frame = HeldFrame.Empty;
+            GeometryInvalid = true;
+            EndSolve();
+            Status = "unknown_ref";
+            Message = message;
+            InStatus = "unknown_ref";
+            InMessage = message;
+            OutStatus = "unknown_ref";
+            OutMessage = message;
+            StatusEpoch++;
         }
 
         internal void BeginSolve(string rid, DateTime started)
@@ -146,20 +182,9 @@ namespace Stageloom
             StatusEpoch++;
         }
 
-        internal void ApplyUnknownRef(string text)
-        {
-            Status = "unknown_ref";
-            Message = text;
-            InStatus = "unknown_ref";
-            InMessage = text;
-            OutStatus = "unknown_ref";
-            OutMessage = text;
-            StatusEpoch++;
-        }
-
         internal static string AnswerRid(StageSlot slot)
         {
-            if (slot == null) return "";
+            if (slot == null || slot.GeometryInvalid) return "";
             return string.IsNullOrEmpty(slot.SolveRid) ? slot.Rid : slot.SolveRid;
         }
 
@@ -179,6 +204,16 @@ namespace Stageloom
             {
                 statusEpoch = slot.StatusEpoch;
                 return slot.Frame;
+            }
+        }
+
+        internal static bool IsFrameCurrent(StageSlot slot, HeldFrame frame, int statusEpoch)
+        {
+            if (slot == null || frame == null) return false;
+            lock (LinkSync.State)
+            {
+                return slot.StatusEpoch == statusEpoch
+                    && object.ReferenceEquals(slot.Frame, frame);
             }
         }
 

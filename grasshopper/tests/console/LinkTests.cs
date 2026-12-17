@@ -237,9 +237,14 @@ namespace Stageloom.Tests.Console
                 // 6. a ref for geometry the slot does not hold is refused with
                 //    unknown_ref before any timeout can start. It carries no
                 //    caps, so the retained capability is cleared: absence is
-                //    never read as support.
+                //    never read as support. The refused rid/params are not
+                //    accepted, and the held geometry is invalidated so no
+                //    later solve can answer from it under any rid.
                 var refHeader = Header("request", "k1", "sha256:r2");
                 refHeader["geom"] = Geom("ref", "sha256:h2");
+                var refusedParams = new Dictionary<string, object>();
+                refusedParams["p1"] = 9.0;
+                refHeader["params"] = refusedParams;
                 server.Send(Frame(refHeader, null));
                 Check("a request without caps clears the peer capability",
                     WaitFor(delegate { return !GhLink.PeerSupports(GhLink.Blocks2Capability); }), "");
@@ -250,6 +255,18 @@ namespace Stageloom.Tests.Console
                 Check("unknown_ref rid", (string)Json.Get(refusal, "rid") == "sha256:r2", "");
                 Check("refusal status on the slot",
                     WaitFor(delegate { return GhLink.FindSlot("k1").Status == "unknown_ref"; }), "");
+                Check("a refused ref is not accepted as the slot rid",
+                    slot.Rid == "sha256:r1", "rid=" + slot.Rid);
+                Check("a refused ref is not accepted as slot params",
+                    slot.Params != null && slot.Params.ContainsKey("p1")
+                    && Convert.ToDouble(slot.Params["p1"], System.Globalization.CultureInfo.InvariantCulture) == 2.5,
+                    "params=" + Json.WriteCanonical(slot.Params));
+                Check("a refused ref invalidates the held geometry",
+                    !GhLink.HasFrame(slot.Frame), "frame still held");
+                Check("a refused ref has no answer rid",
+                    GhLink.AnswerRid(slot) == "", "rid=" + GhLink.AnswerRid(slot));
+                Check("a refused ref cannot answer a later solve",
+                    !GhLink.ShouldAnswer("k1"), "slot still answers");
 
                 // 7. the client re-sends on its own, same rid: the slot must
                 //    come back to waiting and keep answering that rid.
@@ -257,6 +274,13 @@ namespace Stageloom.Tests.Console
                 Check("same-rid re-send returns to waiting",
                     WaitFor(delegate { return GhLink.FindSlot("k1").Status == "waiting"; }), "");
                 Check("same-rid re-send keeps the rid", GhLink.FindSlot("k1").Rid == "sha256:r1", "");
+                Check("a full resend restores the held frame and answerability",
+                    GhLink.HasFrame(slot.Frame) && GhLink.AnswerRid(slot) == "sha256:r1"
+                    && slot.Params != null && slot.Params.ContainsKey("p1")
+                    && Convert.ToDouble(slot.Params["p1"], System.Globalization.CultureInfo.InvariantCulture) == 2.5
+                    && GhLink.ShouldAnswer("k1"),
+                    "frame=" + (GhLink.HasFrame(slot.Frame) ? "held" : "empty")
+                    + " answer=" + GhLink.AnswerRid(slot));
 
                 // 7a. a held frame is one immutable snapshot: publishing a new
                 //     request replaces it whole, and a reader that took the old
@@ -420,6 +444,7 @@ namespace Stageloom.Tests.Console
             RunStopDuringHandshake();
             RunSolveRetry();
             RunRequestContext();
+            RunRefusedRefState();
             RunTransportGuards();
             RunOwnerGuards();
             RunSlotStatus();
@@ -434,6 +459,166 @@ namespace Stageloom.Tests.Console
             }
             System.Console.WriteLine("RESULT: link round-trip FAIL (" + _failures + ")");
             return 1;
+        }
+
+        /// <summary>A refused ref does not replace the accepted rid/params;
+        /// it invalidates the held geometry and blocks answer paths, including
+        /// active and dependent solves, until a full request arrives. The full
+        /// resend can reuse the refused rid and restores answerability without
+        /// disturbing a sibling stage.</summary>
+        private static void RunRefusedRefState()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("refused ref state");
+            var server = new FakeServer();
+            var inOwner = new TestComponent();
+            var outOwner = new TestComponent();
+            var siblingOwner = new TestComponent();
+            try
+            {
+                GhLink.Configure("127.0.0.1", server.Port, false);
+                GhLink.Start();
+                server.Accept();
+                ReadUntil(server, "hello");
+
+                const string key = "refused-state";
+                const string sibling = "refused-sibling";
+                const string fullRid = "sha256:refused-full";
+                const string refusedRid = "sha256:refused-ref";
+                const string siblingRid = "sha256:refused-sibling";
+                GhLink.Register(inOwner);
+                GhLink.Register(outOwner);
+                GhLink.Register(siblingOwner);
+                GhLink.PublishStageIn(inOwner, key, true);
+                GhLink.PublishStageOut(outOwner, key, true);
+                GhLink.PublishStageOut(siblingOwner, sibling, true);
+
+                var fullHeader = Header("request", key, fullRid);
+                fullHeader["geom"] = Geom("full", "sha256:refused-hash");
+                var fullParams = new Dictionary<string, object>();
+                fullParams["p"] = 1.0;
+                fullHeader["params"] = fullParams;
+                server.Send(Frame(fullHeader, MeshSections()));
+                Check("refused-ref setup fills the slot",
+                    WaitFor(delegate
+                    {
+                        StageSlot current = GhLink.FindSlot(key);
+                        return current != null && current.Frame.Rid == fullRid
+                            && GhLink.HasFrame(current.Frame);
+                    }), "slot not filled");
+                StageSlot slot = GhLink.FindSlot(key);
+                HeldFrame oldFrame = slot.Frame;
+
+                var siblingHeader = Header("request", sibling, siblingRid);
+                siblingHeader["geom"] = Geom("full", "sha256:sibling-hash");
+                server.Send(Frame(siblingHeader, MeshSections()));
+                Check("refused-ref setup fills the sibling slot",
+                    WaitFor(delegate
+                    {
+                        StageSlot current = GhLink.FindSlot(sibling);
+                        return current != null && current.Frame.Rid == siblingRid;
+                    }), "sibling slot not filled");
+                StageSlot siblingSlot = GhLink.FindSlot(sibling);
+
+                // A forced/request solve is active for both stages when the ref
+                // is refused. Only this key's solve is dropped.
+                Check("a request batch pins both stages",
+                    GhLink.BeginRequestSolveForTest(), "no request context started");
+                Check("the refused stage is pinned before the refusal",
+                    slot.SolveRid == fullRid && GhLink.IsRequestDriven(key),
+                    "solve rid=" + slot.SolveRid);
+
+                var refHeader = Header("request", key, refusedRid);
+                refHeader["geom"] = Geom("ref", "sha256:not-held");
+                var refusedParams = new Dictionary<string, object>();
+                refusedParams["p"] = 9.0;
+                refHeader["params"] = refusedParams;
+                server.Send(Frame(refHeader, null));
+                Dictionary<string, object> error = ReadUntil(server, "error");
+                Check("the refused ref still answers unknown_ref",
+                    (string)Json.Get(error, "code") == "unknown_ref"
+                    && (string)Json.Get(error, "stage") == key
+                    && (string)Json.Get(error, "rid") == refusedRid,
+                    "error=" + Json.WriteCanonical(error));
+                Check("the refused ref marks the slot unknown_ref",
+                    WaitFor(delegate { return slot.Status == "unknown_ref"; }),
+                    "status=" + slot.Status);
+
+                Check("a refused ref keeps the old accepted rid",
+                    slot.Rid == fullRid, "rid=" + slot.Rid);
+                Check("a refused ref keeps the old accepted params",
+                    slot.Params != null && slot.Params.ContainsKey("p")
+                    && Convert.ToDouble(slot.Params["p"], System.Globalization.CultureInfo.InvariantCulture) == 1.0,
+                    "params=" + Json.WriteCanonical(slot.Params));
+                Check("a refused ref clears and invalidates the held frame",
+                    !GhLink.HasFrame(slot.Frame) && object.ReferenceEquals(slot.Frame, HeldFrame.Empty)
+                    && slot.GeometryInvalid,
+                    "frame=" + (GhLink.HasFrame(slot.Frame) ? "held" : "empty")
+                    + " invalid=" + slot.GeometryInvalid);
+                Check("the old frame snapshot stays coherent",
+                    oldFrame.Rid == fullRid && oldFrame.Sections.Count == 3, "");
+                Check("a refused ref clears the solve and blocks answers",
+                    slot.SolveRid == "" && GhLink.AnswerRid(slot) == ""
+                    && !GhLink.ShouldAnswer(key) && !GhLink.IsRequestDriven(key),
+                    "solve=" + slot.SolveRid + " answer=" + GhLink.AnswerRid(slot)
+                    + " should=" + GhLink.ShouldAnswer(key)
+                    + " driven=" + GhLink.IsRequestDriven(key));
+                Check("the sibling stage stays valid and request-driven",
+                    GhLink.HasFrame(siblingSlot.Frame)
+                    && GhLink.AnswerRid(siblingSlot) == siblingRid
+                    && GhLink.ShouldAnswer(sibling) && GhLink.IsRequestDriven(sibling),
+                    "sibling answer=" + GhLink.AnswerRid(siblingSlot));
+
+                // A forced queue attempt for the refused rid must not schedule
+                // a solve from the invalidated slot.
+                GhLink.RequestStage(key, refusedRid);
+                GhLink.EndRequestSolveForTest();
+                Check("an invalidated stage queues no forced solve",
+                    !GhLink.BeginRequestSolveForTest(),
+                    "a solve was queued for the invalidated stage");
+                Check("the unchanged old geometry still has no answer",
+                    GhLink.AnswerRid(slot) == "" && !GhLink.ShouldAnswer(key),
+                    "rid=" + GhLink.AnswerRid(slot));
+
+                // Blender resends full, reusing the refused request's rid.
+                var recoveredHeader = Header("request", key, refusedRid);
+                recoveredHeader["geom"] = Geom("full", "sha256:recovered-hash");
+                var recoveredParams = new Dictionary<string, object>();
+                recoveredParams["p"] = 2.0;
+                recoveredHeader["params"] = recoveredParams;
+                server.Send(Frame(recoveredHeader, MeshSections()));
+                Check("a full resend reinstates the frame",
+                    WaitFor(delegate
+                    {
+                        return GhLink.HasFrame(slot.Frame) && slot.Frame.Rid == refusedRid;
+                    }), "frame not restored");
+                Check("a full resend clears the refusal",
+                    !slot.GeometryInvalid && slot.Status == "waiting"
+                    && slot.Rid == refusedRid
+                    && slot.Params != null && slot.Params.ContainsKey("p")
+                    && Convert.ToDouble(slot.Params["p"], System.Globalization.CultureInfo.InvariantCulture) == 2.0
+                    && GhLink.AnswerRid(slot) == refusedRid && GhLink.ShouldAnswer(key),
+                    "status=" + slot.Status + " rid=" + slot.Rid
+                    + " answer=" + GhLink.AnswerRid(slot));
+                Check("the full resend queues a fresh solve",
+                    GhLink.BeginRequestSolveForTest() && slot.SolveRid == refusedRid
+                    && GhLink.IsRequestDriven(key),
+                    "solve rid=" + slot.SolveRid);
+                GhLink.EndRequestSolveForTest();
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL refused ref state: " + ex);
+            }
+            finally
+            {
+                GhLink.Unregister(inOwner);
+                GhLink.Unregister(outOwner);
+                GhLink.Unregister(siblingOwner);
+                GhLink.Stop();
+                server.Dispose();
+            }
         }
 
         /// <summary>Public guards around the link entry points: null snapshots,
@@ -631,6 +816,37 @@ namespace Stageloom.Tests.Console
             Check("a late in status does not clobber a newer epoch",
                 epochSlot.InStatus == "unknown_ref" && epochSlot.InMessage == "refused",
                 "in=" + epochSlot.InStatus + " message=" + epochSlot.InMessage);
+
+            // A refused ref leaves the accepted rid/params alone, invalidates
+            // the held geometry and clears any pinned solve; a full request
+            // commits both the frame and request state again.
+            var refusedSlot = new StageSlot();
+            var accepted = new Dictionary<string, object>();
+            accepted["p"] = 1.0;
+            refusedSlot.AcceptRequest("sha256:accepted", accepted, inFrame);
+            Check("an accepted request holds its frame",
+                StageSlot.HasFrame(refusedSlot.Frame)
+                && StageSlot.AnswerRid(refusedSlot) == "sha256:accepted"
+                && refusedSlot.CanServeRef("sha256:in") && !refusedSlot.CanServeRef("sha256:other"),
+                "frame=" + (StageSlot.HasFrame(refusedSlot.Frame) ? "held" : "empty"));
+            refusedSlot.BeginSolve("sha256:accepted", DateTime.UtcNow);
+            int acceptedEpoch = refusedSlot.StatusEpoch;
+            refusedSlot.RefuseRef("Not holding");
+            Check("refusing a ref invalidates the frame but keeps accepted state",
+                !StageSlot.HasFrame(refusedSlot.Frame) && refusedSlot.GeometryInvalid
+                && refusedSlot.Rid == "sha256:accepted" && accepted.ContainsKey("p")
+                && object.ReferenceEquals(refusedSlot.Params, accepted)
+                && refusedSlot.SolveRid == "" && !refusedSlot.SolveInFlight
+                && StageSlot.AnswerRid(refusedSlot) == ""
+                && refusedSlot.StatusEpoch > acceptedEpoch,
+                "rid=" + refusedSlot.Rid + " solve=" + refusedSlot.SolveRid);
+            refusedSlot.AcceptRequest("sha256:recovered", accepted, inFrame);
+            Check("a full request clears the geometry invalidation",
+                !refusedSlot.GeometryInvalid && StageSlot.HasFrame(refusedSlot.Frame)
+                && refusedSlot.CanServeRef("sha256:in")
+                && StageSlot.AnswerRid(refusedSlot) == "sha256:recovered"
+                && refusedSlot.Status == "waiting",
+                "invalid=" + refusedSlot.GeometryInvalid + " status=" + refusedSlot.Status);
 
             // L3: saved script components call the old public name.
             StageSlot.SetOutStatus(split, "idle", "out-only");

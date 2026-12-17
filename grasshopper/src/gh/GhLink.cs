@@ -150,6 +150,10 @@ namespace Stageloom
         {
             return StageSlot.ReadFrame(slot, out statusEpoch);
         }
+        internal static bool IsFrameCurrent(StageSlot slot, HeldFrame frame, int statusEpoch)
+        {
+            return StageSlot.IsFrameCurrent(slot, frame, statusEpoch);
+        }
         internal static bool PeerSupports(string capability)
         {
             return ProtocolHandler.PeerSupports(capability);

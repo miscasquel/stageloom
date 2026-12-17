@@ -53,6 +53,7 @@ namespace Stageloom.Tests.Console
                 RunStageInProtocolError(stageIn);
                 RunStageInLegacyOutputs(stageIn);
                 RunStageInLateWrite(server);
+                RunRefusedRefInvalidation(server, stageIn, stageOut);
                 RunStageOutNoRequest(server, stageOut);
                 RunStageOutDependentAnswer(server, stageOut);
                 RunStageOutTopologyToken(server, stageOut);
@@ -232,8 +233,9 @@ namespace Stageloom.Tests.Console
                 slot.InStatus == "waiting" && slot.InMessage == "",
                 "in=" + slot.InStatus + " message=" + slot.InMessage);
 
-            // A refused ref is a newer request that leaves the held frame in
-            // place. Its status must survive a late Stage In verdict too.
+            // A refused ref is not accepted: the slot keeps its last accepted
+            // rid/params, invalidates the held frame and records unknown_ref.
+            // Its status must survive a late Stage In verdict too.
             const string refusedRid = "sha256:component-in-refused";
             HeldFrame currentFrame = slot.Frame;
             int currentEpoch = slot.StatusEpoch;
@@ -245,14 +247,213 @@ namespace Stageloom.Tests.Console
             refGeom["mode"] = "ref";
             refGeom["hash"] = "sha256:not-held";
             refHeader["geom"] = refGeom;
+            var refusedParams = new Dictionary<string, object>();
+            refusedParams["p"] = 9.0;
+            refHeader["params"] = refusedParams;
             server.Send(FrameCodec.Encode(refHeader, null));
-            WaitStatus(key, refusedRid, "unknown_ref");
+            WaitSlotStatus(key, "unknown_ref");
+            Check("a refused ref does not become the accepted rid",
+                slot.Rid == newRid && slot.Rid != refusedRid, "rid=" + slot.Rid);
+            Check("a refused ref invalidates the held frame",
+                !GhLink.HasFrame(slot.Frame) && slot.GeometryInvalid
+                && GhLink.AnswerRid(slot) == "" && !GhLink.ShouldAnswer(key),
+                "frame=" + (GhLink.HasFrame(slot.Frame) ? "held" : "empty")
+                + " answer=" + GhLink.AnswerRid(slot));
+            Check("a refused ref advances the status epoch",
+                slot.StatusEpoch > currentEpoch,
+                "epoch=" + slot.StatusEpoch + " before=" + currentEpoch);
 
             GhLink.SetInStatus(slot, currentFrame, currentEpoch, "ok", "");
             Check("a late stage in write is dropped after a refused ref",
                 slot.InStatus == "unknown_ref" && !string.IsNullOrEmpty(slot.InMessage),
                 "in=" + slot.InStatus + " message=" + slot.InMessage);
             Quiet(slot);
+        }
+
+        /// <summary>A refused ref invalidates the held geometry: user-triggered
+        /// Stage In/Out and request-driven solves must not answer from the old
+        /// frame under the refused rid or the previous one, and a full resend
+        /// restores imports and responses.</summary>
+        private static void RunRefusedRefInvalidation(FakeServer server,
+                                                       StageInHarness stageIn,
+                                                       StageOutHarness stageOut)
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("refused ref invalidation");
+
+            const string key = "component-refused-invalidate";
+            const string fullRid = "sha256:component-refused-full";
+            const string refusedRid = "sha256:component-refused-ref";
+
+            // Establish the two-way stage and a full frame with real geometry.
+            stageIn.Run(StageInData(stageIn, key));
+            stageOut.Run(StageOutData(stageOut, key));
+            var fullHeader = new Dictionary<string, object>();
+            fullHeader["type"] = "request";
+            fullHeader["stage"] = key;
+            fullHeader["rid"] = fullRid;
+            var fullGeom = new Dictionary<string, object>();
+            fullGeom["mode"] = "full";
+            fullGeom["hash"] = "sha256:component-refused-full-hash";
+            fullHeader["geom"] = fullGeom;
+            var fullParams = new Dictionary<string, object>();
+            fullParams["p"] = 1.0;
+            fullHeader["params"] = fullParams;
+            server.Send(FrameCodec.Encode(fullHeader, Sections()));
+            StageSlot slot = WaitSlot(key, fullRid);
+            Check("refused-ref setup holds the full frame",
+                GhLink.HasFrame(slot.Frame) && slot.Rid == fullRid
+                && slot.Params != null && slot.Params.ContainsKey("p"),
+                "rid=" + slot.Rid);
+            Check("refused-ref setup starts a request solve",
+                GhLink.BeginRequestSolveForTest(), "no request context started");
+            Check("refused-ref setup pins the full rid",
+                slot.SolveRid == fullRid, "solve rid=" + slot.SolveRid);
+
+            FakeDa beforeIn = StageInData(stageIn, key);
+            stageIn.Run(beforeIn);
+            List<IGH_Goo> beforeGeometry =
+                OutputValue(beforeIn, "Geometry") as List<IGH_Goo>;
+            Check("stage in imports the held frame before refusal",
+                Output(beforeIn, "Status") == "ok"
+                && Output(beforeIn, "Request ID") == fullRid
+                && beforeGeometry != null,
+                "status=" + Output(beforeIn, "Status")
+                + " rid=" + Output(beforeIn, "Request ID")
+                + " geometry=" + (beforeGeometry == null
+                    ? "null" : beforeGeometry.Count.ToString()));
+
+            var refHeader = new Dictionary<string, object>();
+            refHeader["type"] = "request";
+            refHeader["stage"] = key;
+            refHeader["rid"] = refusedRid;
+            var refGeom = new Dictionary<string, object>();
+            refGeom["mode"] = "ref";
+            refGeom["hash"] = "sha256:component-refused-missing";
+            refHeader["geom"] = refGeom;
+            var refusedParams = new Dictionary<string, object>();
+            refusedParams["p"] = 9.0;
+            refHeader["params"] = refusedParams;
+            server.Send(FrameCodec.Encode(refHeader, null));
+            Dictionary<string, object> refusal = ReadErrorFor(server, key, refusedRid);
+            Check("stage refuses the ref with unknown_ref",
+                Json.GetString(refusal, "code") == "unknown_ref",
+                "error=" + Json.WriteCanonical(refusal));
+            WaitSlotStatus(key, "unknown_ref");
+            Check("a refused ref does not publish its rid",
+                slot.Rid == fullRid && slot.Rid != refusedRid, "rid=" + slot.Rid);
+            Check("a refused ref does not publish its params",
+                slot.Params != null && slot.Params.ContainsKey("p")
+                && Convert.ToDouble(slot.Params["p"],
+                    System.Globalization.CultureInfo.InvariantCulture) == 1.0,
+                "params=" + Json.WriteCanonical(slot.Params));
+            Check("a refused ref invalidates the held frame",
+                !GhLink.HasFrame(slot.Frame) && slot.GeometryInvalid
+                && GhLink.AnswerRid(slot) == "" && !GhLink.ShouldAnswer(key),
+                "frame=" + (GhLink.HasFrame(slot.Frame) ? "held" : "empty")
+                + " answer=" + GhLink.AnswerRid(slot));
+            Check("a refused ref drops the pinned solve",
+                slot.SolveRid == "" && !slot.SolveInFlight
+                && !GhLink.IsRequestDriven(key),
+                "solve rid=" + slot.SolveRid);
+
+            // User-triggered Stage In solve while geometry is invalid.
+            FakeDa afterIn = StageInData(stageIn, key);
+            stageIn.Run(afterIn);
+            List<IGH_Goo> afterGeometry =
+                OutputValue(afterIn, "Geometry") as List<IGH_Goo>;
+            Check("stage in holds unknown_ref while geometry is invalid",
+                Output(afterIn, "Status") == "unknown_ref"
+                && !string.IsNullOrEmpty(Output(afterIn, "Message"))
+                && afterGeometry != null && afterGeometry.Count == 0
+                && Output(afterIn, "Request ID") == "",
+                "status=" + Output(afterIn, "Status")
+                + " rid=" + Output(afterIn, "Request ID")
+                + " geometry=" + (afterGeometry == null
+                    ? "null" : afterGeometry.Count.ToString()));
+            Check("stage in leaves the refused status alone",
+                slot.InStatus == "unknown_ref" && slot.Status == "unknown_ref",
+                "in=" + slot.InStatus + " status=" + slot.Status);
+
+            // User/dependent Stage Out solve while geometry is invalid. The
+            // active request context must not let it emit an old response.
+            FakeDa afterOut = StageOutData(stageOut, key);
+            afterOut.Inputs["Geometry"] =
+                new List<IGH_Goo> { new GH_Point(new Point3d(0, 0, 0)) };
+            stageOut.Run(afterOut);
+            Check("stage out emits no answer while geometry is invalid",
+                !(bool)OutputValue(afterOut, "Sent")
+                && (string)OutputValue(afterOut, "Output hash") == ""
+                && Output(afterOut, "Status") == "unknown_ref",
+                "sent=" + OutputValue(afterOut, "Sent")
+                + " status=" + Output(afterOut, "Status"));
+            Check("stage out holds the unknown_ref status",
+                slot.OutStatus == "unknown_ref" && slot.Status == "unknown_ref"
+                && !string.IsNullOrEmpty(slot.OutMessage),
+                "out=" + slot.OutStatus + " status=" + slot.Status);
+            Check("stage out emits no response frame",
+                NoFrameOfType(server, "response", 400), "a response frame arrived");
+
+            GhLink.EndRequestSolveForTest();
+            GhLink.RequestStage(key, refusedRid);
+            Check("an invalidated stage cannot queue a forced solve",
+                !GhLink.BeginRequestSolveForTest(), "a solve was queued");
+            Check("the invalidated stage stays quiet after the forced attempt",
+                !GhLink.ShouldAnswer(key) && GhLink.AnswerRid(slot) == ""
+                && NoFrameOfType(server, "response", 400), "");
+
+            // Blender resends full, reusing the refused rid.
+            var recoveredHeader = new Dictionary<string, object>();
+            recoveredHeader["type"] = "request";
+            recoveredHeader["stage"] = key;
+            recoveredHeader["rid"] = refusedRid;
+            var recoveredGeom = new Dictionary<string, object>();
+            recoveredGeom["mode"] = "full";
+            recoveredGeom["hash"] = "sha256:component-refused-recovered-hash";
+            recoveredHeader["geom"] = recoveredGeom;
+            var recoveredParams = new Dictionary<string, object>();
+            recoveredParams["p"] = 2.0;
+            recoveredHeader["params"] = recoveredParams;
+            server.Send(FrameCodec.Encode(recoveredHeader, Sections()));
+            StageSlot recovered = WaitSlot(key, refusedRid);
+            Check("a full resend restores the frame and accepted state",
+                object.ReferenceEquals(recovered, slot)
+                && GhLink.HasFrame(slot.Frame)
+                && !slot.GeometryInvalid && slot.Status == "waiting"
+                && slot.Rid == refusedRid && slot.Params != null
+                && slot.Params.ContainsKey("p")
+                && Convert.ToDouble(slot.Params["p"],
+                    System.Globalization.CultureInfo.InvariantCulture) == 2.0
+                && GhLink.AnswerRid(slot) == refusedRid && GhLink.ShouldAnswer(key),
+                "status=" + slot.Status + " rid=" + slot.Rid
+                + " answer=" + GhLink.AnswerRid(slot));
+
+            Check("the full resend starts a request solve",
+                GhLink.BeginRequestSolveForTest(), "no request context started");
+            FakeDa recoveredIn = StageInData(stageIn, key);
+            stageIn.Run(recoveredIn);
+            List<IGH_Goo> recoveredGeometry =
+                OutputValue(recoveredIn, "Geometry") as List<IGH_Goo>;
+            Check("stage in imports the recovered frame",
+                Output(recoveredIn, "Status") == "ok"
+                && Output(recoveredIn, "Request ID") == refusedRid
+                && recoveredGeometry != null,
+                "status=" + Output(recoveredIn, "Status")
+                + " rid=" + Output(recoveredIn, "Request ID"));
+            FakeDa recoveredOut = StageOutData(stageOut, key);
+            recoveredOut.Inputs["Geometry"] =
+                new List<IGH_Goo> { new GH_Point(new Point3d(0, 0, 0)) };
+            stageOut.Run(recoveredOut);
+            Dictionary<string, object> answer = ReadUntil(server, "response");
+            Check("stage out answers the recovered request",
+                (bool)OutputValue(recoveredOut, "Sent")
+                && Output(recoveredOut, "Status") == "ok"
+                && Json.GetString(answer, "stage") == key
+                && Json.GetString(answer, "rid") == refusedRid,
+                "sent=" + OutputValue(recoveredOut, "Sent")
+                + " answer=" + Json.WriteCanonical(answer));
+            Quiet(slot);
+            GhLink.EndRequestSolveForTest();
         }
 
         private static void RunStageOutNoRequest(FakeServer server, StageOutHarness component)
@@ -1791,6 +1992,19 @@ namespace Stageloom.Tests.Console
                 Thread.Sleep(20);
             }
             throw new Exception("timed out waiting for stage " + key + " status " + status);
+        }
+
+        private static StageSlot WaitSlotStatus(string key, string status)
+        {
+            DateTime end = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < end)
+            {
+                StageSlot slot = GhLink.FindSlot(key);
+                if (slot != null && slot.Status == status) return slot;
+                Thread.Sleep(20);
+            }
+            throw new Exception("timed out waiting for stage " + key
+                + " status " + status);
         }
 
         private static object OutputValue(FakeDa da, string name)

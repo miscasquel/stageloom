@@ -343,6 +343,22 @@ namespace Stageloom
             return KeyOwners.TryGetValue(key ?? "", out owner);
         }
 
+        internal static StageSlot FindSlotForKeyLocked(string key)
+        {
+            string name = key ?? "";
+            if (Conflicts.ContainsKey(name)) return null;
+            Guid owner;
+            if (KeyOwners.TryGetValue(name, out owner))
+                return FindSlotLocked(owner, name);
+            return FindAnySlotLocked(name);
+        }
+
+        internal static bool IsGeometryInvalidLocked(string key)
+        {
+            StageSlot slot = FindSlotForKeyLocked(key);
+            return slot != null && slot.GeometryInvalid;
+        }
+
         internal static bool HasOwnerLocked(string key)
         {
             return KeyOwners.ContainsKey(key ?? "");

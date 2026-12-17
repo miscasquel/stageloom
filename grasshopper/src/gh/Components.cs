@@ -121,7 +121,7 @@ namespace Stageloom
             var geometry = new List<IGH_Goo>();
             // A full request with zero sections is a real frame: Build returns
             // an empty list and the stage reports `ok`. Only the shared Empty
-            // sentinel means no frame was ever published for this slot.
+            // sentinel means no frame is held (unpublished or invalidated).
             if (GhLink.HasFrame(held))
             {
                 // The frame header carries the instance-definition table
@@ -135,6 +135,8 @@ namespace Stageloom
                 var frame = DecodedFrame.FromSections(frameHeader, held.Sections);
                 double scale = GhLink.DocumentScale(OnPingDocument());
                 string error;
+                string buildStatus = "ok";
+                string buildMessage = "";
                 if (!StageBuildGuard.Try(delegate
                     {
                         geometry = StageGeometry.Build(frame, scale, held.Attributes,
@@ -147,27 +149,49 @@ namespace Stageloom
                     // A malformed frame must not escape SolveInstance: Stage In
                     // has no response channel, so report a readable stage error
                     // and keep the component alive for the next frame.
-                    status = "error";
-                    message = error;
-                    GhLink.SetInStatus(slot, held, statusEpoch, status, message);
+                    buildStatus = "error";
+                    buildMessage = error;
                     AddRuntimeMessage(GH_RuntimeMessageLevel.Error,
                         "Stage In: " + error);
                 }
-                else
+                // Commit only if the frame that produced this result is still
+                // current. A refused ref invalidates it, and a newer request
+                // replaces it; neither may inherit this old result.
+                bool current = GhLink.IsFrameCurrent(slot, held, statusEpoch);
+                if (current)
+                {
+                    GhLink.SetInStatus(slot, held, statusEpoch, buildStatus, buildMessage);
+                    current = GhLink.IsFrameCurrent(slot, held, statusEpoch);
+                }
+                if (current)
                 {
                     // The import succeeded. Do not inherit Stage Out's verdict:
                     // the shared status made a Stage Out failure look like a
                     // Stage In failure.
-                    status = "ok";
-                    message = "";
-                    GhLink.SetInStatus(slot, held, statusEpoch, status, message);
+                    status = buildStatus;
+                    message = buildMessage;
+                }
+                else
+                {
+                    geometry.Clear();
+                    HeldFrame latest = GhLink.ReadFrame(slot, out statusEpoch);
+                    requestRid = "";
+                    status = slot.InStatus;
+                    message = slot.InMessage;
+                    if (!GhLink.HasFrame(latest)
+                        && status != "error" && status != "unknown_ref")
+                    {
+                        status = GhLink.Connected ? "waiting" : "disconnected";
+                        message = "";
+                    }
                 }
             }
             else
             {
                 // No frame. A protocol error can still name this stage, so keep
                 // its verdict instead of reporting `waiting` over an error
-                // message; otherwise report the link state.
+                // message; otherwise report the link state. With no held
+                // geometry there is no request to label the output with.
                 if (slot.InStatus == "error" || slot.InStatus == "unknown_ref")
                 {
                     status = slot.InStatus;
@@ -178,7 +202,7 @@ namespace Stageloom
                     status = GhLink.Connected ? "waiting" : "disconnected";
                     message = "";
                 }
-                if (string.IsNullOrEmpty(requestRid)) requestRid = slot.Rid;
+                requestRid = held.Rid;
             }
             da.SetDataList("Geometry", geometry);
             da.SetData("Request ID", requestRid);
@@ -300,7 +324,8 @@ namespace Stageloom
                 return;
             }
 
-            if (enabled && GhLink.Connected && !string.IsNullOrEmpty(answerRid))
+            if (enabled && GhLink.Connected && !slot.GeometryInvalid
+                && !string.IsNullOrEmpty(answerRid))
             {
                 try
                 {
@@ -438,7 +463,7 @@ namespace Stageloom
                     AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Stage Out: " + ex.Message);
                 }
             }
-            else if (enabled && GhLink.Connected)
+            else if (enabled && GhLink.Connected && !slot.GeometryInvalid)
             {
                 // A user-driven solve with no request to answer yet. Stay idle
                 // instead of sending an unsolicited empty ok frame or looking

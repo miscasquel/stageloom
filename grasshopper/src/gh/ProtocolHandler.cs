@@ -154,58 +154,74 @@ namespace Stageloom
                 return;
             }
 
-            bool canServe;
+            const string refusalMessage =
+                "Not holding this geometry; asking Blender to resend it";
+            bool full = mode == "full";
+            bool refused = false;
+            bool unknownMode = false;
             lock (LinkSync.State)
             {
-                var paramsObj = Json.Get(header, "params") as Dictionary<string, object>;
-                var incoming = paramsObj == null
-                    ? new Dictionary<string, object>()
-                    : new Dictionary<string, object>(paramsObj);
-                slot.BeginRequest(rid, incoming);
-
-                HeldFrame current = slot.Frame;
-                // A ref is servable for any frame we hold, including a full
-                // request with zero sections. Only Empty means "no frame".
-                canServe = StageSlot.HasFrame(current)
-                           && (string.IsNullOrEmpty(hash) || hash == current.GeometryHash);
-
-                // Publish one complete frame: a full request replaces the
-                // geometry, attributes and definitions; a ref keeps them and
-                // carries the new rid. Never fill a live frame field by field.
-                if (mode == "full")
+                // Validate the request against the accepted state before any
+                // field of that state changes. A ref is servable for any frame
+                // we hold, including a zero-section full request; only Empty
+                // and an invalidated frame mean "no geometry".
+                if (full)
                 {
-                    slot.Frame = new HeldFrame(
+                    var incoming = CopyParams(header);
+                    slot.AcceptRequest(rid, incoming, new HeldFrame(
                         rid, decoded.Sections, AttributeList(header),
-                        HeaderObjects(header, "definitions"), hash ?? "");
+                        HeaderObjects(header, "definitions"), hash ?? ""));
                 }
-                else if (canServe)
+                else if (slot.CanServeRef(hash))
                 {
-                    slot.Frame = new HeldFrame(
+                    var incoming = CopyParams(header);
+                    HeldFrame current = slot.Frame;
+                    slot.AcceptRequest(rid, incoming, new HeldFrame(
                         rid, current.Sections, current.Attributes,
-                        current.Definitions, current.GeometryHash);
+                        current.Definitions, current.GeometryHash));
+                }
+                else if (mode == "ref")
+                {
+                    // A refused ref never becomes the accepted rid/params. It
+                    // invalidates the held geometry so no later solve can answer
+                    // stale geometry under the refused rid or the previous one
+                    // until a full request arrives. The last accepted rid/params
+                    // stay as history only and GeometryInvalid blocks answers.
+                    slot.RefuseRef(refusalMessage);
+                    RequestScheduler.DropKeyLocked(key);
+                    refused = true;
+                }
+                else
+                {
+                    unknownMode = true;
                 }
             }
 
-            if (mode == "ref" && !canServe)
+            if (refused)
             {
                 // Say so (protocol §4.3) so Blender resends in full. Silently
                 // dropping it leaves Blender waiting out its timeout, and its
                 // retry is another ref.
-                lock (LinkSync.State)
-                {
-                    const string message =
-                        "Not holding this geometry; asking Blender to resend it";
-                    slot.ApplyUnknownRef(message);
-                    // The refused rid cannot be answered: a solve queued for
-                    // it must not answer with the geometry we still hold.
-                    RequestScheduler.RemovePendingLocked(key);
-                }
                 LinkOutbox.Enqueue(ErrorFrame("unknown_ref",
                     "no geometry for hash " + (hash ?? "(none)"), key, rid));
                 return;
             }
+            if (unknownMode)
+            {
+                LinkNotes.Add("request for stage " + key
+                    + " has unknown geometry mode " + (mode ?? "(none)") + "; ignored");
+                return;
+            }
 
             RequestScheduler.RequestStage(key, rid, worker);
+        }
+
+        private static Dictionary<string, object> CopyParams(Dictionary<string, object> header)
+        {
+            var paramsObj = Json.Get(header, "params") as Dictionary<string, object>;
+            return paramsObj == null
+                ? new Dictionary<string, object>()
+                : new Dictionary<string, object>(paramsObj);
         }
 
         private static HashSet<string> ReadCaps(Dictionary<string, object> header)

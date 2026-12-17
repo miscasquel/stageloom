@@ -47,6 +47,7 @@ namespace Stageloom
             {
                 string name = key ?? "";
                 if (StageRegistry.IsConflictedLocked(name)) return false;
+                if (StageRegistry.IsGeometryInvalidLocked(name)) return false;
                 if (_activeRequests == null || _activeRequests.ContainsKey(name)) return true;
                 return !PendingRequests.ContainsKey(name);
             }
@@ -58,6 +59,7 @@ namespace Stageloom
             {
                 string name = key ?? "";
                 return !StageRegistry.IsConflictedLocked(name)
+                       && !StageRegistry.IsGeometryInvalidLocked(name)
                        && _activeRequests != null && _activeRequests.ContainsKey(name);
             }
         }
@@ -81,6 +83,7 @@ namespace Stageloom
                 StageSlot slot = owned
                     ? StageRegistry.FindSlotLocked(owner, key)
                     : StageRegistry.FindAnySlotLocked(key);
+                if (slot != null && slot.GeometryInvalid) return;
                 if (slot != null
                     && !string.IsNullOrEmpty(slot.Rid) && slot.Rid != (rid ?? ""))
                     return;
@@ -334,6 +337,7 @@ namespace Stageloom
                 {
                     StageSlot slot = pair.Value;
                     if (StageRegistry.IsConflictedLocked(pair.Key)) continue;
+                    if (slot.GeometryInvalid) continue;
                     // One-way stage: Stage In owns the terminal status and no
                     // Stage Out will ever answer.
                     if (!StageRegistry.StageAnswersLocked(pair.Key)) continue;
@@ -391,11 +395,6 @@ namespace Stageloom
                     _activeRequests.Remove(key);
                 }
             }
-        }
-
-        internal static void RemovePendingLocked(string key)
-        {
-            PendingRequests.Remove(key);
         }
 
         internal static void RemoveDocumentLocked(Guid documentId)

@@ -36,16 +36,6 @@ more than once for one Blender frame.
 slow stateful solve is running. Use **Play Every Frame** where frame correctness
 matters.
 
-#### 7. A refused `ref` keeps the old frame answerable
-
-When Grasshopper cannot serve a `ref`, it keeps the old frame and records the
-refused RID. A later user or dependent solve can answer that old geometry under
-the refused RID.
-
-**Workaround:** wait for the automatic full resend to complete before editing or
-forcing a solve. If output looks stale after an `unknown_ref`, Push/Pull the
-stage or change an input to force a fresh full request.
-
 #### 10. Play Every Frame can skip an outstanding same-frame answer
 
 The playback gate clears the pending entry but keeps the saved RID and frame. If
@@ -177,6 +167,15 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
+
+The refused-ref stale-answer issue formerly listed as Medium issue #7 is fixed
+in the working tree: a request is validated before it replaces accepted state.
+A refused `ref` keeps only the last accepted `rid`/params, invalidates the held
+geometry, drops pending/active solves and blocks Stage In/Out answers until a
+full request arrives, while preserving the `unknown_ref` reply so Blender
+resends in full; the resend clears the invalidation and restores answers. See
+[docs/protocol.md](docs/protocol.md) §4.3 and
+[ADR 0024](docs/decisions/0024-ref-refusal-invalidates-held-geometry.md).
 
 The disabled Stage Out advertisement formerly listed as Medium issue #5 is
 fixed in the working tree: Grasshopper derives `has_stage_in` and
