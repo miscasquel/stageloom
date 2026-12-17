@@ -69,8 +69,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
   print explicit `SKIP native ...` lines.
 - **C# and `.gha` reproducibility are local-only.** CI explicitly skips them and
   makes no C# coverage claim.
-- **CI tests Blender 5.3 only**, while the add-on declares Blender 5.2 as its
-  compatibility floor.
 - **The current `dist/` zip does not match the documented v0.8.1 release hash.**
   This is a working-tree rebuild after T12, not evidence that the published
   GitHub asset is wrong. `dist/` is ignored by Git.
@@ -78,6 +76,11 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The Blender-floor CI gap formerly listed under Tooling is fixed: the quality
+gate is a 5.3.0 + 5.2.0 matrix, matching the add-on's declared
+`blender_version_min = "5.2.0"` floor. Blender 5.2.0 passes the full 566-test
+headless suite and extension round trip locally as well.
 
 The default test port isolation issue formerly listed under Tooling is fixed
 in the working tree: the headless runner and offline gate each pick a free

@@ -2,7 +2,8 @@
 #   core     pure Python 3.13 and 3.14: ruff 0.17.2, protocol-table drift and
 #            scripts/test-core; Python 3.13 also enforces the 90% core coverage
 #            floor through scripts/coverage core
-#   quality  Blender 5.3.0 on Ubuntu: scripts/check-all --ci, which runs docs,
+#   quality  Blender 5.3.0 and 5.2.0 (declared floor) on Ubuntu:
+#            scripts/check-all --ci, which runs docs,
 #            protocol-table drift, ruff, core, the Blender headless + offline
 #            gate, the installed-extension round trip, the deterministic
 #            baseline-gate self-test and the two-build extension-zip
@@ -73,9 +74,13 @@ jobs:
         run: scripts/coverage core
 
   quality:
-    name: quality gate (Blender 5.3.0)
+    name: quality gate (Blender ${{ matrix.blender-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        blender-version: ["5.3.0", "5.2.0"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -91,23 +96,26 @@ jobs:
             libx11-6 libxext6 libxi6 libxrandr2 libxinerama1 libxcursor1 \
             libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 \
             libxkbcommon0 libsm6 libice6 libgomp1
-      - name: Cache Blender 5.3.0 Linux x64
+      - name: Cache Blender ${{ matrix.blender-version }} Linux x64
         id: cache-blender
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/blender-5.3.0-linux-x64
-          key: ${{ runner.os }}-blender-5.3.0-linux-x64
-      - name: Download and unpack Blender 5.3.0
+          path: ${{ runner.temp }}/blender-${{ matrix.blender-version }}-linux-x64
+          key: ${{ runner.os }}-blender-${{ matrix.blender-version }}-linux-x64
+      - name: Download and unpack Blender ${{ matrix.blender-version }}
         if: steps.cache-blender.outputs.cache-hit != 'true'
+        env:
+          BLENDER_VERSION: ${{ matrix.blender-version }}
         run: |
-          archive="$RUNNER_TEMP/blender-5.3.0-linux-x64.tar.xz"
+          series="${BLENDER_VERSION%.*}"
+          archive="$RUNNER_TEMP/blender-$BLENDER_VERSION-linux-x64.tar.xz"
           curl -fL --retry 3 --retry-delay 5 -o "$archive" \
-            https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
-          mkdir -p "$RUNNER_TEMP/blender-5.3.0-linux-x64"
-          tar -xJf "$archive" -C "$RUNNER_TEMP/blender-5.3.0-linux-x64" --strip-components=1
+            "https://download.blender.org/release/Blender${series}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          mkdir -p "$RUNNER_TEMP/blender-$BLENDER_VERSION-linux-x64"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/blender-$BLENDER_VERSION-linux-x64" --strip-components=1
           rm -f "$archive"
       - name: Put Blender on PATH
-        run: echo "$RUNNER_TEMP/blender-5.3.0-linux-x64" >> "$GITHUB_PATH"
+        run: echo "$RUNNER_TEMP/blender-${{ matrix.blender-version }}-linux-x64" >> "$GITHUB_PATH"
       - name: Verify Blender
         run: blender --version
       - name: Install pinned ruff
