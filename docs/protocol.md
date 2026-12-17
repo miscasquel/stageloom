@@ -205,7 +205,7 @@ Sections come in two groups. Plain meshes use `mesh.*`. SubD cages use `subd.*`.
 | `mesh.verts` | f32 | [N,3] | Positions |
 | `mesh.face_counts` | u32 | [F] | Vertices per face (3, 4, or more) |
 | `mesh.face_indices` | u32 | [sum of face_counts] | Vertex indices |
-| `mesh.colors` | u8 | [N,4] | Optional vertex colors (RGBA) |
+| `mesh.colors` | u8 | [N,4] | Optional active colour attribute, folded per vertex (RGBA) |
 | `mesh.crease_edges` | u32 | [E,2] | Optional edge vertex pairs |
 | `mesh.crease_values` | f32 | [E] | Crease value per edge in `mesh.crease_edges` |
 | `subd.verts` | f32 | [N,3] | SubD control cage positions |
@@ -238,6 +238,18 @@ Rules:
   for every non-empty point cloud, including all-zero radii, so authored zero
   radii stay explicit. A sender without a native radius channel (Rhino's
   `PointCloud`) emits the `0.01` default explicitly.
+- `mesh.colors` is the native active-colour channel, one u8 sRGB RGBA entry
+  per vertex. A `POINT`-domain active colour attribute maps directly; a
+  `CORNER`-domain active colour attribute is folded to one value per vertex,
+  with the last loop referencing each vertex winning (deterministic in
+  Blender's loop order). Writing `mesh.colors` creates or replaces the active
+  `Col` attribute as `POINT`/`BYTE_COLOR`, so per-corner variation does not
+  survive this native channel. Blender sends only the active colour attribute
+  through `mesh.colors`; every other named colour attribute travels through
+  §5.1 and is not duplicated natively. To carry per-corner variation, keep the
+  active native channel on a `POINT` colour attribute and store the corners in
+  a different named generic `CORNER` colour attribute, which preserves its
+  domain and per-corner values intact.
 - `pts.colors` is the native point-colour channel, one RGBA entry per point in
   the same u8 sRGB mapping as `mesh.colors`. A sender merges coloured point
   clouds and uncoloured points into one `pts` group by giving uncoloured points

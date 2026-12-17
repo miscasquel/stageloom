@@ -247,6 +247,77 @@ class AttributeIOTests(unittest.TestCase):
         self.assertEqual(names, ["glow"])
         self.assertEqual(next(d for d in descriptors if d["name"] == "glow")["type"], "FLOAT_COLOR")
 
+    def test_generic_corner_colour_keeps_variation_while_active_native_folds(self):
+        mesh = bpy.data.meshes.new("corner-colour-mixed")
+        mesh.from_pydata(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)],
+            [],
+            [(0, 1, 2), (0, 2, 3)],
+        )
+        mesh.update()
+
+        native = mesh.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+        for i in range(len(mesh.loops)):
+            native.data[i].color_srgb = (1.0, 0.0, 0.0, 1.0)
+        # The last loop for vertex 0 wins in the native channel.
+        native.data[3].color_srgb = (0.0, 1.0, 0.0, 1.0)
+        mesh.color_attributes.active_color = native
+
+        # Loops of the two triangles: (0,1,2) then (0,2,3); each loop has a
+        # distinct corner colour, and repeated vertices have different ones.
+        corner_bytes = np.array(
+            [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255],
+             [255, 255, 0, 255], [0, 255, 255, 255], [255, 0, 255, 255]],
+            dtype=np.uint8,
+        )
+        generic = mesh.color_attributes.new("tint", "BYTE_COLOR", "CORNER")
+        generic.data.foreach_set(
+            "color_srgb", corner_bytes.reshape(-1).astype(np.float32) / 255.0
+        )
+        mesh.update()
+
+        native_colours = {
+            name: values for name, _dtype, values in geometry_io.mesh_to_sections(mesh)
+        }["mesh.colors"]
+        self.assertEqual(len(native_colours), len(mesh.vertices))
+        np.testing.assert_array_equal(native_colours[0], [0, 255, 0, 255])
+        np.testing.assert_array_equal(
+            native_colours[1:],
+            np.tile(np.array([255, 0, 0, 255], dtype=np.uint8), (3, 1)),
+        )
+
+        sections, descriptors = geometry_io.mesh_attributes(mesh)
+        descriptors = [d for d in descriptors if d["name"] != "sharp_face"]
+        self.assertEqual([d["name"] for d in descriptors], ["tint"])
+        descriptor = descriptors[0]
+        self.assertEqual(descriptor["domain"], "CORNER")
+        self.assertEqual(descriptor["type"], "BYTE_COLOR")
+        self.assertEqual(descriptor["count"], len(mesh.loops))
+        by_name = {name: values for name, _dtype, values in sections}
+        np.testing.assert_array_equal(
+            by_name[descriptor["section"]].reshape(-1, 4), corner_bytes
+        )
+
+        target = bpy.data.meshes.new("corner-colour-mixed-target")
+        target.from_pydata(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)],
+            [],
+            [(0, 1, 2), (0, 2, 3)],
+        )
+        target.update()
+        notes = geometry_io.write_attributes(
+            target, [(descriptor, by_name[descriptor["section"]], None)]
+        )
+        self.assertEqual(notes, [])
+        written = target.color_attributes.get("tint")
+        self.assertIsNotNone(written)
+        self.assertEqual(written.domain, "CORNER")
+        self.assertEqual(written.data_type, "BYTE_COLOR")
+        floats = np.empty(len(target.loops) * 4, dtype=np.float32)
+        written.data.foreach_get("color_srgb", floats)
+        back = np.clip(np.rint(floats * 255.0), 0.0, 255.0).astype(np.uint8)
+        np.testing.assert_array_equal(back.reshape(-1, 4), corner_bytes)
+
     def test_every_wire_type_has_a_foreach_spec(self):
         """The wire vocabulary and the Blender foreach table must not drift.
 

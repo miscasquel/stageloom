@@ -22,11 +22,7 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ## Open product issues
 
-### Low
-
-- **The active CORNER colour attribute is folded to per-vertex colours.** The
-  last loop for each vertex wins. This is documented and tested; use a named
-  generic attribute if per-corner variation is required.
+None currently.
 
 ---
 
@@ -42,6 +38,18 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 - **Clear Bake** permanently deletes the native bake and cannot be undone.
 - There is no separate Preview operator; the modifier's viewport/render toggles
   are the preview switch.
+- **The active CORNER colour attribute is folded to per-vertex colours.** The
+  native wire `mesh.colors` channel is per-vertex u8 sRGB, so a CORNER active
+  colour attribute is folded with the last loop for each vertex winning, and
+  writing `mesh.colors` creates a POINT `Col` attribute. Preserving per-corner
+  variation natively would require a wire/protocol channel expansion. Keep the
+  native active channel for per-vertex colour and store per-corner variation in
+  a separate named generic CORNER colour attribute (§5.1), which travels with
+  its domain and per-corner values intact. See [docs/protocol.md](docs/protocol.md)
+  §5 and §5.1,
+  `test_geometry_io_edges.py::test_corner_colour_folds_to_one_value_per_vertex`
+  and
+  `test_attributes.py::test_generic_corner_colour_keeps_variation_while_active_native_folds`.
 - Multiple Grasshopper documents answering one stage key are out of scope; a
   conflicting `hello` is refused with `duplicate_stage` and the existing owner
   is left untouched. Distinct stage keys are isolated by connection session.
