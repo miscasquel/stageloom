@@ -118,15 +118,6 @@ definitions removed earlier in the apply are not restored.
 response fails mid-apply, Push/Pull or reopen the file to restore a consistent
 state.
 
-#### 17. Bind failures are reported as a normal stop
-
-When the configured port is already in use, the specific "cannot listen" error
-is overwritten by "server stopped". The Start action can also return before the
-bind result is known.
-
-**Workaround:** check the port (`ss -ltnp 'sport = :59130'` on Linux), close the
-other Blender/add-on instance, or choose a different port on both sides.
-
 ---
 
 ### Low
@@ -182,8 +173,8 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
   ungated metrics, and inconsistent stored statistics are accepted.
 - **The default test port is not isolated.** Enabling the add-on starts the
   server on the default `59130`. If another Blender instance owns that port, the
-  failed worker exits through the server-stop path and clears the simulated
-  connection state some headless tests rely on.
+  add-on's initial start fails with the bind error (without clearing simulated
+  connection state) until a test class starts its own free port.
 - **Native Rhino geometry and instance checks skip under Wine.** The C# suites
   print explicit `SKIP native ...` lines.
 - **C# and `.gha` reproducibility are local-only.** CI explicitly skips them and
@@ -276,3 +267,15 @@ instance row clouds with their `rotation`, `scale` and nested `child` channels.
 Missing or structurally stale channels trigger a repair apply; an intact
 answer still skips the apply and only ensures the node group is current. See
 [docs/protocol.md](docs/protocol.md) §6.4.
+
+The bind-failure reporting issue formerly listed as Medium issue #17 is fixed
+in the working tree: `GhServer` owns an explicit stopped/starting/listening/
+failed lifecycle state and a per-attempt generation under its lock. `start()`
+waits for the bound-acknowledgement event and returns True only once the server
+is listening, or False with the exact `cannot listen on <port>: ...` cause
+preserved; bind failures are not overwritten by worker cleanup or a later
+`stop()`, and a successful bind clears the previous error. Stop/restart
+transitions revoke the old generation so a stale worker cannot publish into a
+newer server, and normal stops still report their stopped state.
+`ServerBindFailureTests` covers port-in-use failure, recovery, the Start
+operator, and normal stop reporting.

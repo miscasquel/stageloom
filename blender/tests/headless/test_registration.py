@@ -199,6 +199,29 @@ class ServerStopTests(unittest.TestCase):
         finally:
             stop_fake(fake)
 
+    def test_04_stop_reports_the_stopped_state(self):
+        server = self.server_mod.SERVER
+        port = free_port()
+        self.assertTrue(server.start(port))
+        self.assertTrue(server.running)
+        self.assertEqual(server.port, port)
+        self.assertTrue(bridge.state["listening"])
+        self.assertEqual(bridge.state["error"], "")
+
+        server.stop()
+        self.assertFalse(server.running)
+        self.assertIsNone(server.port)
+        self.assertFalse(bridge.state["listening"])
+        self.assertFalse(bridge.state["connected"])
+        self.assertEqual(bridge.state["error"], "server stopped")
+        self.assertFalse(
+            any(
+                thread.name == "stageloom-server" and thread.is_alive()
+                for thread in threading.enumerate()
+            ),
+            "a socket worker outlived stop()",
+        )
+
 
 class ServerBindFailureTests(unittest.TestCase):
     """A taken port is a visible failure, and a later start recovers."""
@@ -220,48 +243,99 @@ class ServerBindFailureTests(unittest.TestCase):
         cls.engine.start_server()
         bpy.ops.preferences.addon_disable(module="stageloom")
 
-    def test_a_taken_port_is_visible_and_a_later_start_recovers(self):
+    def _blocker(self):
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        return blocker
+
+    def test_01_a_taken_port_reports_false_with_the_bind_error(self):
         from stageloom.blender import bridge
 
         server = self.server_mod.SERVER
         server.stop()
         # start() failure must set this; a leftover stop message would make
-        # the visibility check pass without a real bind attempt.
+        # the check pass without a real bind attempt.
         bridge.state["error"] = ""
-        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker = self._blocker()
         try:
-            blocker.bind(("127.0.0.1", 0))
-            blocker.listen(1)
             port = blocker.getsockname()[1]
+            started = time.monotonic()
+            ok = self.engine.start_server(port)
+            elapsed = time.monotonic() - started
 
-            # start_server returns once the worker thread exists; the bind is
-            # what fails. Known finding (docs/seams-0.8.md): the worker's exit
-            # path currently replaces the bind error with "server stopped", so
-            # this asserts visibility and recovery, not the exact text.
-            self.engine.start_server(port)
-            deadline = time.time() + 5.0
-            while time.time() < deadline and (
-                server.running or not bridge.state["error"]
-            ):
-                time.sleep(0.02)
+            self.assertFalse(ok, "start() reported success for a taken port")
+            self.assertLess(
+                elapsed,
+                2.5,
+                "start() waited past its bound on a bind failure",
+            )
             self.assertFalse(server.running, "the server claimed a taken port")
-            self.assertTrue(bridge.state["error"], "a bind failure was silent")
+            self.assertIsNone(server.port)
+            self.assertFalse(bridge.state["listening"])
+            error = bridge.state["error"]
+            self.assertIn("cannot listen on %s" % port, error)
+            self.assertNotIn("server stopped", error.lower())
+            # The worker's exit cleanup must not replace the cause after
+            # start() has returned.
+            time.sleep(0.1)
+            self.assertEqual(
+                bridge.state["error"],
+                error,
+                "the bind error was overwritten after start() returned",
+            )
+            # Stopping a failed server must not overwrite the cause either.
+            server.stop()
+            self.assertEqual(
+                bridge.state["error"],
+                error,
+                "stop() replaced the bind error with 'server stopped'",
+            )
+            self.assertFalse(server.running)
         finally:
             blocker.close()
 
-        self.engine.start_server(port)
-        deadline = time.time() + 5.0
-        while time.time() < deadline and not (
-            server.running and server.port == port
-        ):
-            time.sleep(0.02)
+        self.assertTrue(
+            self.engine.start_server(port),
+            "start() did not report success after the port was freed",
+        )
         self.assertTrue(server.running, "the server never bound the freed port")
         self.assertEqual(server.port, port)
+        self.assertTrue(
+            bridge.state["listening"], "a successful start did not report listening"
+        )
+        self.assertEqual(
+            bridge.state["error"], "", "a successful bind kept the old error"
+        )
 
-        deadline = time.time() + 2.0
-        while time.time() < deadline and bridge.state["error"]:
-            time.sleep(0.02)
-        self.assertEqual(bridge.state["error"], "", "a successful bind kept the old error")
+    def test_02_start_operator_reports_the_bind_error(self):
+        from stageloom.blender import bridge
+
+        server = self.server_mod.SERVER
+        server.stop()
+        bridge.state["error"] = ""
+        prefs = bpy.context.preferences.addons["stageloom"].preferences
+        original = prefs.port
+        blocker = self._blocker()
+        try:
+            port = blocker.getsockname()[1]
+            prefs.port = port
+            result = bpy.ops.stageloom.start_server()
+            self.assertNotIn(
+                "FINISHED",
+                result,
+                "the Start operator reported success for a taken port",
+            )
+            self.assertFalse(server.running)
+            self.assertIsNone(server.port)
+            error = bridge.state["error"]
+            self.assertIn("cannot listen on %s" % port, error)
+            self.assertNotIn("server stopped", error.lower())
+            time.sleep(0.1)
+            self.assertEqual(bridge.state["error"], error)
+        finally:
+            prefs.port = original
+            blocker.close()
 
 
 class DataRootTests(unittest.TestCase):

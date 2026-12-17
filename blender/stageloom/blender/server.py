@@ -27,6 +27,10 @@ SEND_DECISION_TIMEOUT = 0.2
 # is only the fallback for a loop wedged in code the stop event cannot reach;
 # the old unconditional 3 s join blocked the UI for the full cap in that case.
 STOP_JOIN_TIMEOUT = 1.0
+# How long start() waits for the loop to acknowledge bind/first-listen. Bind is
+# loopback-local, so a healthy start settles in milliseconds; the cap keeps a
+# wedged loop from freezing the Start operator or add-on registration.
+STARTUP_TIMEOUT = 2.0
 
 
 def _load_websockets():
@@ -55,27 +59,61 @@ async def _refuse(ws, code, message, stage=None):
         pass
 
 
+_STATE_STOPPED = "stopped"
+_STATE_STARTING = "starting"
+_STATE_LISTENING = "listening"
+_STATE_FAILED = "failed"
+
+
 class GhServer(object):
     def __init__(self):
         self._thread = None
         self._loop = None
-        self._stop = threading.Event()
+        self._stop = None  # threading.Event for the current start attempt
         self._stop_event = None  # asyncio.Event, woken from stop()
         self._port = None
         self._send_queue = None  # asyncio.Queue, created on the loop
         self._clients = []  # live sockets; only touched on the loop thread
         self._sockets = {}  # session id -> live socket; loop thread only
         self._next_session_id = 0
-        # Serialises loop ownership transitions and bridge state publication:
-        # an old worker must not clear a newer server's/test's bridge state.
+        # Serialises public start/stop transitions. Workers never acquire it,
+        # so holding it across a bounded join cannot deadlock worker cleanup.
+        self._control = threading.RLock()
+        # Guards lifecycle state and every bridge publication tied to it. Each
+        # start attempt carries a generation token; a stale worker whose stop
+        # timed out can never publish into a newer server.
         self._lock = threading.RLock()
+        self._generation = 0
+        self._state = _STATE_STOPPED
+        self._startup_event = None
 
-    def _set_error(self, message, loop=None):
-        """Record a server error only while this loop still owns the server."""
+    def _set_error(self, message, gen=None):
+        """Record an error only while this generation still owns the server."""
         with self._lock:
-            if loop is not None and self._loop is not loop:
+            if gen is not None and (
+                self._generation != gen or self._state != _STATE_LISTENING
+            ):
                 return False
             bridge.state["error"] = message
+            return True
+
+    def _fail(self, gen, message):
+        """Record one startup/runtime failure; the first cause persists."""
+        with self._lock:
+            if self._generation != gen or self._state not in (
+                _STATE_STARTING,
+                _STATE_LISTENING,
+            ):
+                return False
+            was_listening = self._state == _STATE_LISTENING
+            self._state = _STATE_FAILED
+            bridge.state["error"] = message
+            if was_listening:
+                # A failure after binding owns live sockets; drop them but keep
+                # the cause by passing no reason to set_disconnected().
+                bridge.close_all_sessions()
+                bridge.set_listening(False)
+                bridge.set_disconnected()
             return True
 
     # ------------------------------------------------------------------ start
@@ -95,54 +133,127 @@ class GhServer(object):
             )
             return False
         bridge.state["notice"] = ""
-        with self._lock:
-            if self._thread and self._thread.is_alive() and self._port == port:
-                return True
-        self.stop()
-        with self._lock:
-            self._port = port
-            self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._run, name="stageloom-server", daemon=True
-            )
-            self._thread.start()
-        return True
+        with self._control:
+            with self._lock:
+                if self._state == _STATE_LISTENING and self._port == port:
+                    return True
+            self.stop()
+            with self._lock:
+                self._generation += 1
+                gen = self._generation
+                stop_flag = threading.Event()
+                startup = threading.Event()
+                self._port = port
+                self._stop = stop_flag
+                self._stop_event = None
+                self._loop = None
+                self._startup_event = startup
+                self._state = _STATE_STARTING
+                thread = threading.Thread(
+                    target=self._run,
+                    args=(gen, port, stop_flag, startup),
+                    name="stageloom-server",
+                    daemon=True,
+                )
+                self._thread = thread
+                thread.start()
+            # Bind is a local operation; wait for its acknowledgement so the
+            # caller (and the Start operator) sees success or the real error.
+            startup.wait(STARTUP_TIMEOUT)
+            with self._lock:
+                if self._generation != gen:
+                    return False
+                if self._state == _STATE_LISTENING:
+                    return True
+                if self._state == _STATE_FAILED:
+                    return False
+                # The worker did not acknowledge bind in time. Retire this
+                # attempt under the lock so it cannot publish later; stop()
+                # would add another bounded join to the already-spent wait.
+                self._state = _STATE_FAILED
+                bridge.state["error"] = "server start timed out on %s" % port
+                self._generation += 1
+                stop_flag.set()
+                loop = self._loop
+                stop_event = self._stop_event
+                self._thread = None
+                self._loop = None
+                self._stop_event = None
+                self._stop = None
+                self._startup_event = None
+                self._send_queue = None
+                self._sockets.clear()
+            if loop is not None and stop_event is not None:
+                try:
+                    loop.call_soon_threadsafe(stop_event.set)
+                except RuntimeError:
+                    pass
+            return False
 
     def stop(self):
-        with self._lock:
-            self._stop.set()
-            loop = self._loop
-            stop_event = self._stop_event
-            thread = self._thread
-        # Wake the serve loop instead of waiting out its poll interval. The
-        # serve task still closes its connections on the live loop; stopping
-        # the loop directly here would make websockets schedule its close on a
-        # dead loop (noisy RuntimeError at interpreter shutdown).
-        if loop is not None and stop_event is not None:
-            try:
-                loop.call_soon_threadsafe(stop_event.set)
-            except RuntimeError:
-                # The loop closed between the read and the scheduling.
-                pass
-        if thread is not None:
-            thread.join(timeout=STOP_JOIN_TIMEOUT)
-        with self._lock:
-            self._thread = None
-            self._loop = None
-            self._stop_event = None
-            bridge.close_all_sessions()
-            bridge.set_listening(False)
-            bridge.set_disconnected("server stopped")
+        with self._control:
+            with self._lock:
+                thread = self._thread
+                loop = self._loop
+                stop_event = self._stop_event
+                stop_flag = self._stop
+                startup = self._startup_event
+                old_state = self._state
+                # Revoke this worker's ownership before waiting, so a join
+                # timeout cannot let it publish into a later start.
+                self._generation += 1
+            if stop_flag is not None:
+                stop_flag.set()
+            if startup is not None:
+                startup.set()
+            # Wake the serve loop instead of waiting out its poll interval. The
+            # serve task still closes its connections on the live loop; stopping
+            # the loop directly here would make websockets schedule its close on a
+            # dead loop (noisy RuntimeError at interpreter shutdown).
+            if loop is not None and stop_event is not None:
+                try:
+                    loop.call_soon_threadsafe(stop_event.set)
+                except RuntimeError:
+                    # The loop closed between the read and the scheduling.
+                    pass
+            if thread is not None:
+                thread.join(timeout=STOP_JOIN_TIMEOUT)
+            with self._lock:
+                self._thread = None
+                self._loop = None
+                self._stop_event = None
+                self._stop = None
+                self._startup_event = None
+                self._send_queue = None
+                self._sockets.clear()
+                self._clients.clear()
+                bridge.close_all_sessions()
+                bridge.set_listening(False)
+                if old_state == _STATE_FAILED:
+                    # The bind/start failure is still the current cause. Keep
+                    # it instead of overwriting it with a normal stop message.
+                    self._state = _STATE_FAILED
+                    bridge.set_disconnected()
+                else:
+                    self._state = _STATE_STOPPED
+                    bridge.set_disconnected("server stopped")
 
     @property
     def running(self):
-        return bool(self._thread and self._thread.is_alive())
+        with self._lock:
+            return self._state == _STATE_LISTENING
+
+    @property
+    def state(self):
+        with self._lock:
+            return self._state
 
     @property
     def port(self):
         """The port actually bound, or None when nothing is listening. The panel
         reports this rather than the preference: the two disagreed once."""
-        return self._port if self.running else None
+        with self._lock:
+            return self._port if self._state == _STATE_LISTENING else None
 
     # ------------------------------------------------------------------- send
     def send(self, frame):
@@ -165,7 +276,11 @@ class GhServer(object):
             return False
         if bridge.stage_owner(stage_key) is None:
             return False
-        loop = self._loop
+        with self._lock:
+            if self._state != _STATE_LISTENING:
+                return False
+            loop = self._loop
+            gen = self._generation
         if loop is None:
             return False
         decision = concurrent.futures.Future()
@@ -175,23 +290,30 @@ class GhServer(object):
             # saying the send failed.
             if not decision.set_running_or_notify_cancel():
                 return
-            sid = bridge.stage_owner(stage_key)
-            ws = self._sockets.get(sid) if sid is not None else None
-            if (
-                sid is None
-                or ws is None
-                or self._send_queue is None
-                or not bridge.session_is_open(sid)
-                or not bridge.session_owns(sid, stage_key)
-            ):
-                decision.set_result(False)
-                return
-            try:
-                self._send_queue.put_nowait((sid, stage_key, frame))
-            except Exception as exc:  # pragma: no cover - loop teardown
-                decision.set_exception(exc)
-            else:
-                decision.set_result(True)
+            with self._lock:
+                if (
+                    self._generation != gen
+                    or self._state != _STATE_LISTENING
+                    or self._send_queue is None
+                ):
+                    decision.set_result(False)
+                    return
+                sid = bridge.stage_owner(stage_key)
+                ws = self._sockets.get(sid) if sid is not None else None
+                if (
+                    sid is None
+                    or ws is None
+                    or not bridge.session_is_open(sid)
+                    or not bridge.session_owns(sid, stage_key)
+                ):
+                    decision.set_result(False)
+                    return
+                try:
+                    self._send_queue.put_nowait((sid, stage_key, frame))
+                except Exception as exc:  # pragma: no cover - loop teardown
+                    decision.set_exception(exc)
+                else:
+                    decision.set_result(True)
 
         try:
             loop.call_soon_threadsafe(enqueue_if_connected)
@@ -207,40 +329,72 @@ class GhServer(object):
             return False
 
     # ------------------------------------------------------------------ loop
-    def _run(self):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        stop_event = asyncio.Event()
-        with self._lock:
-            # A stop/restart that already retired this worker before it began
-            # must not install its loop or touch shared state.
-            if self._thread is not threading.current_thread():
-                loop.close()
-                return
-            self._loop = loop
-            self._stop_event = stop_event
+    def _run(self, gen, port, stop_flag, startup_event):
+        loop = None
+        stop_event = None
         try:
-            loop.run_until_complete(self._serve(stop_event))
-        except Exception as exc:  # pragma: no cover - surfaced in the UI
-            self._set_error("server error: %r" % (exc,), loop)
-        finally:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            stop_event = asyncio.Event()
             with self._lock:
-                # A stop that timed out can leave this thread finishing after a
-                # restart already installed the next loop. Only clear our own,
-                # and only write the stopped state while we still own the loop.
-                if self._loop is loop:
-                    bridge.close_all_sessions()
-                    self._loop = None
-                    self._sockets.clear()
-                    if self._stop_event is stop_event:
-                        self._stop_event = None
-                    bridge.set_listening(False)
-                    bridge.set_disconnected("server stopped")
-            loop.close()
+                # A stop/restart that already retired this worker before it
+                # began must not install its loop or touch shared state.
+                if (
+                    self._generation != gen
+                    or self._state != _STATE_STARTING
+                    or stop_flag.is_set()
+                ):
+                    return
+                self._loop = loop
+                self._stop_event = stop_event
+            loop.run_until_complete(
+                self._serve(gen, port, stop_flag, stop_event, startup_event)
+            )
+        except Exception as exc:  # pragma: no cover - surfaced in the UI
+            self._fail(gen, "server error: %r" % (exc,))
+        finally:
+            try:
+                with self._lock:
+                    if self._generation == gen:
+                        # Only this generation owns the state; a replaced or
+                        # stopped worker must never overwrite the newer one or
+                        # a preserved bind failure.
+                        if self._state == _STATE_LISTENING:
+                            bridge.close_all_sessions()
+                            self._state = _STATE_STOPPED
+                            bridge.set_listening(False)
+                            bridge.set_disconnected("server stopped")
+                        elif self._state == _STATE_STARTING:
+                            self._state = _STATE_FAILED
+                            bridge.state["error"] = "server stopped before listening"
+                        # STATE_FAILED keeps the first failure message intact.
+                        if self._loop is loop:
+                            self._loop = None
+                        if self._stop_event is stop_event:
+                            self._stop_event = None
+                        if self._thread is threading.current_thread():
+                            self._thread = None
+                        self._send_queue = None
+                        self._sockets.clear()
+                        self._clients.clear()
+            finally:
+                if loop is not None:
+                    try:
+                        loop.close()
+                    except Exception:
+                        pass
+                startup_event.set()
 
-    async def _serve(self, stop_event):
-        loop = asyncio.get_running_loop()
-        self._send_queue = asyncio.Queue()
+    async def _serve(self, gen, port, stop_flag, stop_event, startup_event):
+        with self._lock:
+            if (
+                self._generation != gen
+                or self._state != _STATE_STARTING
+                or stop_flag.is_set()
+            ):
+                return
+            send_queue = asyncio.Queue()
+            self._send_queue = send_queue
         try:
             # The keepalive closes a peer that stops answering: with the
             # library defaults (20 s ping, 20 s timeout) a half-open socket
@@ -249,37 +403,46 @@ class GhServer(object):
             # answers pings from its socket thread; SendFrame holds a lock, so
             # a pong never interleaves with a frame being written.
             async with serve(
-                self._on_connect,
+                lambda ws: self._on_connect(gen, ws),
                 "127.0.0.1",
-                self._port,
+                port,
                 max_size=None,
                 ping_interval=5.0,
                 ping_timeout=20.0,
             ):
                 with self._lock:
-                    if self._loop is not loop:
+                    if (
+                        self._generation != gen
+                        or self._state != _STATE_STARTING
+                        or stop_flag.is_set()
+                    ):
                         return
+                    self._state = _STATE_LISTENING
                     bridge.set_listening(True)
                     # Bind succeeded, so anything a previous bind or a previous
                     # shutdown wrote here is stale: leaving it up shows a
                     # running server as stopped, which is how a restart looks
                     # broken.
                     bridge.state["error"] = ""
-                sender = asyncio.create_task(self._sender())
+                startup_event.set()
+                sender = asyncio.create_task(self._sender(gen, send_queue))
                 try:
                     # stop() wakes this immediately. A start/stop race before
-                    # the loop was ready leaves `_stop` set; honour it here.
-                    if not self._stop.is_set():
+                    # the loop was ready leaves the stop flag set; honour it.
+                    if not stop_flag.is_set():
                         await stop_event.wait()
                 finally:
                     sender.cancel()
         except OSError as exc:
-            self._set_error("cannot listen on %s: %s" % (self._port, exc), loop)
+            self._fail(gen, "cannot listen on %s: %s" % (port, exc))
 
-    async def _sender(self):
+    async def _sender(self, gen, send_queue):
         while True:
-            sid, stage_key, frame = await self._send_queue.get()
-            ws = self._sockets.get(sid)
+            sid, stage_key, frame = await send_queue.get()
+            with self._lock:
+                if self._generation != gen or self._state != _STATE_LISTENING:
+                    return
+                ws = self._sockets.get(sid)
             if ws is None:
                 continue
             if not bridge.session_is_open(sid) or not bridge.session_owns(sid, stage_key):
@@ -289,16 +452,15 @@ class GhServer(object):
             except Exception:
                 pass
 
-    async def _on_connect(self, ws):
-        loop = asyncio.get_running_loop()
+    async def _on_connect(self, gen, ws):
         with self._lock:
-            if self._loop is not loop:
+            if self._generation != gen or self._state != _STATE_LISTENING:
                 return
-        self._next_session_id += 1
-        sid = self._next_session_id
-        self._clients.append(ws)
-        self._sockets[sid] = ws
-        bridge.session_open(sid)
+            self._next_session_id += 1
+            sid = self._next_session_id
+            self._clients.append(ws)
+            self._sockets[sid] = ws
+            bridge.session_open(sid)
         try:
             async for message in ws:
                 if isinstance(message, str):
@@ -306,7 +468,7 @@ class GhServer(object):
                 try:
                     header, sections = codec.decode_frame(message)
                 except codec.CodecError as exc:
-                    self._set_error("bad frame: %s" % (exc,), loop)
+                    self._set_error("bad frame: %s" % (exc,), gen)
                     # Answer with the protocol's own code (§4.6) instead of
                     # silence: a wrong version additionally ends the connection
                     # (returning from this handler closes it). The codec carries
@@ -352,18 +514,19 @@ class GhServer(object):
             else:
                 import traceback
 
-                self._set_error("handler error: %r" % (exc,), loop)
+                self._set_error("handler error: %r" % (exc,), gen)
                 prefs.log("[stageloom] handler error: %r\n%s" % (exc, traceback.format_exc()), flush=True)
         finally:
-            try:
-                self._clients.remove(ws)
-            except ValueError:
-                pass
-            self._sockets.pop(sid, None)
-            bridge.session_close(sid)
             with self._lock:
+                try:
+                    self._clients.remove(ws)
+                except ValueError:
+                    pass
+                self._sockets.pop(sid, None)
+                bridge.session_close(sid)
                 if (
-                    self._loop is loop
+                    self._generation == gen
+                    and self._state == _STATE_LISTENING
                     and not self._clients
                     and not bridge.has_sessions()
                 ):
