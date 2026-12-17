@@ -26,91 +26,26 @@ def _warnings_text(header):
     return "\n".join(lines)
 
 
-def _group_has_geometry(sections, prefix, kind):
-    """Whether one section group carries geometry that a helper must hold."""
-    if kind == "mesh":
-        for name in ("mesh.verts", "subd.verts"):
-            values = sections.get(prefix + name)
-            if values is not None and len(values) >= 3:
-                return True
-        return False
-    if kind == "curves":
-        values = sections.get(prefix + "crv.points")
-        return values is not None and len(values) >= 4
-    values = sections.get(prefix + "pts.positions")
-    return values is not None and len(values) >= 3
-
-
-def _helper_has_data(helper, kind):
-    if helper is None:
-        return False
-    data = helper.data
-    if kind == "mesh":
-        return len(data.vertices) > 0
-    if kind == "curves":
-        return len(data.splines) > 0
-    return len(data.points) > 0
+def _element_count(values, components=1):
+    """Element count of a section value array or decoded tuple, by component."""
+    size = getattr(values, "size", None)
+    if size is None:
+        shape = getattr(values, "shape", None)
+        if shape is not None:
+            size = 1
+            for dim in shape:
+                size *= int(dim)
+        elif values and isinstance(values[0], (list, tuple)):
+            size = int(np.asarray(values).size)
+        else:
+            size = len(values)
+    return int(size) // components
 
 
 def _definition_helper(obj, stage, index, kind, part=None):
     return bpy.data.objects.get(
         helpers.definition_name(obj, stage.key, index, kind, part=part)
     )
-
-
-def _cloud_has_rows(obj, stage, index, nested=False):
-    name = (
-        helpers.nested_name(obj, stage.key, index)
-        if nested
-        else helpers.instance_name(obj, stage.key, index)
-    )
-    cloud = bpy.data.objects.get(name)
-    return cloud is not None and len(cloud.data.points) > 0
-
-
-def _payload_missing(obj, stage, sections):
-    """Whether a frame names geometry that an empty helper is not displaying.
-
-    Each section group is checked against the helper it writes: base geometry,
-    `idef.<i>.*`, a multi-part `idef.<i>.<p>.*` part and `inst.*` rows
-    separately. A cleared helper must be repaired even when the applied hash
-    still matches.
-    """
-    for name in sections:
-        index, part, rest = _definition_split(name)
-        if index is None:
-            if rest.startswith("inst."):
-                refs = sections.get("inst.ref_def")
-                if refs is not None and len(refs):
-                    for target in set(int(value) for value in refs):
-                        if not _cloud_has_rows(obj, stage, target):
-                            return True
-                continue
-            kind = _kind_of(rest)
-            if kind is not None and _group_has_geometry(sections, "", kind):
-                if not _helper_has_data(
-                    helpers.helper_for(obj, stage.key, kind), kind
-                ):
-                    return True
-            continue
-
-        if part is None and rest.startswith("inst."):
-            refs = sections.get("idef.%d.inst.ref_def" % index)
-            if refs is not None and len(refs):
-                if not _cloud_has_rows(obj, stage, index, nested=True):
-                    return True
-            continue
-        prefix = (
-            "idef.%d." % index if part is None
-            else "idef.%d.%d." % (index, part)
-        )
-        kind = _kind_of(rest)
-        if kind is not None and _group_has_geometry(sections, prefix, kind):
-            if not _helper_has_data(
-                _definition_helper(obj, stage, index, kind, part=part), kind
-            ):
-                return True
-    return False
 
 
 def _invalidate_prefix_batch(obj, stage):
@@ -143,6 +78,436 @@ def _invalidate_prefix_batch(obj, stage):
 _LEGACY_DEFINITIONS = object()
 
 
+def _geometry_groups(sections):
+    """The response's base and definition geometry entries, by helper kind.
+
+    One grouping owner for the full apply and the channel inventory, so both
+    see the same sections/parts/definitions.
+    """
+    base = {"mesh": [], "curves": [], "points": []}
+    groups = {}
+    for name, values in sections.items():
+        index, part, rest = _definition_split(name)
+        if index is not None:
+            if part is None and rest.startswith("inst."):
+                continue  # handled with the other row pairs
+            bucket = _kind_of(rest)
+            if bucket is not None:
+                entry = groups.setdefault(
+                    (index, part if part is not None else 0),
+                    {"mesh": [], "curves": [], "points": []},
+                )
+                entry[bucket].append((rest, values))
+            continue
+        if name.startswith("inst."):
+            continue
+        bucket = _kind_of(name)
+        if bucket is not None:
+            base[bucket].append((name, values))
+    return base, groups
+
+
+def _row_pair(sections, prefix, log=True):
+    """The raw ``inst.*`` row pair ``(refs, transforms, count)`` or None.
+
+    One parse of the pair's completeness and length rule for the full apply
+    (which materializes matrices) and the same-hash inventory (which only needs
+    refs and row counts). Warnings are logged only by the apply path.
+    """
+    refs = sections.get(prefix + "inst.ref_def")
+    mats = sections.get(prefix + "inst.transforms")
+    if refs is None and mats is None:
+        return None
+    if refs is None or mats is None or _element_count(mats) < 16:
+        if log:
+            prefs.log(
+                "[stageloom] %sinst.* rows are incomplete (ref_def=%s, transforms=%s); skipped"
+                % (prefix, refs is not None, mats is not None),
+                flush=True,
+            )
+        return None
+    matrix_count = _element_count(mats, 16)
+    ref_count = _element_count(refs)
+    if ref_count != matrix_count and log:
+        prefs.log(
+            "[stageloom] %sinst.* row pair lengths differ (%d rows vs %d matrices); the shorter side is used"
+            % (prefix, ref_count, matrix_count),
+            flush=True,
+        )
+    return refs, mats, min(ref_count, matrix_count)
+
+
+def _rows_from_summary(summary):
+    """Materialize one row summary as ``[(target, matrix)]`` for the apply."""
+    if summary is None:
+        return []
+    refs, mats, count = summary
+    matrices = np.asarray(mats, dtype=np.float32).reshape(-1, 16)
+    return [(int(refs[row]), matrices[row]) for row in range(count)]
+
+
+def _summary_counts(summary):
+    """The row count per definition index in one row summary."""
+    counts = {}
+    if summary is None:
+        return counts
+    refs, _mats, count = summary
+    for row in range(count):
+        target = int(refs[row])
+        counts[target] = counts.get(target, 0) + 1
+    return counts
+
+
+def _nested_row_summaries(sections, log=True):
+    """Every definition's raw nested row summary, keyed by definition index."""
+    scopes = {}
+    for name in sections:
+        index, part, rest = _definition_split(name)
+        if index is not None and part is None and rest.startswith("inst."):
+            scopes.setdefault(index, None)
+    return {
+        index: _row_pair(sections, "idef.%d." % index, log=log)
+        for index in scopes
+    }
+
+
+def _attribute_plan(sections, attributes, parts_by_index):
+    """The generic attributes each helper target owns, in apply order.
+
+    Both ``_apply_attributes`` and the channel inventory use this map: a
+    target's entries are already filtered to the mesh/subd group the response
+    actually selected, and every definition part gets a target even when it
+    has no attributes (so stale generic attributes are pruned).
+    """
+    kinds = {"mesh": "mesh", "subd": "mesh", "pts": "points"}
+    grouped = {}
+    for descriptor in attributes or []:
+        kind = kinds.get(descriptor.get("group"))
+        if kind is None:
+            continue
+        values = sections.get(descriptor.get("section"))
+        if values is None:
+            continue
+        offsets = sections.get(descriptor.get("offsets")) if descriptor.get("offsets") else None
+        definition = descriptor.get("definition")
+        part = descriptor.get("part")
+        grouped.setdefault((definition, part, kind), []).append(
+            (descriptor, values, offsets)
+        )
+
+    targets = {(None, None, "mesh"), (None, None, "points")}
+    for index, parts in sorted(parts_by_index.items()):
+        for part in range(parts):
+            key_part = part if parts > 1 else None
+            targets.add((int(index), key_part, "mesh"))
+            targets.add((int(index), key_part, "points"))
+    targets.update(grouped)
+
+    def order(target):
+        definition, part, kind = target
+        if definition is None:
+            return (0, -1, -1, kind)
+        return (
+            1,
+            int(definition),
+            -1 if part is None else int(part),
+            kind,
+        )
+
+    selected_mesh = {}
+
+    def selected_group(definition, part):
+        key = (definition, part)
+        if key not in selected_mesh:
+            parts = parts_by_index.get(int(definition), 1) if definition is not None else 1
+            selected_mesh[key] = _selected_mesh_group(
+                sections, definition, part=part, parts=parts
+            )
+        return selected_mesh[key]
+
+    plan = {}
+    for target in sorted(targets, key=order):
+        definition, part, kind = target
+        entries = grouped.get(target, [])
+        if kind == "mesh" and entries:
+            chosen = selected_group(definition, part)
+            if chosen is not None:
+                entries = [
+                    entry
+                    for entry in entries
+                    if (entry[0].get("group") or "") == chosen
+                ]
+        plan[target] = entries
+    return plan
+
+
+def _response_plan(sections, attributes, definitions, stage_key, log=True):
+    """Validate and derive the complete state one response owns.
+
+    The plan is the single inventory source: geometry groups, definitions,
+    attributes and instance rows are all derived here, then the full apply
+    writes it and the same-hash repair check compares Blender state against it.
+    """
+    table, strict = _definition_table(definitions, sections)
+    _validate_attribute_descriptors(attributes, table)
+    base, groups = _geometry_groups(sections)
+    top_summary = _row_pair(sections, "", log=log)
+    nested_summaries = _nested_row_summaries(sections, log=log)
+    top_counts = _summary_counts(top_summary)
+    nested_counts = {
+        index: _summary_counts(summary)
+        for index, summary in nested_summaries.items()
+    }
+    if strict:
+        _validate_row_targets(table, top_counts, nested_counts)
+
+    keep = set(table) | set(nested_summaries)
+    keep.update(top_counts)
+    for index in sorted(nested_summaries):
+        for target in nested_counts[index]:
+            if target in table or target in nested_summaries:
+                keep.add(target)
+            elif log:
+                # The response names a nested placement whose definition group
+                # is absent: keep it visible instead of building an empty block.
+                prefs.log(
+                    "[stageloom] %s: block %d nests definition %d, which the response does not carry"
+                    % (stage_key, index, target),
+                    flush=True,
+                )
+    parts_by_index = {index: table.get(index, 1) for index in keep}
+    return {
+        "table": table,
+        "strict": strict,
+        "base": base,
+        "groups": groups,
+        "top_summary": top_summary,
+        "nested_summaries": nested_summaries,
+        "top_counts": top_counts,
+        "nested_counts": nested_counts,
+        "keep": keep,
+        "parts_by_index": parts_by_index,
+        "attributes": _attribute_plan(sections, attributes, parts_by_index),
+    }
+
+
+def _mesh_helper_missing(helper, entries):
+    by_name = {name: values for name, values in entries}
+    try:
+        group = geometry_io.select_mesh_group(by_name)
+    except geometry_io.GeometryIOError:
+        return True
+    if group is None:
+        return True
+    prefix = group + "."
+    try:
+        vertices = _element_count(by_name[prefix + "verts"], 3)
+        polygons = _element_count(by_name[prefix + "face_counts"])
+        loops = _element_count(by_name[prefix + "face_indices"])
+    except KeyError:
+        return True
+    mesh = helper.data
+    if (len(mesh.vertices), len(mesh.polygons), len(mesh.loops)) != (
+        vertices,
+        polygons,
+        loops,
+    ):
+        return True
+    colors = by_name.get("mesh.colors") if group == "mesh" else None
+    color = mesh.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
+    if colors is None:
+        if color is not None:
+            return True
+    else:
+        if (
+            color is None
+            or color.domain != "POINT"
+            or color.data_type != "BYTE_COLOR"
+            or len(color.data) != _element_count(colors, 4)
+        ):
+            return True
+    crease = mesh.attributes.get(geometry_io.CREASE_ATTRIBUTE)
+    if (
+        crease is None
+        or crease.domain != "EDGE"
+        or crease.data_type != "FLOAT"
+        or len(crease.data) != len(mesh.edges)
+    ):
+        return True
+    return False
+
+
+def _points_helper_missing(helper, entries):
+    by_name = {name: values for name, values in entries}
+    positions = by_name.get("pts.positions")
+    if positions is None:
+        return True
+    data = helper.data
+    if len(data.points) != _element_count(positions, 3):
+        return True
+    colors = by_name.get("pts.colors")
+    color = data.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
+    if colors is None:
+        if color is not None:
+            return True
+    else:
+        if (
+            color is None
+            or color.domain != "POINT"
+            or color.data_type != "BYTE_COLOR"
+            or len(color.data) != _element_count(colors, 4)
+        ):
+            return True
+    return False
+
+
+def _curves_helper_missing(helper, entries):
+    by_name = {name: values for name, values in entries}
+    counts = by_name.get("crv.counts")
+    if counts is None:
+        return True
+    return len(helper.data.splines) != _element_count(counts)
+
+
+def _geometry_missing(helper, kind, entries):
+    if helper is None:
+        return True
+    if kind == "mesh":
+        return _mesh_helper_missing(helper, entries)
+    if kind == "curves":
+        return _curves_helper_missing(helper, entries)
+    return _points_helper_missing(helper, entries)
+
+
+def _empty_helper_missing(helper, kind):
+    """Whether a helper that owns no geometry sections still holds data."""
+    if helper is None:
+        return False
+    data = helper.data
+    if kind == "mesh":
+        return bool(len(data.vertices) or len(data.polygons))
+    if kind == "curves":
+        return bool(len(data.splines))
+    return bool(len(data.points))
+
+
+def _row_cloud_missing(cloud, count, with_child):
+    if cloud is None or cloud.type != "POINTCLOUD":
+        return True
+    data = cloud.data
+    if len(data.points) != count:
+        return True
+    channels = [("rotation", "QUATERNION"), ("scale", "FLOAT_VECTOR")]
+    if with_child:
+        channels.append(("child", "INT"))
+    for name, type_name in channels:
+        attr = data.attributes.get(name)
+        if (
+            attr is None
+            or attr.domain != "POINT"
+            or attr.data_type != type_name
+            or len(attr.data) != count
+        ):
+            return True
+    return False
+
+
+def _inventory_missing(obj, stage, plan):
+    """Whether any channel one response owns is absent or structurally stale."""
+    for kind in helpers.KINDS:
+        helper = helpers.helper_for(obj, stage.key, kind)
+        entries = plan["base"].get(kind, [])
+        if entries:
+            if _geometry_missing(helper, kind, entries):
+                return True
+        elif _empty_helper_missing(helper, kind):
+            return True
+
+    collections = helpers.definition_collections(obj, stage.key)
+    if set(collections) != set(plan["keep"]):
+        return True
+    for index in sorted(plan["keep"]):
+        parts = plan["parts_by_index"][index]
+        if helpers.definition_parts_count(obj, stage.key, index) != parts:
+            return True
+        for part in range(parts):
+            part_arg = part if parts > 1 else None
+            entries_by_kind = plan["groups"].get((index, part)) or {}
+            for kind in helpers.KINDS:
+                helper = _definition_helper(
+                    obj, stage, index, kind, part=part_arg
+                )
+                if helper is None:
+                    return True
+                entries = entries_by_kind.get(kind, [])
+                if entries:
+                    if _geometry_missing(helper, kind, entries):
+                        return True
+                elif _empty_helper_missing(helper, kind):
+                    return True
+
+    for (definition, part, kind), entries in plan["attributes"].items():
+        if definition is None:
+            helper = helpers.helper_for(obj, stage.key, kind)
+        else:
+            parts = plan["parts_by_index"].get(int(definition), 1)
+            helper = _definition_helper(
+                obj,
+                stage,
+                int(definition),
+                kind,
+                part=part if parts > 1 else None,
+            )
+        if helper is None:
+            if entries:
+                return True
+            continue
+        if not geometry_io.attributes_match(helper.data, entries):
+            return True
+
+    top_counts = plan["top_counts"]
+    top_clouds = helpers.instance_clouds(obj, stage.key)
+    if set(top_clouds) != set(top_counts):
+        return True
+    for target, count in top_counts.items():
+        if _row_cloud_missing(top_clouds[target], count, with_child=False):
+            return True
+
+    nested_counts = plan["nested_counts"]
+    nested_expected = {}
+    for index, counts in nested_counts.items():
+        total = sum(counts.values())
+        if total:
+            nested_expected[index] = total
+    nested_clouds = helpers.nested_clouds(obj, stage.key)
+    if set(nested_clouds) != set(nested_expected):
+        return True
+    for index, count in nested_expected.items():
+        if _row_cloud_missing(nested_clouds[index], count, with_child=True):
+            return True
+    return False
+
+
+def _needs_repair(obj, stage, sections, attributes=None,
+                  definitions=_LEGACY_DEFINITIONS):
+    """Whether a same-hash response owns a channel the helpers no longer hold.
+
+    Derived from the same response plan as the full apply; the check reads
+    section lengths and attribute/cloud structure only, never bulk values, so
+    an intact same-hash answer stays cheap.
+    """
+    plan = _response_plan(
+        sections, attributes, definitions, stage.key, log=False
+    )
+    return _inventory_missing(obj, stage, plan)
+
+
+def _payload_missing(obj, stage, sections, attributes=None,
+                     definitions=_LEGACY_DEFINITIONS):
+    """Compatibility name for the complete same-hash channel repair check."""
+    return _needs_repair(obj, stage, sections, attributes, definitions)
+
+
 def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITIONS,
            topology=None):
     """Write the response geometry into the stage's helpers, one per kind, then
@@ -172,15 +537,19 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
     Returns the token when at least one mesh helper applied it, or None when the
     frame did not prove one.
     """
-    # Resolve and validate the definition table first: a bad entry must reject
+    # Resolve and validate the whole response first: a bad entry must reject
     # the frame before any helper is touched (atomicity), and legacy direct
     # callers that omit the table infer single-part definitions from names.
-    table, strict = _definition_table(definitions, sections)
-    _validate_attribute_descriptors(attributes, table)
-    top_rows = _rows_of(sections, "")
-    nested_rows = _nested_rows_of(sections)
-    if strict:
-        _validate_row_targets(table, top_rows, nested_rows)
+    plan = _response_plan(sections, attributes, definitions, stage.key, log=True)
+    base = plan["base"]
+    groups = plan["groups"]
+    keep = plan["keep"]
+    parts_by_index = plan["parts_by_index"]
+    top_rows = _rows_from_summary(plan["top_summary"])
+    nested_rows = {
+        index: _rows_from_summary(summary)
+        for index, summary in plan["nested_summaries"].items()
+    }
 
     # A prefix batch built earlier in this pass evaluated the helpers before
     # this write. Only the entries *downstream* of this stage in the modifier
@@ -195,45 +564,6 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
     # an instance-only or definition-only frame — retires every prefix memo
     # downstream of it.
     _bump_id(stage)
-
-    base = {"mesh": [], "curves": [], "points": []}
-    groups = {}
-
-    for name, values in sections.items():
-        index, part, rest = _definition_split(name)
-        if index is not None:
-            if part is None and rest.startswith("inst."):
-                continue  # handled with the other row pairs below
-            bucket = _kind_of(rest)
-            if bucket is not None:
-                entry = groups.setdefault(
-                    (index, part if part is not None else 0),
-                    {"mesh": [], "curves": [], "points": []},
-                )
-                entry[bucket].append((rest, values))
-            continue
-        if name.startswith("inst."):
-            continue
-        bucket = _kind_of(name)
-        if bucket is not None:
-            base[bucket].append((name, values))
-
-    keep = set(table) | set(nested_rows)
-    for index, _matrix in top_rows:
-        keep.add(index)
-    for index in sorted(nested_rows):
-        for target, _matrix in nested_rows[index]:
-            if target in table or target in nested_rows:
-                keep.add(target)
-            else:
-                # The response names a nested placement whose definition group
-                # is absent: keep it visible instead of building an empty block.
-                prefs.log(
-                    "[stageloom] %s: block %d nests definition %d, which the response does not carry"
-                    % (stage.key, index, target),
-                    flush=True,
-                )
-    parts_by_index = {index: table.get(index, 1) for index in keep}
 
     # Definitions the response no longer carries go away whole: collection,
     # helpers, nested empties and row cloud.
@@ -273,7 +603,9 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
         applied_topology = topology
     _apply_curves(helpers.ensure_helper(obj, stage.key, "curves"), base["curves"])
     _apply_points(helpers.ensure_helper(obj, stage.key, "points"), base["points"])
-    _apply_attributes(obj, stage, sections, attributes, parts_by_index)
+    _apply_attributes(
+        obj, stage, sections, attributes, parts_by_index, plan["attributes"]
+    )
     _apply_instance_rows(obj, stage, keep, top_rows, nested_rows)
 
     nodes.ensure_group(obj, stage.key, nested_rows)
@@ -512,19 +844,19 @@ def _validate_attribute_descriptors(attributes, table):
                 )
 
 
-def _validate_row_targets(table, top_rows, nested_rows):
+def _validate_row_targets(table, top_counts, nested_counts):
     """Every row target must index the definition table (§5.2)."""
-    for target, _matrix in top_rows:
+    for target in top_counts:
         if target not in table:
             raise geometry_io.GeometryIOError(
                 "instance row references definition %d outside the table" % target
             )
-    for scope, rows in nested_rows.items():
+    for scope, targets in nested_counts.items():
         if scope not in table:
             raise geometry_io.GeometryIOError(
                 "nested row scope names definition %d outside the table" % scope
             )
-        for target, _matrix in rows:
+        for target in targets:
             if target not in table:
                 raise geometry_io.GeometryIOError(
                     "definition %d nests definition %d outside the table"
@@ -537,12 +869,10 @@ def _nested_rows_of(sections):
 
     One source of truth for the apply path and for the same-hash repair path
     (a frame already applied still has to be able to rebuild the node group)."""
-    scopes = {}
-    for name in sections:
-        index, part, rest = _definition_split(name)
-        if index is not None and part is None and rest.startswith("inst."):
-            scopes.setdefault(index, None)
-    return {index: _rows_of(sections, "idef.%d." % index) for index in scopes}
+    return {
+        index: _rows_from_summary(summary)
+        for index, summary in _nested_row_summaries(sections).items()
+    }
 
 
 def _kind_of(name):
@@ -587,26 +917,7 @@ def _rows_of(sections, prefix):
 
     Both halves are all-or-nothing; a missing or mismatched pair is reported.
     """
-    refs = sections.get(prefix + "inst.ref_def")
-    mats = sections.get(prefix + "inst.transforms")
-    if refs is None and mats is None:
-        return []
-    if refs is None or mats is None or len(mats) < 16:
-        prefs.log(
-            "[stageloom] %sinst.* rows are incomplete (ref_def=%s, transforms=%s); skipped"
-            % (prefix, refs is not None, mats is not None),
-            flush=True,
-        )
-        return []
-    matrices = np.asarray(mats, dtype=np.float32).reshape(-1, 16)
-    if len(refs) != len(matrices):
-        prefs.log(
-            "[stageloom] %sinst.* row pair lengths differ (%d rows vs %d matrices); the shorter side is used"
-            % (prefix, len(refs), len(matrices)),
-            flush=True,
-        )
-    count = min(len(refs), len(matrices))
-    return [(int(refs[row]), matrices[row]) for row in range(count)]
+    return _rows_from_summary(_row_pair(sections, prefix))
 
 
 def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows):
@@ -780,6 +1091,17 @@ def _decompose_rows(matrices):
     return positions.reshape(-1), quaternions, scale, shear
 
 
+def _cloud_attribute(data, name, type_name):
+    """The point-domain attribute of one row cloud, replaced if malformed."""
+    attr = data.attributes.get(name)
+    if attr is not None and (attr.domain != "POINT" or attr.data_type != type_name):
+        data.attributes.remove(attr)
+        attr = None
+    if attr is None:
+        attr = data.attributes.new(name, type_name, "POINT")
+    return attr
+
+
 def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
     """One row cloud's data: a point per ``(target, matrix)`` row with
     ``rotation`` / ``scale`` attributes the node group reads by name. A nested
@@ -794,17 +1116,11 @@ def _write_rows_cloud(cloud, rows, stage_key, with_child=False):
     n = len(rows)
     if len(data.points) != n:
         data.resize(n)
-    rotation = data.attributes.get("rotation")
-    if rotation is None:
-        rotation = data.attributes.new("rotation", "QUATERNION", "POINT")
-    scale = data.attributes.get("scale")
-    if scale is None:
-        scale = data.attributes.new("scale", "FLOAT_VECTOR", "POINT")
+    rotation = _cloud_attribute(data, "rotation", "QUATERNION")
+    scale = _cloud_attribute(data, "scale", "FLOAT_VECTOR")
     child = None
     if with_child:
-        child = data.attributes.get("child")
-        if child is None:
-            child = data.attributes.new("child", "INT", "POINT")
+        child = _cloud_attribute(data, "child", "INT")
 
     matrices = (
         np.vstack([matrix for _target, matrix in rows]).astype(np.float32, copy=False)
@@ -847,7 +1163,8 @@ def _has_generic_attributes(owner):
     return False
 
 
-def _apply_attributes(obj, stage, sections, attributes, parts_by_index):
+def _apply_attributes(obj, stage, sections, attributes, parts_by_index,
+                      attribute_plan=None):
     """Reconcile the frame's attribute sections with the helpers they belong to.
 
     mesh and subd share the mesh helper (a SubD cage is a mesh); points go to
@@ -861,53 +1178,9 @@ def _apply_attributes(obj, stage, sections, attributes, parts_by_index):
     its previous generic attributes. The native colour channel is handled by
     the geometry write path, and the crease attribute by ``write_creases``.
     """
-    kinds = {"mesh": "mesh", "subd": "mesh", "pts": "points"}
-    grouped = {}
-    for descriptor in attributes or []:
-        kind = kinds.get(descriptor.get("group"))
-        if kind is None:
-            continue
-        values = sections.get(descriptor.get("section"))
-        if values is None:
-            continue
-        offsets = sections.get(descriptor.get("offsets")) if descriptor.get("offsets") else None
-        definition = descriptor.get("definition")
-        part = descriptor.get("part")
-        grouped.setdefault((definition, part, kind), []).append(
-            (descriptor, values, offsets)
-        )
-
-    targets = {(None, None, "mesh"), (None, None, "points")}
-    for index, parts in sorted(parts_by_index.items()):
-        for part in range(parts):
-            key_part = part if parts > 1 else None
-            targets.add((int(index), key_part, "mesh"))
-            targets.add((int(index), key_part, "points"))
-    targets.update(grouped)
-
-    def order(target):
-        definition, part, kind = target
-        if definition is None:
-            return (0, -1, -1, kind)
-        return (
-            1,
-            int(definition),
-            -1 if part is None else int(part),
-            kind,
-        )
-
-    selected_mesh = {}
-
-    def selected_group(definition, part):
-        key = (definition, part)
-        if key not in selected_mesh:
-            parts = parts_by_index.get(int(definition), 1) if definition is not None else 1
-            selected_mesh[key] = _selected_mesh_group(
-                sections, definition, part=part, parts=parts
-            )
-        return selected_mesh[key]
-
-    for definition, part, kind in sorted(targets, key=order):
+    if attribute_plan is None:
+        attribute_plan = _attribute_plan(sections, attributes, parts_by_index)
+    for (definition, part, kind), entries in attribute_plan.items():
         if definition is None:
             helper = helpers.helper_for(obj, stage.key, kind)
         else:
@@ -918,15 +1191,6 @@ def _apply_attributes(obj, stage, sections, attributes, parts_by_index):
             helper = part_objects[part if part is not None else 0][kind]
         if helper is None:
             continue
-        entries = grouped.get((definition, part, kind), [])
-        if kind == "mesh" and entries:
-            chosen = selected_group(definition, part)
-            if chosen is not None:
-                entries = [
-                    entry
-                    for entry in entries
-                    if (entry[0].get("group") or "") == chosen
-                ]
         if not entries and not _has_generic_attributes(helper.data):
             continue
         _bump_id(helper)

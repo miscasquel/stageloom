@@ -296,6 +296,85 @@ def wire_attributes(mesh, loose, edge_verts, isolated, index0=0, prefix="", defi
     return sections, descriptors
 
 
+def attributes_match(owner, entries):
+    """Whether ``owner`` currently holds exactly the generic attributes
+    ``entries`` would write.
+
+    The check is structural (names, domains, types and element counts); values
+    are not read, so a same-hash repair check stays cheap. Native channels and
+    Blender's internal attributes are not part of the generic set.
+    """
+    expected = {}
+    for descriptor, values, offsets in entries:
+        name = descriptor.get("name") or "?"
+        domain = descriptor.get("domain") or "POINT"
+        type_name = descriptor.get("type")
+        spec = attr_mod.WIRE_TYPES.get(type_name)
+        if spec is None:
+            continue
+        target = _domain_length(owner, domain)
+        if target is None:
+            continue
+        if type_name == "STRING":
+            if offsets is None:
+                raw_len = (
+                    len(values)
+                    if isinstance(values, (bytes, bytearray, memoryview))
+                    else _value_count(values)
+                )
+                if raw_len:
+                    continue
+                count = 0
+            else:
+                count = _value_count(offsets)
+            if count != target:
+                continue
+        else:
+            if _value_count(values) // spec[1] != target:
+                continue
+        expected[name] = (domain, type_name, target)
+
+    actual = {}
+    attrs = getattr(owner, "attributes", None)
+    if attrs is not None:
+        for attr in attrs:
+            name = attr.name
+            if name.startswith(".") or name in attr_mod.SKIP_NAMES:
+                continue
+            if name in (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE):
+                continue
+            actual[name] = attr
+    if set(actual) != set(expected):
+        return False
+    for name, (domain, type_name, count) in expected.items():
+        attr = actual[name]
+        if (
+            attr.domain != domain
+            or attr.data_type != type_name
+            or len(attr.data) != count
+        ):
+            return False
+    return True
+
+
+def _value_count(values):
+    """Element count of a flat or shaped section sequence, without copying."""
+    size = getattr(values, "size", None)
+    if size is not None:
+        return int(size)
+    shape = getattr(values, "shape", None)
+    if shape is not None:
+        total = 1
+        for dim in shape:
+            total *= int(dim)
+        return total
+    if isinstance(values, (bytes, bytearray, memoryview)):
+        return len(values)
+    if values and isinstance(values[0], (list, tuple)):
+        return int(np.asarray(values).size)
+    return len(values)
+
+
 def write_attributes(owner, entries, prune=False):
     """Create or update attributes from decoded wire sections.
 

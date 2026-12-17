@@ -405,7 +405,7 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 
 ### 6.4 Apply rules (Blender)
 
-1. A response is applied when its `stage` matches, its `rid` equals the stage's current request ID, and its `out_hash` differs from the applied one.
+1. A response is applied when its `stage` matches, its `rid` equals the stage's current request ID, and either its `out_hash` differs from the applied one or a channel the response owns (geometry helpers, definition helpers, native colour, creases, generic attributes, instance row clouds with `rotation`/`scale`/`child`, or the node group) is missing or structurally stale. A same-hash answer whose owned state is intact skips the apply and only reconciles the node group.
 2. A response for another `rid` is a late answer to a superseded request. It is dropped, never applied and never stored.
 3. A response with the current `rid` and a new `out_hash` (GH-initiated change) is applied.
 4. There is no cached result to apply: the next pass for a moved request id or frame sends a new request.

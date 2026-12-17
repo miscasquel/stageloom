@@ -67,16 +67,6 @@ the refused RID.
 forcing a solve. If output looks stale after an `unknown_ref`, Push/Pull the
 stage or change an input to force a fresh full request.
 
-#### 9. Same-hash repair does not restore deleted channels
-
-A repeated response with the same output hash repairs missing geometry and the
-node group, but not an attribute, native colour, crease channel, or instance
-row-cloud channel (rotation, scale, or child) deleted while the geometry still
-exists.
-
-**Workaround:** force a changed output, or recreate the affected helper/stage.
-A plain Pull with an unchanged output hash will not repair channel-only loss.
-
 #### 10. Play Every Frame can skip an outstanding same-frame answer
 
 The playback gate clears the pending entry but keeps the saved RID and frame. If
@@ -278,3 +268,12 @@ tolerance and no substitution of old memo bytes: Blender's last-bit evaluation
 noise maps to identical bytes and stays quiet, while large-magnitude edits and
 NaN-to-finite changes always move the hash and request id. Wire v2 and C# peers
 are unchanged.
+
+The same-hash channel repair issue formerly listed as Medium issue #9 is fixed
+in the working tree: a same-hash response reconciles the complete state it
+owns from the same response plan the full apply writes — geometry helpers and
+definition parts, native colour, the crease channel, generic attributes, and
+instance row clouds with their `rotation`, `scale` and nested `child` channels.
+Missing or structurally stale channels trigger a repair apply; an intact
+answer still skips the apply and only ensures the node group is current. See
+[docs/protocol.md](docs/protocol.md) §6.4.

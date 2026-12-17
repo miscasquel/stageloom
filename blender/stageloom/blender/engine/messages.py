@@ -6,7 +6,7 @@ import traceback
 from .. import bridge, geometry_io, nodes, prefs, props
 from .. import stack as stack_mod
 from . import apply as apply_mod, lifecycle as lifecycle_mod
-from .apply import _nested_rows_of, _payload_missing, _warnings_text
+from .apply import _nested_rows_of, _warnings_text
 from .request import _set
 from .runtime import ENGINE
 from .state import _set_state
@@ -486,35 +486,42 @@ def _handle_response(header, sections):
         if sent_at is not None:
             ENGINE.record_timing(record, stage, "rtt_ms", ENGINE.timed_since(sent_at))
         applied = False
+        attributes = header.get("attributes")
+        definitions = header.get("definitions", [])
         # A frozen stage is parked with rid="" and must ignore unsolicited
         # answers. Pull deliberately sends one request while frozen; its answer
         # carries the stage's current rid, so rid equality is the permission.
-        if out_hash != stage.applied_out_hash or _payload_missing(obj, stage, sections):
-            started = time.monotonic()
-            try:
+        changed = out_hash != stage.applied_out_hash
+        repair = False
+        try:
+            repair = changed or apply_mod._needs_repair(
+                obj, stage, sections, attributes, definitions
+            )
+            if repair:
+                started = time.monotonic()
                 applied_topology = apply_mod._apply(
-                    obj, stage, sections, header.get("attributes"),
-                    header.get("definitions", []),
+                    obj, stage, sections, attributes,
+                    definitions,
                     topology=_topology_token(header),
                 )
-            except geometry_io.GeometryIOError as exc:
-                # A malformed or internally inconsistent section group is a
-                # classified stage error, not an anonymous incoming-frame crash.
-                _set(stage, "error", "geometry: %s" % exc)
-                raise
-            ENGINE.record_timing(record, stage, "apply_ms", ENGINE.timed_since(started))
-            ENGINE.stats()["applies"] += 1
-            _set(stage, "applied_out_hash", out_hash)
-            # A frame without a mesh group (or from an old peer) clears the
-            # claim: the helper no longer holds a topology this token names.
-            _set(stage, "applied_topology", applied_topology or "")
-            applied = True
-            ENGINE.trace("%s: applied %s" % (stage.key, (out_hash or "")[-8:]))
-        else:
-            # The displayed answer is already this one, but the node group may
-            # predate the current format (a group written by an older build, or
-            # a session that has not applied since nesting landed). Rebuilding
-            # is cheap and is the only way a same-hash answer can repair it.
+                ENGINE.record_timing(record, stage, "apply_ms", ENGINE.timed_since(started))
+                ENGINE.stats()["applies"] += 1
+                _set(stage, "applied_out_hash", out_hash)
+                # A frame without a mesh group (or from an old peer) clears the
+                # claim: the helper no longer holds a topology this token names.
+                _set(stage, "applied_topology", applied_topology or "")
+                applied = True
+                ENGINE.trace("%s: applied %s" % (stage.key, (out_hash or "")[-8:]))
+        except geometry_io.GeometryIOError as exc:
+            # A malformed or internally inconsistent section group is a
+            # classified stage error, not an anonymous incoming-frame crash.
+            _set(stage, "error", "geometry: %s" % exc)
+            raise
+        if not repair:
+            # The displayed answer is already this one and every owned channel
+            # is present; only the node group may still predate the current
+            # format. Rebuilding is cheap and repairs it without rewriting
+            # geometry.
             nodes.ensure_group(obj, stage.key, _nested_rows_of(sections))
         _set(stage, "warnings", _warnings_text(header))
         # An unchanged output is still the solver's current state: it settles

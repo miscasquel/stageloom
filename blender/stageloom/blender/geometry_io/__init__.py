@@ -12,8 +12,9 @@ The implementation is split by responsibility underneath this facade:
 ``dispatch``.
 """
 
-from .attributes import (describe, mesh_attributes, points_attributes,  # noqa: F401
-                         read_attributes, wire_attributes, write_attributes)
+from .attributes import (attributes_match, describe, mesh_attributes,  # noqa: F401
+                         points_attributes, read_attributes, wire_attributes,
+                         write_attributes)
 from .common import COLOR_ATTRIBUTE, CREASE_ATTRIBUTE, GeometryIOError  # noqa: F401
 from .curves import (CURVE_BEZIER, CURVE_INTERNAL_ATTRIBUTES, CURVE_NURBS,  # noqa: F401
                      CURVE_POLY, CURVE_TYPE_BEZIER, CURVE_TYPE_CATMULL_ROM,
