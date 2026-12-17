@@ -182,7 +182,9 @@ def _after_history_step():
             # the current state instead of assuming the restored rid was
             # delivered.
             ENGINE.verify.add((record.stack_id, stage.key))
-            ENGINE.runtime(record.stack_id, stage.key).last_frame = None
+            row = ENGINE.runtime(record.stack_id, stage.key)
+            row.last_frame = None
+            row.request_wait = None
     ENGINE.prefix_memo.clear()
     if ENGINE.ensure_active():
         _mark_dirty_all()

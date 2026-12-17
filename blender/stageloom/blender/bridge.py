@@ -575,6 +575,30 @@ def stage_has_socket(stage_key):
         return bool(session is not None and session.open and session.accepted)
 
 
+def stage_session_token(stage_key=None):
+    """A stable identity for the client session a stage's request belongs to.
+
+    A stage owned by a real connection session uses that session's identity
+    (plus any direct legacy ``bridge.state`` mutation tests still make). With
+    no real sessions this is the legacy global token. Request sends snapshot
+    this token with their wait record and the playback gate compares it while
+    waiting, so an answer from a replacement session cannot settle the old
+    wait.
+    """
+    if stage_key is not None:
+        owner = stage_owner(stage_key)
+        if owner is not None:
+            token = session_token(owner)
+            if token is not None:
+                return ("session", token, legacy_state_overrides())
+    return (
+        "legacy",
+        state.get("connected_at"),
+        state.get("doc"),
+        state.get("clients"),
+    )
+
+
 def stage_caps(stage_key):
     """The owning session's advertised capabilities (legacy: global caps)."""
     with _LOCK:

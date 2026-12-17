@@ -18,7 +18,7 @@ from .. import (
     server,
     stack as stack_mod,
 )
-from .runtime import ENGINE, SOFT_RETRY_SECONDS
+from .runtime import ENGINE, SOFT_RETRY_SECONDS, RequestWait
 
 
 @contextlib.contextmanager
@@ -204,6 +204,140 @@ def _no_send(record, stage, reason, rid=None):
     ENGINE.trace("%s: no send (%s)" % (stage.key, reason))
 
 
+def _request_inputs(obj, record, stage):
+    """Read the current prefix and params and compute this pass's request id.
+
+    Shared by the normal pass and the playback gate's same-frame check, so an
+    already-delivered request is compared against exactly the identity a new
+    pass would ask for.
+    """
+    started = time.monotonic()
+    sections, geom_hash, attributes, definitions = _prefix_sections(obj, record, stage)
+    ENGINE.record_timing(record, stage, "prefix_ms", ENGINE.timed_since(started))
+    params_json = props.canonical_json(obj, stage)
+    rid = hashing.request_id(
+        stage.key, params_json, geom_hash, "m", "stack-local", stage.nonce
+    )
+    return rid, sections, geom_hash, attributes, definitions
+
+
+def _outstanding_frame_wait(obj, record, stage, token):
+    """The explicit wait for an in-flight request that matches this frame.
+
+    Returns a :class:`RequestWait` only when the runtime's pending request is
+    still the one this session/frame/inputs would ask for. A previous frame,
+    another session, changed inputs or an armed verify request returns None so
+    the gate supersedes the pending entry instead of waiting on stale work.
+    """
+    key = (record.stack_id, stage.key)
+    row = ENGINE.peek_runtime(*key)
+    if row is None:
+        return None
+    pending = row.pending
+    if len(pending) != 1:
+        return None
+    rid = next(iter(pending))
+    if not rid or rid != stage.rid or stage.state != stack_mod.STATE_WAITING:
+        return None
+    if not bridge.stage_has_socket(stage.key) or key in ENGINE.verify:
+        return None
+    frame = helpers.frame_of(obj)
+    wait = row.request_wait
+    if wait is not None and wait.rid == rid:
+        # A real send recorded its exact identity. It is only still this
+        # frame's request if the frame, session and current inputs agree; a
+        # low-level edit during the same frame must not reuse the old answer.
+        if wait.frame != frame or wait.token != token:
+            return None
+        if _request_inputs(obj, record, stage)[0] != rid:
+            return None
+        return wait
+    # Pending state planted without a send (older tests or legacy recovery
+    # paths): infer the wait from the recorded frame when one exists.
+    last_frame = row.last_frame
+    if last_frame is not None and last_frame != frame:
+        return None
+    return RequestWait(rid, frame, token)
+
+
+def _pending_frame_wait(obj, record, stage, token):
+    """The explicit wait for a request the normal pass just sent."""
+    key = (record.stack_id, stage.key)
+    row = ENGINE.peek_runtime(*key)
+    if row is None:
+        return None
+    pending = row.pending
+    if len(pending) != 1:
+        return None
+    rid = next(iter(pending))
+    if not rid or rid != stage.rid or stage.state != stack_mod.STATE_WAITING:
+        return None
+    frame = helpers.frame_of(obj)
+    wait = row.request_wait
+    if (
+        wait is not None
+        and wait.rid == rid
+        and wait.frame == frame
+        and wait.token == token
+    ):
+        return wait
+    return RequestWait(rid, frame, token)
+
+
+def _discard_frame_pending(record, stage):
+    """Supersede a pending request the playback gate must not wait for.
+
+    Removing the pending entry alone would leave the saved rid current, so a
+    late answer could still apply and a later same-input request could reuse
+    the same rid. Clear the matching rid and move the nonce so the abandoned
+    request is fenced from the next one.
+    """
+    key = (record.stack_id, stage.key)
+    row = ENGINE.peek_runtime(*key)
+    pending = row.pending if row is not None else {}
+    if not pending:
+        return False
+    old_rids = list(pending)
+    pending.clear()
+    if row is not None:
+        row.request_wait = None
+    if stage.rid in old_rids:
+        _set(stage, "rid", "")
+        _set(stage, "nonce", int(stage.nonce) + 1)
+    if stage.state == stack_mod.STATE_WAITING:
+        ENGINE.set_state(stage, stack_mod.rest_state(stage))
+    return True
+
+
+def _abandon_frame_wait(record, stage, wait):
+    """Drop one await and fence its late answer from later passes.
+
+    Only this wait's pending entry is removed; a newer request that already
+    replaced it is left untouched. When this wait still owns the stage request,
+    clearing its rid and moving the nonce makes any late answer fail the
+    current-rid check even if the next frame would ask for the same inputs.
+    """
+    key = (record.stack_id, stage.key)
+    row = ENGINE.peek_runtime(*key)
+    pending = row.pending if row is not None else {}
+    replaced = bool(stage.rid and stage.rid != wait.rid) or bool(
+        pending and wait.rid not in pending
+    )
+    if replaced:
+        return False
+    pending.pop(wait.rid, None)
+    if row is not None and (
+        row.request_wait is None or row.request_wait.rid == wait.rid
+    ):
+        row.request_wait = None
+    if stage.rid == wait.rid:
+        _set(stage, "rid", "")
+    _set(stage, "nonce", int(stage.nonce) + 1)
+    if stage.state == stack_mod.STATE_WAITING:
+        ENGINE.set_state(stage, stack_mod.rest_state(stage))
+    return True
+
+
 def _process_stage(obj, record, stage):
     """One stage's pass. Returns "waiting" (request in flight; stop the stack),
     "busy" (work happened; keep the fast timer), or "idle".
@@ -299,11 +433,9 @@ def _process_stage(obj, record, stage):
             _no_send(record, stage, "waiting on rid %s" % sent_rid[-8:])
             return "waiting"
 
-    started = time.monotonic()
-    sections, geom_hash, attributes, definitions = _prefix_sections(obj, record, stage)
-    ENGINE.record_timing(record, stage, "prefix_ms", ENGINE.timed_since(started))
-    params_json = props.canonical_json(obj, stage)
-    rid = hashing.request_id(stage.key, params_json, geom_hash, "m", "stack-local", stage.nonce)
+    rid, sections, geom_hash, attributes, definitions = _request_inputs(
+        obj, record, stage
+    )
     # A client may have connected or disconnected while the prefix evaluated.
     # The decision below must use the stage's owner at decision time, as
     # before; only the fast path above uses the state at entry.
@@ -424,6 +556,7 @@ def _process_stage(obj, record, stage):
     started = time.monotonic()
     frame = codec.encode_frame(header, sections if mode == "full" else [])
     ENGINE.record_timing(record, stage, "encode_ms", ENGINE.timed_since(started))
+    request_token = bridge.stage_session_token(stage.key)
     if not server.SERVER.send(frame):
         # No client socket to carry it. Recording a pending request here would
         # make the stage wait out a whole timeout for an answer nobody was asked
@@ -437,7 +570,9 @@ def _process_stage(obj, record, stage):
     # the next full/ref decision (until undo or a reconnect says otherwise).
     sent_record = ENGINE.runtime(*verify_key)
     sent_record.sent = (rid, geom_hash)
-    sent_record.last_frame = helpers.frame_of(obj)
+    sent_frame = helpers.frame_of(obj)
+    sent_record.last_frame = sent_frame
+    sent_record.request_wait = RequestWait(rid, sent_frame, request_token)
     # A Pull permit is held until the request it caused settles: a send that
     # never left (disconnected, undelivered) leaves the Pull armed for the next
     # pass, and an answer or the permit deadline releases it. A one-way stage

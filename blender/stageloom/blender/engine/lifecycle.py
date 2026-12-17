@@ -757,7 +757,9 @@ def _repair_plumbing(obj, record, stage, modifier):
         # id and frame have not moved, or the same-frame gate treats the empty
         # display as current.
         ENGINE.verify.add((record.stack_id, stage.key))
-        ENGINE.runtime(record.stack_id, stage.key).last_frame = None
+        row = ENGINE.runtime(record.stack_id, stage.key)
+        row.last_frame = None
+        row.request_wait = None
         if stage.state != stack_mod.STATE_UNBOUND:
             _set_state(stage, stack_mod.STATE_UNBOUND)
         prefs.log("[stageloom] %s: plumbing rebuilt, marked unbound" % stage.key, flush=True)

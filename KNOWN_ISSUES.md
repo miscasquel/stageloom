@@ -24,16 +24,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ### Medium
 
-#### 10. Play Every Frame can skip an outstanding same-frame answer
-
-The playback gate clears the pending entry but keeps the saved RID and frame. If
-the request was already sent for the current frame, the pass can treat the frame
-as unchanged and advance without waiting for the answer. The late answer may
-still apply afterwards.
-
-**Workaround:** stop playback until the current solve settles. If a frame looks
-one step behind, scrub away and back or Push/Pull the stage.
-
 #### 11. Cross-object Bake/playback order is not topological
 
 Within one stack, stages follow modifier order. Across objects, the per-frame
@@ -155,6 +145,19 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
+
+The Play Every Frame same-frame skip formerly listed as Medium issue #10 is
+fixed in the working tree: every delivered request records an explicit wait
+identity (`rid`, object frame and client-session token) with its pending entry,
+and the playback gate adopts and awaits that request when it is the same
+session/frame/inputs request instead of forgetting it and treating the frame as
+unchanged. A previous frame, another session or changed inputs supersede the
+stale pending request; abandoning a wait (supersede, timeout, disconnect or a
+failed answer) clears its saved rid and advances the nonce so a late answer
+cannot match a later request, even when the next frame asks for the same inputs.
+`OutstandingFrameWaitTests` in `blender/tests/headless/test_playback_sync.py`
+covers the same-frame wait, stale previous-frame supersession with a dropped
+late answer, and bounded timeout/disconnect fencing.
 
 The mid-solve input replacement issue formerly listed as Medium issue #4 is
 fixed in the working tree: `RequestScheduler` snapshots each requested key's

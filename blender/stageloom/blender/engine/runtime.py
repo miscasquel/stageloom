@@ -35,6 +35,32 @@ HOT_SECONDS = 1.0
 SOFT_RETRY_SECONDS = 1.0
 
 
+class RequestWait:
+    """Explicit identity of one delivered request a caller is awaiting.
+
+    The runtime's pending map remains the one record of what is in flight. This
+    small immutable record names the exact wire request and the object frame
+    and client session that asked for it, so the playback gate can wait for
+    that answer instead of re-deriving intent from mutable stage fields. It is
+    never an answer matcher on its own; answers still apply through the normal
+    rid and pending path.
+    """
+
+    __slots__ = ("rid", "frame", "token")
+
+    def __init__(self, rid, frame, token):
+        self.rid = rid
+        self.frame = frame
+        self.token = token
+
+    def __repr__(self):
+        return "RequestWait(rid=%r, frame=%r, token=%r)" % (
+            self.rid,
+            self.frame,
+            self.token,
+        )
+
+
 class StageRuntime:
     """Everything the engine remembers about one live stage for one session."""
 
@@ -42,6 +68,7 @@ class StageRuntime:
         "pending",
         "sent",
         "last_frame",
+        "request_wait",
         "timings",
         "state_since",
         "pull_permit",
@@ -63,6 +90,11 @@ class StageRuntime:
         # Scene frame of the last delivered request. A frame change is one of
         # the two things that ask a live stage to solve again.
         self.last_frame = None
+        # Explicit identity of the last delivered request (rid, object frame
+        # and client-session token), while its pending entry is still in the
+        # map. The gate uses it to tell an outstanding same-frame request from
+        # stale work without guessing from the mutable stage fields.
+        self.request_wait = None
         # The last pass latencies in milliseconds: prefix_ms, encode_ms,
         # rtt_ms, apply_ms. Diagnostics-only; never saved with the .blend.
         self.timings = {}
@@ -180,6 +212,7 @@ class Engine:
         record = self._runtimes.get((stack_id, stage_key))
         if record is not None:
             record.pending.clear()
+            record.request_wait = None
 
     def discard_runtime(self, stack_id, stage_key):
         """Drop every session fact about one stage (removal/reset only)."""

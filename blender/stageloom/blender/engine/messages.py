@@ -231,6 +231,7 @@ def _on_client_hello(header, session_id=None):
             row = ENGINE.runtime(record.stack_id, stage.key)
             row.sent = None
             row.last_frame = None
+            row.request_wait = None
             ENGINE.verify.add((record.stack_id, stage.key))
         ENGINE.dirty.add(obj.name)
     ENGINE.trace("client hello: %s" % (doc or "unnamed"))
@@ -273,6 +274,7 @@ def _on_session_hello(header, session_id):
             row = ENGINE.runtime(record.stack_id, stage.key)
             row.sent = None
             row.last_frame = None
+            row.request_wait = None
             ENGINE.verify.add((record.stack_id, stage.key))
         if touched:
             ENGINE.dirty.add(obj.name)

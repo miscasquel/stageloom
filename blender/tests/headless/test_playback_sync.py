@@ -29,6 +29,7 @@ import numpy as np
 
 from harness import (
     SCALE,
+    ManualSession,
     free_port,
     helper_max,
     isolate_data_root,
@@ -43,9 +44,11 @@ from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import apply as engine_apply
 from stageloom.blender.engine import messages as engine_messages
 from stageloom.blender.engine import playback as engine_playback
+from stageloom.blender.engine import request as engine_request
 from stageloom.blender.engine import triggers as engine_triggers
-from stageloom.blender import stack as stack_mod
+from stageloom.blender import bridge, stack as stack_mod
 from stageloom.blender import server
+from stageloom.core import codec
 
 
 class PlaybackSyncTests(unittest.TestCase):
@@ -559,3 +562,315 @@ class PlaybackSyncTests(unittest.TestCase):
             bm.verts[0].co = (-1.0, -1.0, -1.0)
             bmesh.update_edit_mesh(self.obj.data)
             bpy.ops.object.mode_set(mode="OBJECT")
+
+
+class OutstandingFrameWaitTests(unittest.TestCase):
+    """Issue #10: a frame gate waits for a same-frame request already in flight.
+
+    The gate used to forget the pending entry at the start of every stage pass.
+    With the saved rid and frame still current, the normal pass then treated
+    the frame as unchanged and advanced without waiting; the late answer could
+    still apply afterwards. These tests drive the real ``frame_change_post``
+    gate with a manual connection session and intercepted outgoing frames so
+    the timing and stale-answer cases are deterministic.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.preferences.addon_enable(module="stageloom")
+        cls.enterClassContext(
+            isolate_data_root("stageloom-playback-outstanding-")
+        )
+        bpy.ops.mesh.primitive_cube_add(size=2.0)
+        cls.obj = bpy.context.object
+        cls.obj.name = "OutstandingFrame"
+        bpy.context.view_layer.objects.active = cls.obj
+        cls.obj.select_set(True)
+        bpy.ops.stageloom.add_stage(label="Outstanding")
+        cls.stage = cls.obj.gh_stack.stages[0]
+        cls.record = cls.obj.gh_stack
+        cls.scene = bpy.context.scene
+        cls.real_send = server.SERVER.send
+
+    @classmethod
+    def tearDownClass(cls):
+        ENGINE.playback_sync = False
+        ENGINE.playback_scene = None
+        ENGINE.playback_reports.clear()
+        bpy.ops.preferences.addon_disable(module="stageloom")
+
+    def setUp(self):
+        ENGINE.clear_runtimes()
+        ENGINE.verify.clear()
+        ENGINE.dirty.clear()
+        ENGINE.playback_sync = False
+        ENGINE.playback_scene = None
+        ENGINE.playback_reports.clear()
+        self.scene.sync_mode = "NONE"
+        self.scene.frame_set(1)
+        self.stage.enabled = True
+        self.stage.frozen = False
+        self.stage.state = stack_mod.STATE_IDLE
+        self.stage.rid = ""
+        self.stage.geom_hash = ""
+        self.stage.applied_out_hash = "sha256:before"
+        self.stage.error = ""
+        self.session = ManualSession([self.stage.key], doc="outstanding.gh")
+        self.frames = []
+        self._on_send = None
+        server.SERVER.send = self._capture
+        bridge.clear_incoming()
+
+    def tearDown(self):
+        ENGINE.playback_sync = False
+        ENGINE.playback_scene = None
+        ENGINE.playback_reports.clear()
+        server.SERVER.send = self.real_send
+        if getattr(self, "session", None) is not None:
+            self.session.close()
+            self.session = None
+        ENGINE.clear_runtimes()
+        ENGINE.verify.clear()
+        ENGINE.dirty.clear()
+        bridge.clear_incoming()
+        self.stage.state = stack_mod.STATE_IDLE
+        self.stage.error = ""
+
+    def _capture(self, frame):
+        self.frames.append(frame)
+        hook = self._on_send
+        if hook is not None:
+            self._on_send = None
+            header, _sections = codec.decode_frame(frame)
+            hook(header)
+        return True
+
+    def _send_request(self):
+        outcome = engine_request._process_stage(self.obj, self.record, self.stage)
+        self.assertEqual(outcome, "waiting")
+        rid = self.stage.rid
+        self.assertTrue(rid, "the request did not record its rid")
+        key = (self.record.stack_id, self.stage.key)
+        self.assertIn(rid, ENGINE.pending_of(*key))
+        return rid
+
+    def _response(self, rid, out_hash, scale):
+        sections = {
+            "mesh.verts": np.array(
+                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                dtype=np.float32,
+            )
+            * float(scale),
+            "mesh.face_counts": np.array([3], dtype=np.uint32),
+            "mesh.face_indices": np.array([0, 1, 2], dtype=np.uint32),
+        }
+        return {
+            "type": "response",
+            "stage": self.stage.key,
+            "rid": rid,
+            "out_hash": out_hash,
+            "status": "ok",
+            "warnings": [],
+        }, sections
+
+    def _post_later(self, delay, header, sections):
+        def post():
+            bridge.post_incoming(header, sections, self.session.session_id)
+
+        timer = threading.Timer(delay, post)
+        timer.daemon = True
+        timer.start()
+        self.addCleanup(timer.cancel)
+        return timer
+
+    def _answer_next_request(self, out_hash, scale, delay=0.15):
+        def hook(header):
+            answer_header, sections = self._response(
+                header.get("rid"), out_hash, scale
+            )
+            self._post_later(delay, answer_header, sections)
+
+        self._on_send = hook
+
+    def _run_frame_gate(self):
+        engine_playback._on_playback_pre(self.scene)
+        try:
+            self.assertTrue(ENGINE.playback_sync, "Play Every Frame armed no gate")
+            engine_playback._on_frame_change_sync(self.scene)
+        finally:
+            engine_playback._on_playback_post(self.scene)
+
+    def test_01_same_frame_request_is_waited_not_forgotten(self):
+        sends_before = len(self.frames)
+        rid = self._send_request()
+        self.assertEqual(len(self.frames), sends_before + 1)
+        header, sections = self._response(
+            rid, "sha256:same-frame-answer", 2.0
+        )
+        self._post_later(0.2, header, sections)
+        started = time.monotonic()
+        self._run_frame_gate()
+        elapsed = time.monotonic() - started
+
+        self.assertGreaterEqual(
+            elapsed,
+            0.15,
+            "the gate advanced before the outstanding same-frame answer arrived",
+        )
+        self.assertLess(elapsed, 2.0, "the same-frame wait did not settle in time")
+        self.assertEqual(
+            len(self.frames),
+            sends_before + 1,
+            "the gate sent a duplicate request instead of waiting for the "
+            "outstanding same-frame answer",
+        )
+        self.assertEqual(self.stage.applied_out_hash, "sha256:same-frame-answer")
+        self.assertAlmostEqual(
+            helper_max(self.obj, self.stage.key), 2.0, places=2
+        )
+        self.assertEqual(self.stage.state, stack_mod.STATE_OK)
+        self.assertFalse(
+            ENGINE.is_pending(self.record.stack_id, self.stage.key),
+            "the settled same-frame request stayed pending",
+        )
+        stats = ENGINE.stats()
+        self.assertEqual(stats["playback_synced"], 1)
+        self.assertEqual(stats["playback_failures"], 0)
+
+    def test_02_previous_frame_request_is_superseded_and_late_answer_dropped(self):
+        old_rid = self._send_request()
+        sends_before = len(self.frames)
+        self.scene.frame_set(2)
+        self._answer_next_request("sha256:frame2-answer", 3.0, delay=0.15)
+        started = time.monotonic()
+        self._run_frame_gate()
+        elapsed = time.monotonic() - started
+
+        self.assertGreaterEqual(
+            elapsed, 0.1, "the gate did not wait for the current frame's answer"
+        )
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(
+            len(self.frames),
+            sends_before + 1,
+            "the stale previous-frame request blocked or duplicated the current request",
+        )
+        new_rid = self.stage.rid
+        self.assertNotEqual(
+            new_rid,
+            old_rid,
+            "the superseded request's rid was reused; its late answer could match",
+        )
+        self.assertEqual(self.stage.applied_out_hash, "sha256:frame2-answer")
+        self.assertAlmostEqual(
+            helper_max(self.obj, self.stage.key), 3.0, places=2
+        )
+
+        late_header, late_sections = self._response(
+            old_rid, "sha256:stale-old-answer", 9.0
+        )
+        bridge.post_incoming(
+            late_header, late_sections, self.session.session_id
+        )
+        engine_messages._handle_incoming()
+        self.assertEqual(
+            self.stage.applied_out_hash,
+            "sha256:frame2-answer",
+            "a late answer for the superseded previous-frame request applied",
+        )
+        self.assertAlmostEqual(
+            helper_max(self.obj, self.stage.key), 3.0, places=2
+        )
+
+    def test_03_timeout_is_bounded_and_fences_the_late_answer(self):
+        old_rid = self._send_request()
+        prefs = bpy.context.preferences.addons["stageloom"].preferences
+        original = prefs.playback_timeout
+        prefs.playback_timeout = 0.25
+        started = time.monotonic()
+        try:
+            self._run_frame_gate()
+        finally:
+            prefs.playback_timeout = original
+        elapsed = time.monotonic() - started
+
+        key = (self.record.stack_id, self.stage.key)
+        self.assertGreaterEqual(elapsed, 0.15)
+        self.assertLess(elapsed, 1.5, "the playback timeout was not bounded")
+        self.assertFalse(ENGINE.is_pending(*key))
+        self.assertEqual(self.stage.rid, "", "the timed-out rid stayed current")
+        self.assertEqual(self.stage.state, stack_mod.STATE_ERROR)
+        self.assertIn("no answer within", self.stage.error)
+        self.assertGreaterEqual(ENGINE.stats()["playback_failures"], 1)
+
+        late_header, late_sections = self._response(
+            old_rid, "sha256:late-timeout-answer", 9.0
+        )
+        bridge.post_incoming(
+            late_header, late_sections, self.session.session_id
+        )
+        engine_messages._handle_incoming()
+        self.assertEqual(
+            self.stage.applied_out_hash,
+            "sha256:before",
+            "a late answer applied after the playback timeout",
+        )
+
+        # Advancing after the timeout must send a fresh request, not reuse the
+        # timed-out rid, and the old answer must still be unable to settle it.
+        self.scene.frame_set(2)
+        self.stage.state = stack_mod.STATE_IDLE
+        self.stage.error = ""
+        self._answer_next_request("sha256:frame2-after-timeout", 4.0, delay=0.15)
+        self._run_frame_gate()
+        new_rid = self.stage.rid
+        self.assertNotEqual(new_rid, old_rid)
+        self.assertEqual(self.stage.applied_out_hash, "sha256:frame2-after-timeout")
+        bridge.post_incoming(
+            late_header, late_sections, self.session.session_id
+        )
+        engine_messages._handle_incoming()
+        self.assertEqual(
+            self.stage.applied_out_hash,
+            "sha256:frame2-after-timeout",
+            "the timed-out answer applied after the next frame settled",
+        )
+
+    def test_04_disconnect_is_bounded_and_fences_the_wait(self):
+        old_rid = self._send_request()
+        session = self.session
+
+        timer = threading.Timer(
+            0.15, bridge.session_close, args=(session.session_id,)
+        )
+        timer.daemon = True
+        timer.start()
+        started = time.monotonic()
+        try:
+            self._run_frame_gate()
+        finally:
+            timer.cancel()
+        elapsed = time.monotonic() - started
+
+        key = (self.record.stack_id, self.stage.key)
+        self.assertGreaterEqual(elapsed, 0.1)
+        self.assertLess(elapsed, 1.0, "the playback disconnect was not bounded")
+        self.assertFalse(ENGINE.is_pending(*key))
+        self.assertEqual(self.stage.rid, "", "the disconnected rid stayed current")
+        self.assertIn(
+            self.stage.state,
+            (stack_mod.STATE_DISCONNECTED, stack_mod.STATE_UNBOUND),
+        )
+        self.assertGreaterEqual(ENGINE.stats()["playback_failures"], 1)
+
+        late_header, late_sections = self._response(
+            old_rid, "sha256:late-disconnect-answer", 9.0
+        )
+        bridge.post_incoming(late_header, late_sections)
+        engine_messages._handle_incoming()
+        self.assertEqual(
+            self.stage.applied_out_hash,
+            "sha256:before",
+            "a late answer applied after the playback wait was disconnected",
+        )

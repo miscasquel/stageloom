@@ -11,7 +11,7 @@ import time
 
 import bpy
 
-from .. import bridge, prefs
+from .. import bridge, helpers, prefs
 from .. import stack as stack_mod
 from .lifecycle import (
     _all_stack_objects,
@@ -22,7 +22,7 @@ from .lifecycle import (
 from .messages import _handle_incoming, _handle_message, _report_message_failure
 from . import request as request_mod
 from .request import _clear_pull
-from .runtime import ENGINE
+from .runtime import ENGINE, RequestWait
 from .state import _set_state
 from .triggers import _edit_mode_objects, _flush_object
 
@@ -89,40 +89,31 @@ def _playback_deadline():
 
 
 def _client_token(stage_key=None):
-    """What identifies the client session a stage's wait belongs to.
-
-    A stage owned by a real connection session uses that session's identity
-    (plus any direct legacy ``bridge.state`` mutation tests still make). With
-    no real sessions this is the legacy global token.
-    """
-    state = bridge.state
-    if stage_key is not None:
-        owner = bridge.stage_owner(stage_key)
-        if owner is not None:
-            token = bridge.session_token(owner)
-            if token is not None:
-                return ("session", token, bridge.legacy_state_overrides())
-    return ("legacy", state.get("connected_at"), state.get("doc"), state.get("clients"))
+    """What identifies the client session a stage's wait belongs to."""
+    return bridge.stage_session_token(stage_key)
 
 
-def _superseded(record, stage, rid, token):
-    """Why the wait for ``rid`` no longer describes the current work, or None.
+def _superseded(record, stage, wait):
+    """Why the wait for ``wait`` no longer describes the current work, or None.
 
-    The pending map alone is not the signal: an unsolicited answer for another
-    frame can empty it. The awaited rid is. A reconnect/hello changes the
-    session and clears the wait; the playhead must move on with the last output
-    instead of reading an answer the new client was never asked for.
+    The explicit wait record names the exact request this caller adopted or
+    sent. The pending map is still the engine's source of truth for whether
+    that request is in flight; an unsolicited answer for another frame can
+    empty it, while the awaited rid, session and stage state make the wait
+    obsolete. A reconnect/hello changes the session and clears the wait; the
+    playhead must move on with the last output instead of reading an answer
+    the new client was never asked for.
     """
     if not bridge.stage_has_socket(stage.key):
         return "Grasshopper disconnected; keeping the last output"
-    if _client_token(stage.key) != token:
+    if _client_token(stage.key) != wait.token:
         return "the Grasshopper session changed; keeping the last output"
     row = ENGINE.peek_runtime(record.stack_id, stage.key)
     pending = row.pending if row is not None else {}
-    if not rid or stage.rid != rid:
+    if not wait.rid:
+        return "the request has no id"
+    if stage.rid != wait.rid or wait.rid not in pending:
         return "the request was superseded; keeping the last output"
-    if rid not in pending:
-        return "the request is no longer pending; keeping the last output"
     if stage.state != stack_mod.STATE_WAITING:
         return "the stage left waiting; keeping the last output"
     return None
@@ -167,34 +158,50 @@ def _is_answer(item, stage, rid):
     return header.get("type") in ("response", "error")
 
 
-def _pump_until_settled(record, stage, rid, deadline):
-    """Wait for the stage's answer to *this* request.
+def _pump_until_settled(record, stage, wait, deadline):
+    """Wait for the stage's answer to the explicit request *wait*.
 
-    Returns True when an answer for ``rid`` has been handled, False when the
-    frame cannot be made ready: timeout, protocol error, a disconnected client,
-    or a wait the scene has superseded. It deliberately does not use the pending
-    map as the completion signal: an unsolicited answer for another frame clears
-    it, and returning then made the gate ask a second time for the same frame.
+    ``wait`` is a :class:`RequestWait` record naming the rid, object frame and
+    client session this call is waiting on. A bare rid is still accepted for
+    callers from the old direct API; it is wrapped with the stage's current
+    client-session token before polling.
 
-    The awaited rid and the client session are re-checked after every dispatch.
-    A hello, reconnect, document replacement, a newer request or a stage that
-    left `waiting` makes this wait obsolete; returning keeps the last output and
-    lets the playhead move instead of blocking the main thread on an answer that
-    can no longer arrive.
+    Returns True when an answer for ``wait.rid`` has been handled, False when
+    the frame cannot be made ready: timeout, protocol error, a disconnected
+    client, or a wait the scene has superseded. It deliberately does not use
+    the pending map as the completion signal: an unsolicited answer for another
+    frame clears it, and returning then made the gate ask a second time for the
+    same frame.
+
+    The explicit wait's rid and client session are re-checked after every
+    dispatch. A hello, reconnect, document replacement, a newer request or a
+    stage that left `waiting` makes this wait obsolete; abandoning it fences
+    the late answer and keeps the last output while the playhead moves on.
     """
     started = time.monotonic()
-    token = _client_token(stage.key)
+    if not isinstance(wait, RequestWait):
+        row = ENGINE.peek_runtime(record.stack_id, stage.key)
+        frame = row.last_frame if row is not None else None
+        wait = RequestWait(wait, frame, _client_token(stage.key))
     while True:
-        reason = _superseded(record, stage, rid, token)
+        reason = _superseded(record, stage, wait)
         if reason:
+            request_mod._abandon_frame_wait(record, stage, wait)
+            if not bridge.stage_has_socket(stage.key):
+                ENGINE.set_state(
+                    stage,
+                    stack_mod.STATE_DISCONNECTED
+                    if stage.applied_out_hash
+                    else stack_mod.STATE_UNBOUND,
+                )
             _report(stage, reason)
             return False
         if deadline is None:
-            wait = 0.05
+            wait_seconds = 0.05
         else:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                ENGINE.forget(record.stack_id, stage.key)
+                request_mod._abandon_frame_wait(record, stage, wait)
                 _report(
                     stage,
                     "no answer within %.1f s; keeping the last output"
@@ -202,15 +209,16 @@ def _pump_until_settled(record, stage, rid, deadline):
                     error=True,
                 )
                 return False
-            wait = min(0.05, remaining)
+            wait_seconds = min(0.05, remaining)
         try:
-            item = bridge.INCOMING.get(timeout=wait)
+            item = bridge.INCOMING.get(timeout=wait_seconds)
         except queue.Empty:
             continue
-        answered = _is_answer(item, stage, rid)
+        answered = _is_answer(item, stage, wait.rid)
         failed = _dispatch(item)
         if answered:
             if failed is not None:
+                request_mod._abandon_frame_wait(record, stage, wait)
                 _report(
                     stage,
                     "the answer failed: %r; keeping the last output" % (failed,),
@@ -222,36 +230,43 @@ def _pump_until_settled(record, stage, rid, deadline):
 
 def _sync_stage(obj, record, stage, deadline):
     """Make one stage ready for the current playback frame."""
-    # A request left in flight before playback began belongs to the session
-    # before this frame. Its answer is dropped if it supersedes.
-    ENGINE.forget(record.stack_id, stage.key)
     while True:
-        outcome = request_mod._process_stage(obj, record, stage)
-        if outcome == "idle":
-            if not stage.has_stage_out:
-                # One-way stage: the pass delivered its prefix to Stage In and
-                # there is nothing to wait for. Never let it block playback.
+        token = _client_token(stage.key)
+        # Adopt an outstanding request only when it is the same session, frame
+        # and inputs request for this stage. Anything else is stale work: fence
+        # it before the normal pass asks for what the scene shows now.
+        wait = request_mod._outstanding_frame_wait(obj, record, stage, token)
+        if wait is None:
+            request_mod._discard_frame_pending(record, stage)
+            outcome = request_mod._process_stage(obj, record, stage)
+            if outcome == "idle":
+                if not stage.has_stage_out:
+                    # One-way stage: the pass delivered its prefix to Stage In and
+                    # there is nothing to wait for. Never let it block playback.
+                    _clear_report(stage)
+                    return True
+                if stage.state == stack_mod.STATE_DISCONNECTED:
+                    _report(stage, "Grasshopper disconnected; keeping the last output")
+                    return False
+                if stage.state == stack_mod.STATE_UNBOUND:
+                    _report(stage, "no Grasshopper document answered this stage")
+                    return False
+                # Disabled, frozen or already on screen: nothing to wait for.
                 _clear_report(stage)
                 return True
-            if stage.state == stack_mod.STATE_DISCONNECTED:
-                _report(stage, "Grasshopper disconnected; keeping the last output")
-                return False
-            if stage.state == stack_mod.STATE_UNBOUND:
-                _report(stage, "no Grasshopper document answered this stage")
-                return False
-            # Disabled, frozen or already on screen: nothing to wait for.
-            _clear_report(stage)
-            return True
-        if outcome == "busy":
-            _clear_report(stage)
-            return True
-        # "waiting": a request went out. Wait for *that* rid, not the pending
-        # map: a stale answer for another frame clears it too.
-        rid = stage.rid
-        if not rid:
-            _report(stage, "the request has no id", error=True)
-            return False
-        if not _pump_until_settled(record, stage, rid, deadline):
+            if outcome == "busy":
+                _clear_report(stage)
+                return True
+            # "waiting": a request went out. Wait for that explicit request,
+            # not the pending map: a stale answer for another frame clears it too.
+            wait = request_mod._pending_frame_wait(obj, record, stage, token)
+            if wait is None:
+                rid = stage.rid
+                if not rid:
+                    _report(stage, "the request has no id", error=True)
+                    return False
+                wait = request_mod.RequestWait(rid, helpers.frame_of(obj), token)
+        if not _pump_until_settled(record, stage, wait, deadline):
             # The wait can end because the stage left `waiting` with a visible
             # error (a protocol error for this request); report that too, so a
             # failed frame is not only a silent counter.
