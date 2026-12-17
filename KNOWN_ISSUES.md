@@ -24,10 +24,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ### Low
 
-- **C# `FLOAT_COLOR` colour space needs a decision.** Grasshopper colours are
-  written as direct 0–1 values. The native colour channel converts between sRGB
-  and Blender scene-linear, but generic `FLOAT_COLOR` values do not, and the
-  protocol does not specify which behaviour is intended.
 - **The active CORNER colour attribute is folded to per-vertex colours.** The
   last loop for each vertex wins. This is documented and tested; use a named
   generic attribute if per-corner variation is required.
@@ -92,6 +88,18 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The generic `FLOAT_COLOR` colour-space ambiguity formerly listed as Low issue is
+resolved in the working tree: generic §5.1 attributes carry raw typed numeric
+values with no implicit colour-space conversion (`FLOAT_COLOR` keeps Blender's
+raw `color` channels and Grasshopper's direct 0–1 `GH_Colour` mapping, so 0.5
+round-trips as 0.5), while the native `mesh.colors` / `pts.colors` channels
+remain explicitly sRGB u8 and keep their scene-linear conversion. See
+[docs/protocol.md](docs/protocol.md) §5.1,
+[ADR 0028](docs/decisions/0028-generic-attributes-carry-raw-numeric-values.md),
+`blender/tests/headless/test_attributes.py`,
+`grasshopper/tests/console/AttrTests.cs` and
+`grasshopper/tests/console/ComponentTests.cs`.
 
 The leading-zero definition namespace issue formerly listed as Low issue is
 fixed in the working tree: `idef.` definition and part indices now use one

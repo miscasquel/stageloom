@@ -34,6 +34,7 @@ namespace Stageloom.Tests.Console
             CheckMixedTypesKeepTheirTypes();
             CheckPrefixNamesStayDistinct();
             CheckEveryTypeRoundTrips();
+            CheckFloatColorStaysRaw();
             CheckLegacyRootKey();
             CheckLabelsMatchBlender();
             CheckDefinitionAttributes();
@@ -203,6 +204,45 @@ namespace Stageloom.Tests.Console
                 if (firstDiff != null) break;
             }
             Check("every type: section bytes survive", firstDiff == null, firstDiff ?? "");
+        }
+
+        /// <summary>Generic FLOAT_COLOR is raw f32 on the wire (protocol §5.1):
+        /// 0.5 stays 0.5 through Attach -> Collect and is never sRGB-encoded.</summary>
+        private static void CheckFloatColorStaysRaw()
+        {
+            var sections = new List<Section>();
+            var descriptors = new List<Dictionary<string, object>>();
+            AddAttribute(sections, descriptors, "mesh", "glow", "POINT", "FLOAT_COLOR",
+                Section.Floats("attr.0.values", new float[]
+                {
+                    0.5f, 0.25f, 0.75f, 0.5f,
+                    0.0f, 0.5f, 1.0f, 1.0f,
+                }));
+
+            var root = new ArchivableDictionary();
+            AttributeStore.Attach(root, "mesh", descriptors, sections);
+
+            string type, domain;
+            object values;
+            bool got = AttributeStore.TryGet(root, "glow", out type, out domain, out values);
+            double[] raw = values as double[];
+            Check("color space: FLOAT_COLOR stores raw 0-1 values",
+                got && type == "FLOAT_COLOR" && domain == "POINT"
+                && raw != null && raw.Length == 8
+                && raw[0] == 0.5 && raw[1] == 0.25 && raw[2] == 0.75,
+                got ? type + "/" + domain + "/" + ValuesName(values) : "missing");
+
+            var outSections = new List<Section>();
+            var outDescriptors = new List<Dictionary<string, object>>();
+            AttributeStore.Collect(root, "mesh", outSections, outDescriptors);
+            Section output = Find(outSections, "attr.0.values");
+            float[] back = output == null ? null : output.ToFloats();
+            Check("color space: FLOAT_COLOR collects raw 0.5 unchanged",
+                back != null && back.Length == 8
+                && back[0] == 0.5f && back[1] == 0.25f && back[2] == 0.75f
+                && back[3] == 0.5f && back[5] == 0.5f,
+                back == null ? "missing" : string.Join(",",
+                    Array.ConvertAll(back, v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))));
         }
 
         /// <summary>Geometry saved before the rebrand stores attributes under

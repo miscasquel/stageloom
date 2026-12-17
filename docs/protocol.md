@@ -270,6 +270,18 @@ attribute contributes one `attr.<i>.values` section plus one entry in the frame'
 - `components` is the values per element, `count` the elements. The section dtype
   follows from the type: `f32` for floats and compound types, `i32` for
   `INT`/`INT8`/`INT16_2D`/`INT32_2D`, `u8` for `BOOLEAN` (0/1) and `BYTE_COLOR`.
+- **Generic attributes carry raw typed numeric values.** No implicit colour-space
+  conversion is applied on either side. `FLOAT_COLOR` carries four raw `f32`
+  channels exactly as Blender's attribute `color` property stores them: a value
+  such as `0.5` stays `0.5` (it is not sRGB-encoded on read or decoded on
+  write). Grasshopper's `GH_Colour` maps directly to and from 0–1 channels
+  (`byte / 255` and `round(clamp(value, 0, 1) * 255)`) without a transfer curve;
+  `GH_Colour` is an 8-bit `System.Drawing.Color`, so its component round trip
+  quantises to bytes rather than changing colour space. `BYTE_COLOR` carries
+  raw `u8` values as Blender's `color_srgb` bytes, also with no transfer. Only
+  the native `mesh.colors` / `pts.colors` channels in §5 are explicitly
+  sRGB-encoded `u8` and convert between Blender scene-linear `FLOAT_COLOR`
+  values and sRGB.
 - STRING adds an `attr.<i>.offsets` section (u32 byte lengths, one per string);
   `attr.<i>.values` is the concatenated UTF-8 bytes.
 - The list is present only when its sections are: no geometry, no attributes.

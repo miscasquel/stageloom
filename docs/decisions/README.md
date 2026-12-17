@@ -31,3 +31,4 @@ Short records of decisions that shape the project. Format: context, decision, co
 | [0025](0025-solve-input-snapshots.md) | Solve batches read an immutable input snapshot | Accepted |
 | [0026](0026-topological-gate-and-bake-scope.md) | Topological gate order and bake-scoped failures | Accepted; amends 0009, 0014 and 0015 |
 | [0027](0027-atomic-response-apply.md) | Response application is atomic | Accepted |
+| [0028](0028-generic-attributes-carry-raw-numeric-values.md) | Generic attributes carry raw typed numeric values | Accepted |

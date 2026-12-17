@@ -129,7 +129,7 @@ namespace Stageloom
                         }
                         return target;
                     }
-                default: // FLOAT_COLOR
+                default: // FLOAT_COLOR: raw 0-1 channels, no sRGB transfer
                     {
                         var target = new double[values.Count * 4];
                         for (int i = 0; i < values.Count; i++)
@@ -198,6 +198,7 @@ namespace Stageloom
             return result;
         }
 
+        // Raw 0-1 channels map directly to the 8-bit Color; no sRGB transfer.
         private static Color ToColor(double r, double g, double b, double a)
         {
             return Color.FromArgb(Channel(a), Channel(r), Channel(g), Channel(b));

@@ -14,6 +14,8 @@ from .common import (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE, GeometryIOError,
 
 # Blender attribute type -> (foreach property, dtype). The dtype matters:
 # Blender refuses float buffers for ints; STRING is element-wise (no row).
+# Generic attributes carry raw numeric values (§5.1): FLOAT_COLOR uses the
+# raw ``color`` property unchanged (no sRGB transfer; that is native-only).
 _FOREACH = {
     "FLOAT": ("value", np.float32, np.float32),
     "INT": ("value", np.int32, np.int32),

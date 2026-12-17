@@ -81,6 +81,7 @@ namespace Stageloom.Tests.Console
 
             RunParamNonFiniteTests();
             RunEffectiveCapabilityTests();
+            RunAttributeColourTests();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -1182,6 +1183,37 @@ namespace Stageloom.Tests.Console
         {
             double tolerance = Math.Max(1e-5, Math.Abs(expected) * 1e-5);
             return Math.Abs(value - expected) <= tolerance;
+        }
+
+        /// <summary>GH_Colour channels are direct 0-1 values with no sRGB
+        /// transfer in either direction (protocol §5.1).</summary>
+        private static void RunAttributeColourTests()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("attribute colour space");
+
+            var values = new List<IGH_Goo>
+            {
+                new GH_Colour(System.Drawing.Color.FromArgb(255, 128, 64, 0)),
+            };
+            string type = AttributeValues.TypeOf(values);
+            double[] flat = AttributeValues.Flatten(type, values) as double[];
+            Check("attribute colour: GH_Colour flattens to direct 0-1 channels",
+                type == "FLOAT_COLOR" && flat != null && flat.Length == 4
+                && Math.Abs(flat[0] - 128.0 / 255.0) < 1e-12
+                && Math.Abs(flat[1] - 64.0 / 255.0) < 1e-12
+                && flat[2] == 0.0 && flat[3] == 1.0,
+                flat == null ? "null" : string.Join(",", Array.ConvertAll(flat,
+                    v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))));
+
+            List<IGH_Goo> back = AttributeValues.ToGoos(
+                new double[] { 0.5, 0.25, 0.75, 1.0 }, "FLOAT_COLOR");
+            GH_Colour colour = back.Count == 1 ? back[0] as GH_Colour : null;
+            Check("attribute colour: ToGoos maps raw channels to 8-bit Color directly",
+                colour != null
+                && colour.Value.R == 128 && colour.Value.G == 64
+                && colour.Value.B == 191 && colour.Value.A == 255,
+                colour == null ? "missing" : colour.Value.ToString());
         }
 
         // ------------------------------------------------------ param visibility

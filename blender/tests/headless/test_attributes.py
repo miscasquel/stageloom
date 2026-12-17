@@ -177,6 +177,48 @@ class AttributeIOTests(unittest.TestCase):
         ).astype(np.uint8).reshape(-1, 4)
         np.testing.assert_array_equal(back, wire)
 
+    def test_generic_float_color_stays_raw_while_native_converts_to_srgb(self):
+        """Generic FLOAT_COLOR is raw f32: 0.5 stays 0.5, never sRGB-encoded;
+        only the native mesh.colors channel applies the sRGB transfer."""
+        mesh = quad_mesh("float-color-space")
+        native = mesh.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+        native.data.foreach_set(
+            "color", np.full(len(mesh.vertices) * 4, 0.5, dtype=np.float32)
+        )
+        mesh.color_attributes.active_color = native
+        generic = mesh.attributes.new("glow", "FLOAT_COLOR", "POINT")
+        generic.data.foreach_set(
+            "color", np.full(len(mesh.vertices) * 4, 0.5, dtype=np.float32)
+        )
+        mesh.update()
+
+        sections, descriptors = geometry_io.mesh_attributes(mesh)
+        descriptor = next(d for d in descriptors if d["name"] == "glow")
+        self.assertEqual(descriptor["type"], "FLOAT_COLOR")
+        by_name = {name: values for name, _dtype, values in sections}
+        raw = by_name[descriptor["section"]]
+        np.testing.assert_array_equal(raw, np.full(16, 0.5, dtype=np.float32))
+        # 0.5 linear encodes to ~0.735 sRGB; the generic value must not.
+        self.assertNotAlmostEqual(float(raw[0]), 0.7353569, places=3)
+
+        # The native active FLOAT_COLOR still reads through the sRGB channel.
+        native_sections = geometry_io.mesh_to_sections(mesh)
+        native_colors = {
+            name: values for name, _dtype, values in native_sections
+        }["mesh.colors"]
+        self.assertEqual(int(native_colors[0, 0]), 188)
+        self.assertEqual(int(native_colors[0, 3]), 128)
+
+        # A generic wire value of 0.5 writes Blender's raw color unchanged.
+        target = quad_mesh("float-color-space-target")
+        notes = geometry_io.write_attributes(
+            target, [(descriptor, by_name[descriptor["section"]], None)]
+        )
+        self.assertEqual(notes, [])
+        written = np.empty(16, dtype=np.float32)
+        target.attributes["glow"].data.foreach_get("color", written)
+        np.testing.assert_array_equal(written, np.full(16, 0.5, dtype=np.float32))
+
     def test_native_channels_travel_once(self):
         """The active colour attribute and the crease attribute go through
         mesh.colors / the crease sections, never as generic attributes."""

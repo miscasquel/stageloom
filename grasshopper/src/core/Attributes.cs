@@ -14,6 +14,8 @@
 // Compound values are stored as flat arrays of their elements, so the dictionary
 // holds only array types it can serialize natively: double[], int[], bool[],
 // byte[] and string[]. `components` says how many entries make one element.
+// Generic attributes carry raw typed numeric values (protocol §5.1): FLOAT_COLOR
+// keeps its f32 channels unchanged, with no implicit sRGB transfer.
 //
 // The mechanism lives on the root ArchivableDictionary, not on GeometryBase:
 // that is the part worth testing, and it runs under the console suite without
