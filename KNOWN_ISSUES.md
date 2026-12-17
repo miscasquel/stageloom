@@ -1,9 +1,10 @@
 # Known issues
 
-**Status:** current working tree, 0.8.1 plus the post-release fixes.
-Confirmed against HEAD `18d22c2` on 2026-12-16; the loaded-duplicate,
-same-hash channel, partial-apply, zero-radius, and bind-error failures were also
-reproduced headlessly.
+**Status:** 0.8.1 plus the post-release fixes, verified 2026-12-17.
+The original audit was against HEAD `18d22c2` on 2026-12-16; every product
+issue in that list is fixed with regression coverage recorded below. Remaining
+entries are environment-only verification limits and a local build-artifact
+note, not open code defects.
 
 This file lists known defects, reliability limits, and explicit scope
 limitations. It is not the roadmap; planned work is in [docs/plan.md](docs/plan.md).
@@ -63,15 +64,18 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 
 ---
 
-## Tooling and test gaps
+## Environment-only verification notes
 
-- **Native Rhino geometry and instance checks skip under Wine.** The C# suites
-  print explicit `SKIP native ...` lines.
-- **C# and `.gha` reproducibility are local-only.** CI explicitly skips them and
-  makes no C# coverage claim.
-- **The current `dist/` zip does not match the documented v0.8.1 release hash.**
-  This is a working-tree rebuild after T12, not evidence that the published
-  GitHub asset is wrong. `dist/` is ignored by Git.
+These are environment or artifact limits, not open code fixes:
+
+- **Native Rhino geometry and instance checks skip under Wine.** The local C#
+  suites print explicit `SKIP native ...` lines; all managed/core suites run.
+- **C# and `.gha` reproducibility are local-only.** CI has no Wine/Rhino 8
+  managed assemblies, so those checks run from `scripts/test-gha` and
+  `scripts/test-reproducible-gha` on a prepared machine.
+- **`dist/` is a local build artifact.** It is ignored by Git; the current
+  `stageloom-0.8.1.zip` is rebuilt from this tree and is not the published
+  v0.8.1 release asset.
 
 ---
 
@@ -83,7 +87,7 @@ gate is a 5.3.0 + 5.2.0 matrix, matching the add-on's declared
 headless suite and extension round trip locally as well.
 
 The default test port isolation issue formerly listed under Tooling is fixed
-in the working tree: the headless runner and offline gate each pick a free
+in the current tree: the headless runner and offline gate each pick a free
 loopback port and export `STAGELOOM_TEST_PORT`; add-on preference registration
 applies that test-only port only to an unmodified production default, while
 saved non-default preferences, later preference changes and production (no
@@ -107,7 +111,7 @@ in `blender/tests/core/test_bench_baseline.py`, and
 and mutates samples consistently.
 
 The silent C# fixture-runner pass issue formerly listed under Tooling is fixed
-in the working tree: fixture directories missing `frame.bin` or `expect.json`
+in the current tree: fixture directories missing `frame.bin` or `expect.json`
 now report a counted failure and are included in the fixture total, and
 typed-accessor checks run before `Report()` so their failures count toward the
 exit code. `scripts/test-gha-fixtures` proves both negative paths against a
@@ -115,7 +119,7 @@ temporary fixture root without adding bad fixtures to `protocol/fixtures`. See
 `grasshopper/tests/console/Program.cs` and `scripts/test-gha`.
 
 The generic `FLOAT_COLOR` colour-space ambiguity formerly listed as Low issue is
-resolved in the working tree: generic §5.1 attributes carry raw typed numeric
+resolved in the current tree: generic §5.1 attributes carry raw typed numeric
 values with no implicit colour-space conversion (`FLOAT_COLOR` keeps Blender's
 raw `color` channels and Grasshopper's direct 0–1 `GH_Colour` mapping, so 0.5
 round-trips as 0.5), while the native `mesh.colors` / `pts.colors` channels
@@ -127,7 +131,7 @@ remain explicitly sRGB u8 and keep their scene-linear conversion. See
 `grasshopper/tests/console/ComponentTests.cs`.
 
 The leading-zero definition namespace issue formerly listed as Low issue is
-fixed in the working tree: `idef.` definition and part indices now use one
+fixed in the current tree: `idef.` definition and part indices now use one
 canonical decimal grammar (ASCII digits, no leading zero except `0`, signed
 32-bit range) across Blender's validation/apply parser and the hashing
 helpers. Non-canonical tokens such as `idef.00.*` or `idef.0.01.*` are rejected
@@ -140,7 +144,7 @@ planning instances and its hash order now matches. See
 `blender/tests/headless/test_semantic_validation.py`.
 
 The response-application atomicity issue formerly listed as Medium issue #14
-is fixed in the working tree: every response is fully planned and validated
+is fixed in the current tree: every response is fully planned and validated
 before any Blender data is touched, and the commit phase runs under a stage
 snapshot. A failing geometry, colour, crease, curve, point, attribute,
 definition, instance-row or node-group writer restores the previously visible
@@ -153,7 +157,7 @@ stays within its performance budget. See [docs/protocol.md](docs/protocol.md)
 `blender/tests/headless/test_apply_rollback.py`.
 
 The weaker Blender semantic validation issue formerly listed as Medium issue
-#13 is fixed in the working tree: one shared validator at the response/apply
+#13 is fixed in the current tree: one shared validator at the response/apply
 boundary checks every protocol geometry group's dtype, shape, count and
 completeness before any Blender mutation, rejects NumPy-coerced dtype
 mismatches, validates attribute descriptors strictly (components/count/section/
@@ -169,7 +173,7 @@ deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
 
 The cross-object Bake/playback ordering issue formerly listed as Medium issue
-#11 is fixed in the working tree: one topological stage order in
+#11 is fixed in the current tree: one topological stage order in
 `engine/dependencies.py` drives the per-frame gate across objects (upstream
 before downstream, modifier order within a stack), and a bake scopes its gate
 readiness and failures to the selected stage's dependency closure (upstream
@@ -183,7 +187,7 @@ failure still rolls back. See
 unrelated-failure and closure-failure cases.
 
 The Play Every Frame same-frame skip formerly listed as Medium issue #10 is
-fixed in the working tree: every delivered request records an explicit wait
+fixed in the current tree: every delivered request records an explicit wait
 identity (`rid`, object frame and client-session token) with its pending entry,
 and the playback gate adopts and awaits that request when it is the same
 session/frame/inputs request instead of forgetting it and treating the frame as
@@ -196,7 +200,7 @@ covers the same-frame wait, stale previous-frame supersession with a dropped
 late answer, and bounded timeout/disconnect fencing.
 
 The mid-solve input replacement issue formerly listed as Medium issue #4 is
-fixed in the working tree: `RequestScheduler` snapshots each requested key's
+fixed in the current tree: `RequestScheduler` snapshots each requested key's
 immutable solve input (`rid`, params and held frame) when a batch starts, and
 Stage In, Stage Out and Param read only that snapshot for the whole solve. A
 newer request updates the slot's accepted state and queues at most the next
@@ -208,7 +212,7 @@ batch. See [docs/protocol.md](docs/protocol.md) §4.3, §4.4 and §7 and
 [ADR 0025](docs/decisions/0025-solve-input-snapshots.md).
 
 The refused-ref stale-answer issue formerly listed as Medium issue #7 is fixed
-in the working tree: a request is validated before it replaces accepted state.
+in the current tree: a request is validated before it replaces accepted state.
 A refused `ref` keeps only the last accepted `rid`/params, invalidates the held
 geometry, drops pending/active solves and blocks Stage In/Out answers until a
 full request arrives, while preserving the `unknown_ref` reply so Blender
@@ -217,7 +221,7 @@ resends in full; the resend clears the invalidation and restores answers. See
 [ADR 0024](docs/decisions/0024-ref-refusal-invalidates-held-geometry.md).
 
 The disabled Stage Out advertisement formerly listed as Medium issue #5 is
-fixed in the working tree: Grasshopper derives `has_stage_in` and
+fixed in the current tree: Grasshopper derives `has_stage_in` and
 `has_stage_out` from enabled Stage In/Out components, republishes `hello` when
 **Enabled** changes, and Blender treats a disabled Stage Out as one-way (no
 wait and no apply) and a disabled Stage In as a generator. Old Grasshopper
@@ -257,14 +261,14 @@ radius channel. Blender still resets absent radii to `0.01` on receive for
 legacy peers. See [docs/protocol.md](docs/protocol.md) §5.
 
 The native point-cloud colour loss formerly listed as Medium issue #8 is fixed
-in the working tree: Grasshopper Stage Out now emits a point cloud's native
+in the current tree: Grasshopper Stage Out now emits a point cloud's native
 colours as `pts.colors` on base geometry and block definitions instead of
 flattening it to bare points, generic `pts` attributes still travel through
 `attr.*`, and the native colour is not duplicated as a generic attribute. See
 [docs/protocol.md](docs/protocol.md) §5.
 
 The large-float attribute memo issue formerly listed as Medium issue #16 is
-fixed in the working tree: generic `f32` attribute payloads now have one
+fixed in the current tree: generic `f32` attribute payloads now have one
 canonical wire representation at Blender's read boundary, before hashing and
 transmission. Finite normals round to nearest even with four low mantissa bits
 dropped (at most 2^-20 relative error), every NaN payload and sign becomes one
@@ -277,7 +281,7 @@ NaN-to-finite changes always move the hash and request id. Wire v2 and C# peers
 are unchanged.
 
 The same-hash channel repair issue formerly listed as Medium issue #9 is fixed
-in the working tree: a same-hash response reconciles the complete state it
+in the current tree: a same-hash response reconciles the complete state it
 owns from the same response plan the full apply writes — geometry helpers and
 definition parts, native colour, the crease channel, generic attributes, and
 instance row clouds with their `rotation`, `scale` and nested `child` channels.
@@ -297,7 +301,7 @@ and `SendFailureSessionTests` cover write failures with reads blocked or a
 healthy peer.
 
 The bind-failure reporting issue formerly listed as Medium issue #17 is fixed
-in the working tree: `GhServer` owns an explicit stopped/starting/listening/
+in the current tree: `GhServer` owns an explicit stopped/starting/listening/
 failed lifecycle state and a per-attempt generation under its lock. `start()`
 waits for the bound-acknowledgement event and returns True only once the server
 is listening, or False with the exact `cannot listen on <port>: ...` cause
@@ -309,7 +313,7 @@ newer server, and normal stops still report their stopped state.
 operator, and normal stop reporting.
 
 The transport memory-limit issue formerly listed as Medium issue #12 is fixed
-in the working tree: the Blender WebSocket server passes the protocol 512 MiB
+in the current tree: the Blender WebSocket server passes the protocol 512 MiB
 message cap to `websockets` `max_size` so oversized frames are rejected before
 payload buffering (closing with WebSocket 1009), while the codec retains the
 1 MiB header cap and its `too_large` refusal. The bridge incoming queue is
