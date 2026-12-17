@@ -97,6 +97,8 @@ async def main():
                     help="also answer with a polyline and points built from the mesh")
     ap.add_argument("--delay-ms", type=int, default=0,
                     help="wait this long before answering, to test waiting stages")
+    ap.add_argument("--connect-attempts", type=int, default=50,
+                    help="connection attempts before giving up (0.2 s apart)")
     ap.add_argument("--echo-after", type=int, default=0,
                     help="after this many responses, re-send the identical frame")
     ap.add_argument("--gh-edit-after", type=int, default=0,
@@ -131,7 +133,7 @@ async def main():
     # Blender is the server; the GH side connects, with retries, like the real
     # plugin does with its backoff.
     ws = None
-    for attempt in range(50):
+    for attempt in range(max(0, args.connect_attempts)):
         try:
             ws = await websockets.connect(endpoint, max_size=None)
             break
