@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Negative-path proof for the C# fixture runner.
+#
+#     scripts/test-gha-fixtures
+#
+# Runs StageloomCoreTests.exe against a temporary fixture root containing:
+#   - missing-frame: expect.json only (missing frame.bin)
+#   - missing-expect: frame.bin only (missing expect.json)
+#   - response-mixed: a valid ping frame, so the typed-accessor checks fail
+#     without any of the raw-byte checks failing first
+#
+# The temporary root carries a copy of protocol/number-corpus.json next to it
+# so only the fixture checks fail. The checked-in fixtures are never modified.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+source grasshopper/build/wine-env.sh
+
+OUT_DIR="$PWD/grasshopper/build/out"
+CORE="$OUT_DIR/StageloomCoreTests.exe"
+if [ ! -f "$CORE" ]; then
+  echo "test-gha-fixtures: missing $CORE; run grasshopper/build/build.sh first" >&2
+  exit 2
+fi
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/stageloom-gha-fixtures.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p \
+  "$TMP/fixtures/missing-frame" \
+  "$TMP/fixtures/missing-expect" \
+  "$TMP/fixtures/response-mixed"
+
+cp protocol/fixtures/ping/expect.json "$TMP/fixtures/missing-frame/expect.json"
+cp protocol/fixtures/ping/frame.bin "$TMP/fixtures/missing-expect/frame.bin"
+cp protocol/fixtures/ping/frame.bin "$TMP/fixtures/response-mixed/frame.bin"
+cp protocol/fixtures/ping/expect.json "$TMP/fixtures/response-mixed/expect.json"
+cp protocol/number-corpus.json "$TMP/number-corpus.json"
+
+LOG="$TMP/runner.log"
+set +e
+run_wine "$(win_path "$CORE")" "$(win_path "$TMP/fixtures")" >"$LOG" 2>&1
+CODE=$?
+set -e
+
+PASS=0
+FAIL=0
+
+check_code() {
+  local expected="$1" got="$2"
+  if [ "$got" -eq "$expected" ]; then
+    printf 'PASS runner exit %s\n' "$got"
+    PASS=$((PASS + 1))
+  else
+    printf 'FAIL runner exit: expected %s, got %s\n' "$expected" "$got"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+expect_text() {
+  local name="$1" text="$2"
+  if grep -Fq "$text" "$LOG"; then
+    printf 'PASS %s names %s\n' "$name" "$text"
+    PASS=$((PASS + 1))
+  else
+    printf 'FAIL %s: output does not contain %s\n' "$name" "$text"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+check_code 1 "$CODE"
+expect_text "missing frame" "FAIL missing-frame"
+expect_text "missing frame" "missing frame.bin"
+expect_text "missing expect" "FAIL missing-expect"
+expect_text "missing expect" "missing expect.json"
+expect_text "typed accessor" "FAIL response-mixed"
+expect_text "typed accessor" "typed access: mesh.verts is missing"
+expect_text "typed accessor" "typed access: crv.counts is missing"
+expect_text "fixture count" "RESULT: 4 check(s) FAILED across 3 fixtures"
+if grep -Fq "PASS response-mixed" "$LOG"; then
+  printf 'FAIL typed accessor: response-mixed passed before typed checks\n'
+  FAIL=$((FAIL + 1))
+else
+  printf 'PASS typed accessor does not report response-mixed PASS\n'
+  PASS=$((PASS + 1))
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+  echo "--- runner output ---"
+  cat "$LOG"
+fi
+
+printf '\ntest-gha-fixtures: %d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

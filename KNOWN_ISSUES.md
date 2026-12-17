@@ -65,9 +65,6 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 
 ## Tooling and test gaps
 
-- **The C# fixture runner can pass silently.** Fixture directories missing
-  `frame.bin` or `expect.json` are skipped, and typed-accessor failures are added
-  after `Report()` so they are never counted.
 - **Baseline validation is weaker than documented.** One-run baselines, missing
   ungated metrics, and inconsistent stored statistics are accepted.
 - **The default test port is not isolated.** Enabling the add-on starts the
@@ -93,6 +90,14 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 ---
 
 ## Fixed issues
+
+The silent C# fixture-runner pass issue formerly listed under Tooling is fixed
+in the working tree: fixture directories missing `frame.bin` or `expect.json`
+now report a counted failure and are included in the fixture total, and
+typed-accessor checks run before `Report()` so their failures count toward the
+exit code. `scripts/test-gha-fixtures` proves both negative paths against a
+temporary fixture root without adding bad fixtures to `protocol/fixtures`. See
+`grasshopper/tests/console/Program.cs` and `scripts/test-gha`.
 
 The generic `FLOAT_COLOR` colour-space ambiguity formerly listed as Low issue is
 resolved in the working tree: generic §5.1 attributes carry raw typed numeric

@@ -81,6 +81,10 @@ else
   fi
 fi
 
+# Prove the runner's negative paths: missing fixture files and typed-accessor
+# failures must count and fail the exit code.
+scripts/test-gha-fixtures
+
 # The deployed .gha is invisible to this suite, but a stale one is a live-session
 # hazard. Warn without failing: a mismatch is not a codec regression.
 if [ "$CODEC_ONLY" -eq 0 ]; then

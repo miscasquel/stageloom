@@ -44,11 +44,19 @@ namespace Stageloom.Tests.Console
             int ran = 0;
             foreach (string dir in names)
             {
+                string name = Path.GetFileName(dir);
                 string framePath = Path.Combine(dir, "frame.bin");
                 string expectPath = Path.Combine(dir, "expect.json");
-                if (!File.Exists(framePath) || !File.Exists(expectPath)) continue;
                 ran++;
-                CheckFixture(Path.GetFileName(dir), framePath, expectPath);
+                var missing = new List<string>();
+                if (!File.Exists(framePath)) missing.Add("missing frame.bin");
+                if (!File.Exists(expectPath)) missing.Add("missing expect.json");
+                if (missing.Count > 0)
+                {
+                    Report(name, missing);
+                    continue;
+                }
+                CheckFixture(name, framePath, expectPath);
             }
 
             CheckProtocolTables();
@@ -192,8 +200,6 @@ namespace Stageloom.Tests.Console
                     problems.Add("part attribute descriptor is wrong");
             }
 
-            Report(name, problems);
-
             // Exercise the typed accessors on a couple of fixtures, so a broken
             // conversion path cannot hide behind the raw-byte checks. Guarded:
             // the fixture is regenerated from time to time and a missing
@@ -223,6 +229,8 @@ namespace Stageloom.Tests.Console
                         problems.Add("typed access: crv.counts looks wrong");
                 }
             }
+
+            Report(name, problems);
         }
 
         /// <summary>The generated protocol vocabulary. This pins the values the
