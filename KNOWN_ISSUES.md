@@ -36,16 +36,6 @@ more than once for one Blender frame.
 slow stateful solve is running. Use **Play Every Frame** where frame correctness
 matters.
 
-#### 6. A send-side failure may leave the link falsely connected
-
-If a socket write fails while reads remain blocked, that frame is dropped and
-response delivery stops, but the connection is not torn down and the sender
-thread keeps running. The UI can show connected while no responses are
-delivered.
-
-**Workaround:** if a stage stalls while the link looks connected, stop and start
-the server/link, or restart the Rhino/Grasshopper connection.
-
 #### 7. A refused `ref` keeps the old frame answerable
 
 When Grasshopper cannot serve a `ref`, it keeps the old frame and records the
@@ -267,6 +257,17 @@ instance row clouds with their `rotation`, `scale` and nested `child` channels.
 Missing or structurally stale channels trigger a repair apply; an intact
 answer still skips the apply and only ensures the node group is current. See
 [docs/protocol.md](docs/protocol.md) §6.4.
+
+The send-side failure issue formerly listed as Medium issue #6 is fixed in the
+working tree: a failed socket write is terminal for that connection, not a
+dropped frame. Grasshopper's `MiniWsClient` closes the socket on a write
+failure, `LinkConnection` exits its sender and lets the blocked receive loop
+wake, and the owning worker runs the normal teardown, clears the connected
+state and reconnects with backoff. On Blender, a failed `ws.send` closes only
+that socket and lets the `_on_connect` handler's normal cleanup release its
+session; other sessions and the listener stay up. `MiniWsTests`, `LinkTests`
+and `SendFailureSessionTests` cover write failures with reads blocked or a
+healthy peer.
 
 The bind-failure reporting issue formerly listed as Medium issue #17 is fixed
 in the working tree: `GhServer` owns an explicit stopped/starting/listening/

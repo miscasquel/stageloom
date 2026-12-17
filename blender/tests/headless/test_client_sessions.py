@@ -426,6 +426,148 @@ class DistinctStageRoutingTests(unittest.TestCase):
         )
 
 
+class SendFailureSessionTests(unittest.TestCase):
+    """A failed server-side write closes only that socket and its session."""
+
+    @classmethod
+    def setUpClass(cls):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.preferences.addon_enable(module="stageloom")
+        cls.enterClassContext(isolate_data_root("stageloom-sessions-send-failure-"))
+        cls.port = free_port()
+        import stageloom.blender.engine as engine_mod
+
+        cls.engine = engine_mod
+        cls.engine.start_server(cls.port)
+        wait_server(cls.port)
+        cls.obj_a, cls.stage_a = new_stage("SendFailA")
+        cls.obj_b, cls.stage_b = new_stage("SendFailB")
+        cls.client_a = RawClient(
+            cls.port,
+            "a-send.gh",
+            [{"key": cls.stage_a.key, "enabled": True}],
+            caps=[],
+        )
+        assert cls.client_a.connected.wait(5.0), "client A never connected"
+        cls.client_b = RawClient(
+            cls.port,
+            "b-send.gh",
+            [{"key": cls.stage_b.key, "enabled": True}],
+            caps=[],
+        )
+        assert cls.client_b.connected.wait(5.0), "client B never connected"
+        if not pump(
+            seconds=15.0,
+            until=lambda: cls.stage_a.state == "ok"
+            and cls.stage_b.state == "ok"
+            and bool(cls.stage_a.applied_out_hash)
+            and bool(cls.stage_b.applied_out_hash)
+            and len(cls.client_a.snapshot()[1]) >= 1
+            and len(cls.client_b.snapshot()[1]) >= 1,
+        ):
+            raise AssertionError("send-failure fixture stages never settled")
+        cls.replacement = None
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client_a.stop()
+        cls.client_b.stop()
+        if cls.replacement is not None:
+            cls.replacement.stop()
+        bpy.ops.preferences.addon_disable(module="stageloom")
+
+    def test_01_failed_send_closes_socket_and_session_only(self):
+        sid_a = bridge.stage_owner(self.stage_a.key)
+        self.assertIsNotNone(sid_a)
+        with server.SERVER._lock:
+            ws_a = server.SERVER._sockets.get(sid_a)
+        self.assertIsNotNone(ws_a)
+        owner_b = bridge.stage_owner(self.stage_b.key)
+        self.assertIsNotNone(owner_b)
+        b_requests_before = len(self.client_b.snapshot()[1])
+
+        attempts = []
+
+        async def failing_send(frame):
+            attempts.append(frame)
+            raise OSError("simulated write failure")
+
+        # Keep the real socket and its _on_connect reader healthy/blocked;
+        # only the server's next write on this session fails.
+        ws_a.send = failing_send
+        self.engine.request_again(self.obj_a, self.stage_a)
+        self.assertTrue(
+            pump(seconds=10.0, until=lambda: bool(attempts)),
+            "the failing write was never attempted",
+        )
+        self.assertTrue(
+            self.client_a.closed.wait(5.0),
+            "the failed session's socket was not closed",
+        )
+        self.assertTrue(
+            wait_for(
+                lambda: bridge.state["clients"] == 1
+                and bridge.stage_owner(self.stage_a.key) is None
+            ),
+            "the failed session did not close cleanly (clients=%r owner=%r)"
+            % (bridge.state["clients"], bridge.stage_owner(self.stage_a.key)),
+        )
+        self.assertFalse(bridge.session_is_open(sid_a))
+        self.assertIsNone(bridge.stage_owner(self.stage_a.key))
+        with server.SERVER._lock:
+            self.assertNotIn(sid_a, server.SERVER._sockets)
+            self.assertNotIn(ws_a, server.SERVER._clients)
+            self.assertEqual(len(server.SERVER._clients), 1)
+        self.assertTrue(server.SERVER.running)
+        self.assertEqual(server.SERVER.port, self.port)
+        self.assertTrue(
+            pump(
+                seconds=5.0,
+                until=lambda: self.stage_a.state == "disconnected",
+            ),
+            "the failed session's stage did not become disconnected (state=%s)"
+            % self.stage_a.state,
+        )
+
+        # The other live session is untouched and still gets answers.
+        self.assertEqual(bridge.stage_owner(self.stage_b.key), owner_b)
+        self.assertTrue(bridge.state["connected"])
+        self.assertTrue(bridge.session_is_open(owner_b))
+        self.assertEqual(bridge.state["doc"], "b-send.gh")
+        self.engine.request_again(self.obj_b, self.stage_b)
+        self.assertTrue(
+            pump(
+                seconds=10.0,
+                until=lambda: len(self.client_b.snapshot()[1])
+                > b_requests_before
+                and self.stage_b.state == "ok",
+            ),
+            "the healthy session stopped receiving requests after the failure",
+        )
+
+    def test_02_reconnect_can_claim_after_send_failure(self):
+        replacement = RawClient(
+            self.port,
+            "a-replacement.gh",
+            [{"key": self.stage_a.key, "enabled": True}],
+            caps=[],
+        )
+        type(self).replacement = replacement
+        self.assertTrue(replacement.connected.wait(5.0))
+        self.assertTrue(
+            pump(
+                seconds=15.0,
+                until=lambda: self.stage_a.state == "ok"
+                and len(replacement.snapshot()[1]) >= 1,
+            ),
+            "the replacement session could not claim the failed stage "
+            "(state=%s owner=%r)"
+            % (self.stage_a.state, bridge.stage_owner(self.stage_a.key)),
+        )
+        self.assertIn("a-replacement.gh", bridge.state["doc"])
+        self.assertIn("b-send.gh", bridge.state["doc"])
+
+
 class DuplicateStageRefusalTests(unittest.TestCase):
     """A second session claiming an owned key is refused; owner survives."""
 

@@ -31,6 +31,9 @@ version bump.
   `ping`/`pong` in v2 (the message types are reserved, §4.5). A dropped socket
   shows as `disconnected`; the stage keeps its last good output until the client
   reconnects with `hello` (protocol §8.8).
+- A socket write failure is terminal for that connection, not a dropped frame:
+  both sides close the failed socket, let the blocked reader exit, and run
+  normal session teardown. GH then retries with backoff (§7).
 
 ## 3. Frame
 
@@ -553,3 +556,7 @@ frame without it.
   and GH republishes `hello` when **Enabled** changes. Absent fields still keep
   the saved mode; an older presence-only sender still sends `true` for a
   disabled Stage Out and keeps the old two-way path ([ADR 0023](decisions/0023-effective-stage-capabilities.md)).
+- 2026-12-17: no wire change. A socket write failure is terminal for that
+  connection: both sides close the failed socket and run normal session
+  teardown instead of dropping the frame and keeping the link marked connected;
+  GH reconnects with backoff (§2, §7).

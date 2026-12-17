@@ -31,6 +31,10 @@ STOP_JOIN_TIMEOUT = 1.0
 # loopback-local, so a healthy start settles in milliseconds; the cap keeps a
 # wedged loop from freezing the Start operator or add-on registration.
 STARTUP_TIMEOUT = 2.0
+# A failed send closes only that connection. Bound its close handshake so one
+# unresponsive peer cannot stall sends for the other sessions; on timeout the
+# transport is aborted so the receive handler exits and runs its normal cleanup.
+SEND_FAILURE_CLOSE_TIMEOUT = 2.0
 
 
 def _load_websockets():
@@ -49,14 +53,16 @@ websockets, serve, IMPORT_ERROR = _load_websockets()
 
 async def _refuse(ws, code, message, stage=None):
     """Answer an unusable frame with a protocol `error` frame (§4.6). Never
-    raises into the read loop: a peer that cannot be told can only be dropped."""
+    raises into the read loop; returns False when the peer cannot be told and
+    the caller should drop the connection."""
     header = {"type": "error", "code": code, "message": message}
     if stage is not None:
         header["stage"] = stage
     try:
         await ws.send(codec.encode_frame(header))
+        return True
     except Exception:
-        pass
+        return False
 
 
 _STATE_STOPPED = "stopped"
@@ -437,8 +443,11 @@ class GhServer(object):
             self._fail(gen, "cannot listen on %s: %s" % (port, exc))
 
     async def _sender(self, gen, send_queue):
+        failed_sessions = set()
         while True:
             sid, stage_key, frame = await send_queue.get()
+            if sid in failed_sessions:
+                continue
             with self._lock:
                 if self._generation != gen or self._state != _STATE_LISTENING:
                     return
@@ -449,8 +458,38 @@ class GhServer(object):
                 continue
             try:
                 await ws.send(frame)
-            except Exception:
-                pass
+            except Exception as exc:
+                # A failed write is terminal for this connection, not a frame
+                # to drop. Close only this socket; its _on_connect handler owns
+                # the normal session cleanup and disconnected-state publication.
+                failed_sessions.add(sid)
+                prefs.log(
+                    "[stageloom] send failed for session %r: %r" % (sid, exc),
+                    flush=True,
+                )
+                await self._close_failed_socket(gen, sid, ws)
+
+    async def _close_failed_socket(self, gen, sid, ws):
+        """Close one failed socket without touching a newer worker/session.
+
+        The connection handler remains the single owner of teardown: closing
+        the socket ends its receive loop and its ``finally`` removes the client,
+        closes the bridge session and reports the disconnected state.
+        """
+        with self._lock:
+            if self._generation != gen or self._sockets.get(sid) is not ws:
+                return
+        try:
+            await asyncio.wait_for(
+                ws.close(), timeout=SEND_FAILURE_CLOSE_TIMEOUT
+            )
+        except Exception:
+            transport = getattr(ws, "transport", None)
+            if transport is not None:
+                try:
+                    transport.abort()
+                except Exception:
+                    pass
 
     async def _on_connect(self, gen, ws):
         with self._lock:
@@ -473,8 +512,8 @@ class GhServer(object):
                     # silence: a wrong version additionally ends the connection
                     # (returning from this handler closes it). The codec carries
                     # the code on the exception; never infer it from text.
-                    await _refuse(ws, exc.code, str(exc))
-                    if exc.code == "proto_mismatch":
+                    answered = await _refuse(ws, exc.code, str(exc))
+                    if exc.code == "proto_mismatch" or not answered:
                         break
                     continue
                 if header.get("type") == "hello":
@@ -490,9 +529,12 @@ class GhServer(object):
                                 "second connection" % (conflict,),
                                 flush=True,
                             )
-                            await _refuse(
+                            if not await _refuse(
                                 ws, "duplicate_stage", message, stage=conflict
-                            )
+                            ):
+                                # The peer cannot be told; returning drops the
+                                # socket through the normal handler cleanup.
+                                break
                         try:
                             await ws.close()
                         except Exception:

@@ -33,6 +33,7 @@ namespace Stageloom.Tests.Console
             FragmentationTests();
             ControlTests();
             ViolationTests();
+            WriteFailureTests();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -510,6 +511,54 @@ namespace Stageloom.Tests.Console
                 server.SendFrame(0x9, true, 0, true, 1, new byte[] { 1 });
                 Check("masked server ping rejected", client.ReceiveBinary() == null, "");
                 Check("masked ping closes with 1002", ReadsCloseCode(server, 1002), "");
+            }
+        }
+
+        private static void WriteFailureTests()
+        {
+            using (var server = new FakeServer())
+            using (MiniWsClient client = Connected(server))
+            {
+                if (client == null) return;
+                MiniWsTestFaults.FailWrites(client);
+
+                var finished = new ManualResetEvent(false);
+                byte[] received = null;
+                Exception receiveError = null;
+                var reader = new Thread(delegate()
+                {
+                    try { received = client.ReceiveBinary(); }
+                    catch (Exception ex) { receiveError = ex; }
+                    finally { finished.Set(); }
+                });
+                reader.IsBackground = true;
+                reader.Start();
+                Check("the reader blocks on the healthy peer before the write fails",
+                    !finished.WaitOne(150), "reader returned before the failing write");
+
+                Exception sendError = null;
+                try { client.SendBinary(new byte[] { 1, 2, 3 }); }
+                catch (Exception ex) { sendError = ex; }
+                Check("a failed write reports an IOException to the sender",
+                    sendError is IOException,
+                    sendError == null ? "(none)"
+                        : sendError.GetType().Name + ": " + sendError.Message);
+
+                bool joined = reader.Join(2000);
+                Check("a failed write closes the socket and unblocks the reader",
+                    joined && finished.WaitOne(0) && receiveError == null && received == null,
+                    "joined=" + joined + " finished=" + finished.WaitOne(0)
+                    + " received=" + (received == null ? "(null)" : received.Length.ToString())
+                    + " error=" + (receiveError == null ? "(none)"
+                        : receiveError.GetType().Name + ": " + receiveError.Message));
+
+                Exception secondError = null;
+                try { client.SendBinary(new byte[] { 4 }); }
+                catch (Exception ex) { secondError = ex; }
+                Check("the aborted client rejects later sends",
+                    secondError is IOException,
+                    secondError == null ? "(none)"
+                        : secondError.GetType().Name + ": " + secondError.Message);
             }
         }
 

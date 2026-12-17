@@ -41,7 +41,10 @@ namespace Stageloom
         private readonly string _path;
         private readonly int _handshakeTimeoutMs;
         private TcpClient _tcp;
-        private NetworkStream _stream;
+        // Stream, not NetworkStream: every wire operation is a Stream call,
+        // and the transport tests inject a failing-write wrapper to prove a
+        // write failure unblocks a receive still on the real socket.
+        private Stream _stream;
         // Serialises frame writes: SendFrame is called by the sender thread
         // (responses) and by the socket thread (pongs and close echoes).
         private readonly object _writeLock = new object();
@@ -190,7 +193,19 @@ namespace Stageloom
             lock (_writeLock)
             {
                 if (_closed) throw new IOException("websocket is closed");
-                WriteAll(frame);
+                try
+                {
+                    WriteAll(frame);
+                }
+                catch (Exception)
+                {
+                    // A failed write leaves the connection unusable. Close the
+                    // socket here, not only when the owner eventually tears the
+                    // connection down, so a receive blocked in Read unblocks
+                    // and the connection loop observes the terminal state.
+                    Abort();
+                    throw;
+                }
             }
         }
 
@@ -439,7 +454,7 @@ namespace Stageloom
                 }
                 catch (Exception)
                 {
-                    _closed = true;
+                    Abort();
                     return false;
                 }
             }
@@ -591,14 +606,28 @@ namespace Stageloom
             return _stream.ReadByte();
         }
 
+        /// <summary>Closes the transport immediately and marks the connection
+        /// terminal. Safe from any thread and without the write lock so a failed
+        /// sender or Stop can unblock a receive blocked in Read. The RNG is left
+        /// for Dispose.</summary>
+        internal void Abort()
+        {
+            _closed = true;
+            CloseTransport();
+        }
+
+        private void CloseTransport()
+        {
+            try { if (_stream != null) _stream.Dispose(); } catch (Exception) { }
+            try { if (_tcp != null) _tcp.Close(); } catch (Exception) { }
+        }
+
         public void Dispose()
         {
             // Do not take _writeLock here: Stop runs on the UI thread and a
             // sender may be blocked inside WriteAll. Closing the stream aborts
             // that write and unblocks the receive thread.
-            _closed = true;
-            try { if (_stream != null) _stream.Dispose(); } catch (Exception) { }
-            try { if (_tcp != null) _tcp.Close(); } catch (Exception) { }
+            Abort();
             lock (_randomLock)
             {
                 if (!_disposed)

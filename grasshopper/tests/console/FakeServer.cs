@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -293,6 +294,90 @@ namespace Stageloom.Tests.Console
             try { if (_stream != null) _stream.Dispose(); } catch { }
             try { if (_client != null) _client.Close(); } catch { }
             try { _listener.Stop(); } catch { }
+        }
+    }
+
+    /// <summary>Test seam for the transport and link suites: replaces a
+    /// connected client's stream with a wrapper whose writes fail while its
+    /// reads stay blocked on the real, healthy socket.</summary>
+    internal static class MiniWsTestFaults
+    {
+        internal static void FailWrites(MiniWsClient client)
+        {
+            FieldInfo field = typeof(MiniWsClient).GetField("_stream",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            Stream stream = field == null ? null : field.GetValue(client) as Stream;
+            if (field == null || stream == null)
+                throw new InvalidOperationException("MiniWsClient._stream is unavailable");
+            field.SetValue(client, new FailingWriteStream(stream));
+        }
+    }
+
+    /// <summary>A NetworkStream delegate whose Write/Flush throw IOException.
+    /// Reads still block on the underlying socket until the client closes it,
+    /// so a test can prove a write failure unblocks the receive side.</summary>
+    internal sealed class FailingWriteStream : Stream
+    {
+        private readonly Stream _inner;
+
+        internal FailingWriteStream(Stream inner)
+        {
+            if (inner == null) throw new ArgumentNullException("inner");
+            _inner = inner;
+        }
+
+        public override bool CanRead { get { return _inner.CanRead; } }
+        public override bool CanSeek { get { return false; } }
+        public override bool CanWrite { get { return true; } }
+        public override long Length { get { throw new NotSupportedException(); } }
+        public override long Position
+        {
+            get { throw new NotSupportedException(); }
+            set { throw new NotSupportedException(); }
+        }
+
+        public override void Flush()
+        {
+            throw new IOException("simulated write failure");
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            return _inner.Read(buffer, offset, count);
+        }
+
+        public override int ReadByte()
+        {
+            return _inner.ReadByte();
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void SetLength(long value)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            throw new IOException("simulated write failure");
+        }
+
+        public override void WriteByte(byte value)
+        {
+            throw new IOException("simulated write failure");
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { _inner.Dispose(); } catch (Exception) { }
+            }
+            base.Dispose(disposing);
         }
     }
 }

@@ -265,6 +265,8 @@ namespace Stageloom
             while (worker.Running)
             {
                 MiniWsClient client = null;
+                bool opened = false;
+                bool failed = false;
                 try
                 {
                     client = new MiniWsClient(Endpoint);
@@ -284,6 +286,7 @@ namespace Stageloom
                         // that carried the frame, not about the document.
                         StageRegistry.MarkAllSentLocked("", "");
                     }
+                    opened = true;
                     backoffMs = 500;
                     LinkNotes.Add("connected to " + Endpoint);
                     // Publish from this thread: waiting for the next solve would
@@ -301,19 +304,23 @@ namespace Stageloom
                     }
                     finally
                     {
-                        // Always stop the sender with the connection.
+                        // Always stop the sender with the connection. Abort the
+                        // socket first so a sender blocked in a write cannot
+                        // outlive a receive loop that already ended.
                         stopSend.Set();
+                        client.Abort();
                         sender.Join(500);
                     }
-                    LinkNotes.Add("connection closed; retrying");
                 }
                 catch (Exception ex)
                 {
+                    failed = true;
                     LinkNotes.Add("connect failed: " + ErrorText.FirstLine(ex));
                 }
                 finally
                 {
                     if (client != null) client.Dispose();
+                    bool current = false;
                     lock (LinkSync.State)
                     {
                         // Only the current worker may tear down the shared
@@ -321,12 +328,17 @@ namespace Stageloom
                         // clear the next connection's outbox or capabilities.
                         if (LinkWorker.IsCurrentLocked(worker))
                         {
+                            current = true;
                             _connected = false;
                             if (object.ReferenceEquals(_client, client)) _client = null;
                             ProtocolHandler.ResetPeerCapsLocked();
                             LinkOutbox.ClearLocked();
                         }
                     }
+                    // Report only after the owner cleared the connected state,
+                    // and never for a worker a newer connection replaced.
+                    if (opened && !failed && current)
+                        LinkNotes.Add("connection closed; retrying");
                 }
                 int slept = 0;
                 while (worker.Running && slept < backoffMs)
@@ -375,7 +387,7 @@ namespace Stageloom
                     int fired = WaitHandle.WaitAny(handles, 250);
                     if (fired == 1) return;
                     if (!LinkWorker.IsCurrent(worker)) return;
-                    if (fired == 0) SendFrames(client, worker);
+                    if (fired == 0 && !SendFrames(client, worker)) return;
                     if (!LinkWorker.IsCurrent(worker)) return;
                     RequestScheduler.RetryStaleSolves(worker);
                     // Re-publish on a slow heartbeat: a component added while
@@ -394,7 +406,12 @@ namespace Stageloom
             }
         }
 
-        private static void SendFrames(MiniWsClient client, LinkWorker worker)
+        /// <summary>Sends queued frames until the outbox drains. Returns false
+        /// when a send failed or this worker is stale: a failed write is
+        /// terminal for this connection, so the sender exits and the aborted
+        /// socket wakes the owning connection loop for normal teardown and
+        /// reconnect.</summary>
+        private static bool SendFrames(MiniWsClient client, LinkWorker worker)
         {
             while (true)
             {
@@ -403,7 +420,7 @@ namespace Stageloom
                 {
                     // A stale sender must not take a frame out of the outbox
                     // the current worker owns.
-                    if (!LinkWorker.IsCurrentLocked(worker)) return;
+                    if (!LinkWorker.IsCurrentLocked(worker)) return false;
                     if (!LinkOutbox.TryDequeueLocked(out frame)) break;
                 }
                 try
@@ -412,10 +429,15 @@ namespace Stageloom
                 }
                 catch (Exception ex)
                 {
-                    LinkNotes.Add("send failed: " + ErrorText.FirstLine(ex));
-                    return;
+                    if (LinkWorker.IsCurrent(worker))
+                        LinkNotes.Add("send failed: " + ErrorText.FirstLine(ex));
+                    // Only this worker's own client is aborted; a stale sender
+                    // can never touch a newer worker's socket or shared state.
+                    client.Abort();
+                    return false;
                 }
             }
+            return true;
         }
     }
 }

@@ -414,6 +414,7 @@ namespace Stageloom.Tests.Console
             }
 
             RunSenderLifecycle();
+            RunSendFailure();
             RunReconfigure();
             RunUnitsSnapshot();
             RunStopDuringHandshake();
@@ -873,6 +874,97 @@ namespace Stageloom.Tests.Console
             {
                 _failures++;
                 System.Console.WriteLine("FAIL sender lifecycle: " + ex);
+            }
+            finally
+            {
+                GhLink.Stop();
+                server.Dispose();
+            }
+        }
+
+        /// <summary>A write failure on the sender must tear this connection
+        /// down, not just drop one frame: the blocked reader unblocks, the
+        /// sender exits, the link reports disconnected, and the normal backoff
+        /// reconnect starts a fresh connection with one sender.</summary>
+        private static void RunSendFailure()
+        {
+            System.Console.WriteLine("link send failure");
+            Notes.Clear();
+            var server = new FakeServer();
+            try
+            {
+                GhLink.Configure("127.0.0.1", server.Port, false);
+                GhLink.Start();
+                server.Accept();
+                ReadUntil(server, "hello");
+                Check("one sender before the write failure",
+                    WaitFor(delegate { return GhLink.ActiveSenders == 1; }),
+                    "senders=" + GhLink.ActiveSenders);
+
+                MiniWsClient client = null;
+                lock (LinkSync.State)
+                {
+                    FieldInfo field = typeof(LinkConnection).GetField("_client",
+                        BindingFlags.NonPublic | BindingFlags.Static);
+                    client = field == null ? null : field.GetValue(null) as MiniWsClient;
+                }
+                Check("the connected client is available for the write fault",
+                    client != null, "client missing");
+                if (client == null) return;
+                MiniWsTestFaults.FailWrites(client);
+
+                GhLink.Enqueue(Frame(Header("request", "send-failure", "sha256:r1"),
+                    MeshSections()));
+                Check("a write failure is noted on the link",
+                    WaitFor(delegate
+                    {
+                        CollectNotes();
+                        return HasNote("send failed");
+                    }),
+                    string.Join(" | ", Notes));
+                Check("a write failure clears the connected state",
+                    WaitFor(delegate { return !GhLink.Connected; }),
+                    "connected=" + GhLink.Connected);
+                Check("a write failure stops the sender thread",
+                    WaitFor(delegate { return GhLink.ActiveSenders == 0; }),
+                    "senders=" + GhLink.ActiveSenders);
+                Check("a write failure closes the failed socket",
+                    server.DrainClosed(2000), "");
+
+                // The normal backoff retry is now waiting in Connect for the
+                // server's handshake. Accept it on a background thread so a
+                // regression fails the check instead of hanging the suite.
+                var acceptDone = new ManualResetEvent(false);
+                Exception acceptError = null;
+                var acceptThread = new Thread(delegate()
+                {
+                    try { server.Accept(); }
+                    catch (Exception ex) { acceptError = ex; }
+                    finally { acceptDone.Set(); }
+                });
+                acceptThread.IsBackground = true;
+                acceptThread.Start();
+                bool accepted = acceptDone.WaitOne(5000);
+                Check("the link reconnects after the write failure",
+                    accepted,
+                    "error=" + (acceptError == null ? "(none)" : acceptError.Message));
+                if (!accepted) return;
+
+                ReadUntil(server, "hello");
+                Check("the reconnected link is connected with one sender",
+                    WaitFor(delegate { return GhLink.Connected && GhLink.Running; })
+                    && WaitFor(delegate { return GhLink.ActiveSenders == 1; }),
+                    "connected=" + GhLink.Connected + " running=" + GhLink.Running
+                    + " senders=" + GhLink.ActiveSenders);
+                CollectNotes();
+                Check("the reconnect reports closure and the new link",
+                    HasNote("connection closed; retrying") && HasNote("connected to"),
+                    string.Join(" | ", Notes));
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL send failure: " + ex);
             }
             finally
             {
