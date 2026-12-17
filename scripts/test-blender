@@ -16,13 +16,14 @@ else
   echo "test-blender: timeout(1) not found; relying on the per-test watchdog" >&2
 fi
 
+SANDBOX="$PWD/scripts/blender-sandbox"
 run_blender() {
   # Bash 3.2 (macOS) treats an empty "${TIMEOUT[@]}" as an unbound variable
   # under `set -u`, so the scalar flag chooses the expansion.
   if [ "$HAVE_TIMEOUT" -eq 1 ]; then
-    "${TIMEOUT[@]}" blender "$@"
+    "${TIMEOUT[@]}" "$SANDBOX" "$@"
   else
-    blender "$@"
+    "$SANDBOX" "$@"
   fi
 }
 

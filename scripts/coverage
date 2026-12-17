@@ -137,13 +137,13 @@ run_engine() {
     STAGELOOM_COVERAGE_DATA="$data" \
     STAGELOOM_REPO="$PWD" \
       timeout --signal=TERM --kill-after=30 "$cap" \
-      "$blender" -b --factory-startup --online-mode --python-exit-code 1 \
+      STAGELOOM_BLENDER="$blender" scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
       --python scripts/coverage-blender.py >"$log" 2>&1
   else
     STAGELOOM_COVERAGE_PATH="$target" \
     STAGELOOM_COVERAGE_DATA="$data" \
     STAGELOOM_REPO="$PWD" \
-      "$blender" -b --factory-startup --online-mode --python-exit-code 1 \
+      STAGELOOM_BLENDER="$blender" scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
       --python scripts/coverage-blender.py >"$log" 2>&1
   fi
   code=$?

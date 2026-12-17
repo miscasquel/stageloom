@@ -44,12 +44,12 @@ LOG="$(mktemp)"
 set +e
 if command -v timeout >/dev/null 2>&1; then
   timeout --signal=TERM --kill-after=60 "$CAP" \
-    blender -b --factory-startup --online-mode --python-exit-code 1 \
+    scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
     --python benchmarks/soak.py -- "$@" >"$LOG" 2>&1
   CODE=$?
 else
   echo "soak: timeout(1) not found; the runner's --duration guard is the only backstop" >&2
-  blender -b --factory-startup --online-mode --python-exit-code 1 \
+  scripts/blender-sandbox -b --factory-startup --online-mode --python-exit-code 1 \
     --python benchmarks/soak.py -- "$@" >"$LOG" 2>&1
   CODE=$?
 fi

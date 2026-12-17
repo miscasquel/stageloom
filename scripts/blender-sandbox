@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Run Blender against disposable user config/scripts/extensions directories.
+#
+#     scripts/blender-sandbox [blender args...]
+#
+# Automated tests, benchmarks and one-off probes must use this wrapper (or an
+# explicitly isolated BLENDER_USER_CONFIG) instead of bare `blender`: even a
+# script that calls save_userpref() or read_factory_settings() then writes only
+# into the temp sandbox, never ~/.config/blender or ~/.local/share/blender.
+#
+# Set BLENDER_SANDBOX_DIR to reuse one sandbox across several invocations (for
+# example a saved-preference round trip); otherwise a fresh directory is
+# removed when Blender exits. STAGELOOM_BLENDER picks the Blender executable
+# (for example a downloaded compatibility build).
+set -euo pipefail
+
+BLENDER_BIN="${STAGELOOM_BLENDER:-blender}"
+if [ -n "${BLENDER_SANDBOX_DIR:-}" ]; then
+  SANDBOX="$BLENDER_SANDBOX_DIR"
+  OWN=0
+else
+  SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/blender-sandbox.XXXXXX")"
+  OWN=1
+fi
+
+cleanup() {
+  if [ "$OWN" -eq 1 ] && [ -n "${SANDBOX:-}" ]; then
+    rm -rf "$SANDBOX"
+  fi
+}
+trap cleanup EXIT
+
+mkdir -p "$SANDBOX/config" "$SANDBOX/scripts" "$SANDBOX/extensions"
+export BLENDER_USER_CONFIG="$SANDBOX/config"
+export BLENDER_USER_SCRIPTS="$SANDBOX/scripts"
+export BLENDER_USER_EXTENSIONS="$SANDBOX/extensions"
+
+set +e
+"$BLENDER_BIN" "$@"
+CODE=$?
+set -e
+exit "$CODE"
