@@ -352,31 +352,231 @@ class AttributeEngineTests(unittest.TestCase):
 
     def test_04_float_noise_is_not_a_prefix_change(self):
         """Blender evaluates modifier-generated attribute data with last-bit
-        float variation. Two reads that differ only that much are the same
-        prefix; anything more is a real edit."""
+        float variation. Canonicalising the f32 attribute payload at the read
+        boundary makes that noise the same wire bytes; anything more is a real
+        edit."""
+        from stageloom.blender.geometry_io import attributes as geometry_attributes
         from stageloom.core import attributes as attr_mod
 
         vertices = np.array((0.0, 0.0, 0.0), dtype=np.float32).reshape(-1, 3)
         descriptors = [attr_mod.descriptor("mesh", "load", "POINT", "FLOAT", 2, 0)]
-        a = [("mesh.verts", "f32", vertices), ("attr.0.values", "f32", np.array((0.25, 0.5), dtype=np.float32))]
 
-        # Last-bit variation on one attribute value: the same prefix.
-        noisy = [
-            ("mesh.verts", "f32", vertices),
-            ("attr.0.values", "f32", np.array((0.25, 0.50000006), dtype=np.float32)),
-        ]
-        self.assertTrue(engine_request._same_prefix(a, descriptors, [], noisy, descriptors, []))
+        def read(values):
+            canonical = geometry_attributes._canonical_f32(
+                np.array(values, dtype=np.float32)
+            )
+            return [
+                ("mesh.verts", "f32", vertices),
+                ("attr.0.values", "f32", canonical),
+            ]
+
+        a = read((0.25, 0.5))
+
+        # Last-bit variation on one attribute value: the same canonical prefix.
+        noisy = read((0.25, 0.50000006))
+        self.assertEqual(
+            engine_request._sections_hash(a, descriptors),
+            engine_request._sections_hash(noisy, descriptors),
+        )
 
         # A user-sized edit: a real change.
-        edited = [
-            ("mesh.verts", "f32", vertices),
-            ("attr.0.values", "f32", np.array((0.25, 0.5001), dtype=np.float32)),
-        ]
-        self.assertFalse(engine_request._same_prefix(a, descriptors, [], edited, descriptors, []))
+        edited = read((0.25, 0.5001))
+        self.assertNotEqual(
+            engine_request._sections_hash(a, descriptors),
+            engine_request._sections_hash(edited, descriptors),
+        )
 
-        # Positions are never toleranced.
+        # Positions are never canonicalised or toleranced.
         moved = [
             ("mesh.verts", "f32", np.array((0.0, 0.0, 1e-6), dtype=np.float32).reshape(-1, 3)),
-            ("attr.0.values", "f32", np.array((0.25, 0.5), dtype=np.float32)),
+            ("attr.0.values", "f32", a[1][2]),
         ]
-        self.assertFalse(engine_request._same_prefix(a, descriptors, [], moved, descriptors, []))
+        self.assertNotEqual(
+            engine_request._sections_hash(a, descriptors),
+            engine_request._sections_hash(moved, descriptors),
+        )
+
+
+class AttributeCanonicalizationTests(unittest.TestCase):
+    """Generic f32 attributes have one canonical wire form at the read boundary."""
+
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def test_01_large_magnitude_change_is_not_missed(self):
+        mesh = quad_mesh("large-attr")
+        attr = mesh.attributes.new("load", "FLOAT", "POINT")
+        old = np.float32(1.0e10)
+        changed = np.float32(1.0e10 + 5.0e4)
+        self.assertNotEqual(
+            int(np.array([old], dtype=np.float32).view(np.uint32)[0]),
+            int(np.array([changed], dtype=np.float32).view(np.uint32)[0]),
+        )
+        # The old rtol=1e-5 comparison accepted this delta as close enough.
+        self.assertLess(abs(float(changed) - float(old)), 1.0e-5 * float(old))
+
+        attr.data.foreach_set("value", np.full(4, old, dtype=np.float32))
+        mesh.update()
+        before, descriptors = geometry_io.mesh_attributes(mesh)
+        before_hash = engine_request._sections_hash(before, descriptors)
+
+        attr.data.foreach_set("value", np.full(4, changed, dtype=np.float32))
+        mesh.update()
+        after, after_descriptors = geometry_io.mesh_attributes(mesh)
+        self.assertEqual(descriptors, after_descriptors)
+        self.assertNotEqual(
+            engine_request._sections_hash(after, after_descriptors), before_hash
+        )
+
+    def test_02_nan_payloads_canonicalise_and_finite_changes_move_the_hash(self):
+        from stageloom.blender.geometry_io import attributes as geometry_attributes
+        from stageloom.core import attributes as attr_mod
+
+        payloads = np.array(
+            [0x7FC00000, 0x7FC00001, 0x7F800001, 0xFFC00001], dtype=np.uint32
+        )
+        canonical = geometry_attributes._canonical_f32(payloads.view(np.float32))
+        np.testing.assert_array_equal(
+            canonical.view(np.uint32),
+            np.full(len(payloads), 0x7FC00000, dtype=np.uint32),
+        )
+
+        # Different NaN payloads/signs are one canonical wire value.
+        one = [attr_mod.descriptor("mesh", "v", "POINT", "FLOAT", 1, 0)]
+        first_nan = [("attr.0.values", "f32", canonical[:1])]
+        second_nan = [("attr.0.values", "f32", canonical[1:2])]
+        self.assertEqual(
+            engine_request._sections_hash(first_nan, one),
+            engine_request._sections_hash(second_nan, one),
+        )
+
+        # NaN <-> finite is a real change in either direction.
+        finite = geometry_attributes._canonical_f32(
+            np.array([1.0], dtype=np.float32)
+        )
+        finite_section = [("attr.0.values", "f32", finite)]
+        self.assertNotEqual(
+            engine_request._sections_hash(first_nan, one),
+            engine_request._sections_hash(finite_section, one),
+        )
+
+        # The same canonicalisation runs on the real mesh attribute read path.
+        mesh = quad_mesh("nan-attr")
+        attr = mesh.attributes.new("v", "FLOAT", "POINT")
+        attr.data.foreach_set(
+            "value",
+            np.array(
+                [0x7FC00001, 0xFFC00001, 0x7F800001, 0x3F800000], dtype=np.uint32
+            ).view(np.float32),
+        )
+        mesh.update()
+        sections, descriptors = geometry_io.mesh_attributes(mesh)
+        descriptor = next(d for d in descriptors if d["name"] == "v")
+        values = next(
+            values
+            for name, _dtype, values in sections
+            if name == descriptor["section"]
+        )
+        np.testing.assert_array_equal(
+            values.view(np.uint32)[:3],
+            np.full(3, 0x7FC00000, dtype=np.uint32),
+        )
+        before_hash = engine_request._sections_hash(sections, descriptors)
+
+        attr.data[3].value = 2.0
+        mesh.update()
+        after, after_descriptors = geometry_io.mesh_attributes(mesh)
+        self.assertNotEqual(
+            engine_request._sections_hash(after, after_descriptors), before_hash
+        )
+
+    def test_03_last_bit_noise_is_stable_and_normal_values_stay_precise(self):
+        from stageloom.blender.geometry_io import attributes as geometry_attributes
+        from stageloom.core import codec
+
+        mesh = quad_mesh("noise-attr")
+        attr = mesh.attributes.new("uv", "FLOAT2", "POINT")
+        base = np.array(
+            [0.25, 0.5, 1.25, 2.5, -0.75, 0.125, 0.0, 1.0], dtype=np.float32
+        )
+        attr.data.foreach_set("vector", base)
+        mesh.update()
+        before, descriptors = geometry_io.mesh_attributes(mesh)
+        before_hash = engine_request._sections_hash(before, descriptors)
+
+        noisy = base.copy()
+        noisy[1] = np.nextafter(noisy[1], np.float32(np.inf))
+        noisy[2] = np.nextafter(noisy[2], np.float32(-np.inf))
+        noisy[4] = np.nextafter(noisy[4], np.float32(np.inf))
+        noisy[7] = np.nextafter(noisy[7], np.float32(-np.inf))
+        attr.data.foreach_set("vector", noisy)
+        mesh.update()
+        after, after_descriptors = geometry_io.mesh_attributes(mesh)
+        self.assertEqual(descriptors, after_descriptors)
+        self.assertEqual(
+            engine_request._sections_hash(after, after_descriptors), before_hash
+        )
+        before_attr = next(
+            values for name, _dtype, values in before if name == "attr.0.values"
+        )
+        after_attr = next(
+            values for name, _dtype, values in after if name == "attr.0.values"
+        )
+        self.assertEqual(
+            codec.section_bytes("attr.0.values", "f32", before_attr),
+            codec.section_bytes("attr.0.values", "f32", after_attr),
+        )
+
+        # Normal values lose at most 2^-20 relative precision.
+        probe = np.array([0.1, 1.234567, -3.1415927, 1.0e10], dtype=np.float32)
+        canonical = geometry_attributes._canonical_f32(probe)
+        error = np.abs(
+            canonical.astype(np.float64) - probe.astype(np.float64)
+        ) / np.abs(probe.astype(np.float64))
+        self.assertLessEqual(float(error.max()), 1.0 / (2.0 ** 20) + 1e-15)
+        np.testing.assert_array_equal(
+            geometry_attributes._canonical_f32(
+                np.array([0.25, 0.5], dtype=np.float32)
+            ),
+            np.array([0.25, 0.5], dtype=np.float32),
+        )
+
+    def test_04_hash_matches_the_transmitted_section_bytes(self):
+        from stageloom.core import codec, hashing
+
+        mesh = quad_mesh("wire-hash")
+        attr = mesh.attributes.new("v", "FLOAT", "POINT")
+        attr.data.foreach_set(
+            "value",
+            np.array([0.1, 1.0e10, 0.50000006, np.nan], dtype=np.float32),
+        )
+        mesh.update()
+        sections, descriptors = geometry_io.mesh_attributes(mesh)
+        geom_hash = engine_request._sections_hash(sections, descriptors)
+        frame = codec.encode_frame(
+            {
+                "type": "request",
+                "stage": "test",
+                "geom": {"mode": "full", "hash": geom_hash},
+                "attributes": descriptors,
+            },
+            sections,
+        )
+        header_len = int.from_bytes(frame[:4], "little")
+        header = json.loads(frame[4 : 4 + header_len].decode("utf-8"))
+        body = frame[4 + header_len :]
+        transmitted = {}
+        offset = 0
+        for entry in header.get("sections", []):
+            size = entry["bytes"]
+            transmitted[entry["name"]] = body[offset : offset + size]
+            offset += size
+        self.assertEqual(offset, len(body))
+
+        raw = dict(transmitted)
+        raw["attr.descriptors"] = codec.canonical_json(descriptors).encode("utf-8")
+        self.assertEqual(hashing.geometry_hash(raw), geom_hash)
+        for name, dtype, values in sections:
+            self.assertEqual(
+                transmitted[name], codec.section_bytes(name, dtype, values)
+            )

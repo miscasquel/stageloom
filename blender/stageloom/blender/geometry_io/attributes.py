@@ -30,13 +30,74 @@ _FOREACH = {
 }
 
 
+# Generic f32 attribute payloads are canonicalised at the Blender read boundary
+# so Blender's last-bit evaluation noise maps to identical wire bytes before
+# both hashing and sending. Four low mantissa bits are rounded away (round to
+# nearest, ties to even): the observed Bevel UV noise is one ULP, this gives an
+# 8x margin over it, and the worst-case relative error is at most 2^-20
+# (~9.5e-7) while keeping a 20-bit significand. Positions, radii, curves,
+# instances, creases and non-f32 attributes stay exact.
+_F32_CANON_DROP_BITS = 4
+_F32_CANON_MASK = np.uint32(~((1 << _F32_CANON_DROP_BITS) - 1) & 0xFFFFFFFF)
+_F32_CANON_HALF_MINUS_ONE = np.uint32((1 << (_F32_CANON_DROP_BITS - 1)) - 1)
+_F32_CANON_NAN = np.uint32(0x7FC00000)
+_F32_CANON_MAX_FINITE = np.uint32(0x7F7FFFF0)
+_F32_CANON_SIGN = np.uint32(0x80000000)
+_F32_CANON_ABS = np.uint32(0x7FFFFFFF)
+_F32_CANON_INF = np.uint32(0x7F800000)
+_F32_CANON_MIN_NORMAL = np.uint32(0x00800000)
+_F32_CANON_U32_ONE = np.uint32(1)
+
+
+def _canonical_f32(values, copy=True):
+    """Canonical wire representation of one generic f32 attribute payload.
+
+    Every NaN (any sign or payload) becomes one quiet NaN bit pattern, and
+    finite normal values round to the nearest multiple of 16 ULPs with ties to
+    even. Infinities, signed zero and subnormals are left untouched. ``copy``
+    may be false when the caller owns a fresh buffer.
+
+    The input may be a list or any-shape numpy array; the result is a
+    contiguous float32 array. Exact byte equality is therefore the same thing
+    as canonical value equality: hashing and transmitting agree, and any real
+    change that survives canonicalisation moves the bytes, hash and memo.
+    """
+    arr = np.ascontiguousarray(values, dtype=np.float32)
+    if copy:
+        arr = arr.copy()
+    if arr.size == 0:
+        return arr
+    bits = arr.view(np.uint32)
+    abs_bits = bits & _F32_CANON_ABS
+
+    nan = abs_bits > _F32_CANON_INF
+    if nan.any():
+        bits[nan] = _F32_CANON_NAN
+
+    # Round normal (non-zero, non-subnormal, finite) magnitudes to the grid.
+    normal = (abs_bits >= _F32_CANON_MIN_NORMAL) & (abs_bits < _F32_CANON_INF)
+    if normal.any():
+        rounded = bits[normal]
+        lsb = (rounded >> np.uint32(_F32_CANON_DROP_BITS)) & _F32_CANON_U32_ONE
+        rounded = rounded + (_F32_CANON_HALF_MINUS_ONE + lsb)
+        rounded = rounded & _F32_CANON_MASK
+        overflow = (rounded & _F32_CANON_ABS) == _F32_CANON_INF
+        if overflow.any():
+            sign = rounded[overflow] & _F32_CANON_SIGN
+            rounded[overflow] = sign | _F32_CANON_MAX_FINITE
+        bits[normal] = rounded
+    return arr
+
+
 def _attribute_values(attr):
-    """One attribute's values in wire form.
+    """One attribute's values in canonical wire form.
 
     Non-STRING attributes come back as a flat numpy array in the wire dtype
     (u8 for BOOLEAN/BYTE_COLOR, i32 for INT8, f32 otherwise); STRING comes back
     as a list of byte strings. Keeping this in one place lets the mesh and curve
-    readers reindex values without duplicating the Blender type handling.
+    readers reindex values without duplicating the Blender type handling, and
+    puts f32 canonicalisation on the single read boundary used by both hashing
+    and transmission.
     """
     type_name = attr.data_type
     if type_name == "STRING":
@@ -54,6 +115,8 @@ def _attribute_values(attr):
         return buf.astype(np.uint8)
     if type_name == "INT8":
         return buf.astype(np.int32)
+    if attr_mod.wire_dtype(type_name) == "f32":
+        return _canonical_f32(buf, copy=False)
     return np.ascontiguousarray(buf)
 
 

@@ -139,15 +139,6 @@ definitions removed earlier in the apply are not restored.
 response fails mid-apply, Push/Pull or reopen the file to restore a consistent
 state.
 
-#### 16. Large float attribute changes can be missed by the prefix memo
-
-Generic `f32` attribute sections are compared with a relative tolerance. At
-large magnitudes, a real change can compare equal to the previous value and no
-new request is sent. NaN-to-NaN also compares equal.
-
-**Workaround:** Push the stage, change another input, or keep large-valued
-animated attributes away from tiny relative deltas.
-
 #### 17. Bind failures are reported as a normal stop
 
 When the configured port is already in use, the specific "cannot listen" error
@@ -274,3 +265,16 @@ colours as `pts.colors` on base geometry and block definitions instead of
 flattening it to bare points, generic `pts` attributes still travel through
 `attr.*`, and the native colour is not duplicated as a generic attribute. See
 [docs/protocol.md](docs/protocol.md) §5.
+
+The large-float attribute memo issue formerly listed as Medium issue #16 is
+fixed in the working tree: generic `f32` attribute payloads now have one
+canonical wire representation at Blender's read boundary, before hashing and
+transmission. Finite normals round to nearest even with four low mantissa bits
+dropped (at most 2^-20 relative error), every NaN payload and sign becomes one
+canonical quiet NaN, and infinities, subnormals, signed zero and all
+non-attribute f32 payloads stay exact. The prefix memo compares the canonical
+geometry hash, attribute descriptors and definitions exactly, with no float
+tolerance and no substitution of old memo bytes: Blender's last-bit evaluation
+noise maps to identical bytes and stays quiet, while large-magnitude edits and
+NaN-to-finite changes always move the hash and request id. Wire v2 and C# peers
+are unchanged.

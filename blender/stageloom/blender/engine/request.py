@@ -5,10 +5,9 @@ import sys
 import time
 
 import bpy
-import numpy as np
 
 from ...core import CAP_BLOCKS_2
-from ...core import attributes as attributes_mod, codec, hashing
+from ...core import codec, hashing
 from .. import (
     bridge,
     geometry_io,
@@ -538,31 +537,19 @@ def _prefix_sections(obj, record, stage):
         )
         ENGINE.stats()["prefix_clones"] += 1
 
-    # Blender evaluates modifier-generated attribute data (a Bevel's UVs, for
-    # example) with last-bit float variation between evaluations. Hashing that
-    # verbatim makes an idle scene look changed, so the engine re-requests and
-    # re-applies forever. When the new read differs from the memoized one only in
-    # attribute floats within a tolerance, the memo wins: the stored sections,
-    # hash and revision are kept, and nothing is sent. Any user-sized edit is far
-    # above the tolerance and takes the normal path.
+    # Generic f32 attribute payloads are canonicalised at the read boundary
+    # (geometry_io.attributes), so Blender's last-bit evaluation noise produces
+    # identical bytes before hashing and sending. Compare the canonical hash and
+    # descriptors exactly: no tolerance, no substitution of old memo bytes. A
+    # real change that survives canonicalisation moves the hash and sends.
+    geom_hash = _sections_hash(sections, attributes, definitions)
     if (
         memo is not None
-        and _same_prefix(
-            memo["sections"], memo["attributes"], memo["definitions"],
-            sections, attributes, definitions,
-        )
+        and geom_hash == memo["geom_hash"]
+        and attributes == memo["attributes"]
+        and definitions == memo["definitions"]
     ):
         ENGINE.stats()["prefix_memo_hits"] += 1
-        sections = memo["sections"]
-        attributes = memo["attributes"]
-        definitions = memo["definitions"]
-        notes = memo.get("notes") or []
-        geom_hash = memo["geom_hash"]
-        memo["revision"] = revision
-        _set_input_warnings(stage, notes)
-        return sections, geom_hash, attributes, definitions
-
-    geom_hash = _sections_hash(sections, attributes, definitions)
     ENGINE.prefix_memo[memo_key] = {
         "revision": revision,
         "blocks_2": blocks_2,
@@ -574,48 +561,6 @@ def _prefix_sections(obj, record, stage):
     }
     _set_input_warnings(stage, notes)
     return sections, geom_hash, attributes, definitions
-
-
-def _same_prefix(old_sections, old_attributes, old_definitions,
-                 new_sections, new_attributes, new_definitions):
-    """Whether two prefix reads are the same geometry.
-
-    Exact, except that f32 attribute payloads may differ within float noise
-    (``rtol=1e-5``, which is ~80× the last-bit variation Blender shows). The
-    descriptors, the definition table and every non-attribute section must match
-    exactly: positions, topology, colors and creases are authored data, and an
-    edit to any of them is a real change.
-    """
-    if old_attributes != new_attributes or old_definitions != new_definitions:
-        return False
-    old_by = {name: (dtype, values) for name, dtype, values in old_sections}
-    new_by = {name: (dtype, values) for name, dtype, values in new_sections}
-    if set(old_by) != set(new_by):
-        return False
-    floating = {
-        descriptor["section"]
-        for descriptor in new_attributes
-        if attributes_mod.wire_dtype(descriptor.get("type") or "FLOAT") == "f32"
-    }
-    for name, (dtype, values) in new_by.items():
-        old_dtype, old_values = old_by[name]
-        if dtype != old_dtype:
-            return False
-        if name in floating:
-            if not _close_enough(old_values, values):
-                return False
-        elif codec.section_bytes(name, dtype, values) != codec.section_bytes(name, dtype, old_values):
-            return False
-    return True
-
-
-def _close_enough(old_values, new_values):
-    """Element-wise float comparison with the tolerance attribute noise needs."""
-    old = np.asarray(old_values, dtype=np.float32).reshape(-1)
-    new = np.asarray(new_values, dtype=np.float32).reshape(-1)
-    if old.shape != new.shape:
-        return False
-    return bool(np.allclose(old, new, rtol=1e-5, atol=1e-9, equal_nan=True))
 
 
 def _build_prefix_batch(obj, record, stage=None):
