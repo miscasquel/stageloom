@@ -44,16 +44,17 @@ namespace Stageloom
             public string ParamId;
             public Dictionary<string, object> Declaration;
             public bool Enabled;
-            public long Sequence;
         }
 
         private static readonly List<Claim> Claims = new List<Claim>();
-        private static long _claimSequence = 0;  // under State
 
+        // The published view holds effective capabilities: a Stage In/Out
+        // counts only while its component's Enabled input is true. Disabled
+        // components still keep the key listed, so a later Enabled flip is
+        // republished as a hello instead of silently disappearing.
         private static Dictionary<string, bool> StageEnabled = new Dictionary<string, bool>();
         private static HashSet<string> StageHasIn = new HashSet<string>();
         private static HashSet<string> StageHasOut = new HashSet<string>();
-        private static HashSet<string> StageOutEnabled = new HashSet<string>();
         private static Dictionary<string, List<Dictionary<string, object>>> StageParams =
             new Dictionary<string, List<Dictionary<string, object>>>();
         private static HashSet<string> RemovedKeys = new HashSet<string>();
@@ -240,7 +241,6 @@ namespace Stageloom
                 claim.ParamId = null;
                 claim.Declaration = null;
                 claim.Enabled = enabled;
-                claim.Sequence = ++_claimSequence;
                 RebuildPublicationLocked();
             }
         }
@@ -431,7 +431,7 @@ namespace Stageloom
         internal static bool StageAnswersLocked(string key)
         {
             if (string.IsNullOrEmpty(key) || Conflicts.ContainsKey(key)) return false;
-            return StageHasOut.Contains(key) && StageOutEnabled.Contains(key);
+            return StageHasOut.Contains(key);
         }
 
         internal static bool StageAnswers(string key)
@@ -581,7 +581,6 @@ namespace Stageloom
             var enabled = new Dictionary<string, bool>();
             var hasIn = new HashSet<string>();
             var hasOut = new HashSet<string>();
-            var hasEnabledOut = new HashSet<string>();
             var parameters = new Dictionary<string, List<Dictionary<string, object>>>();
 
             foreach (KeyValuePair<string, List<Claim>> pair in keyClaims)
@@ -635,8 +634,8 @@ namespace Stageloom
                 }
 
                 owners[key] = owner;
-                bool stageEnabled = true;
-                long newest = long.MinValue;
+                bool enabledIn = false;
+                bool enabledOut = false;
                 bool stageCount = false;
                 var paramList = new List<Dictionary<string, object>>();
                 foreach (Claim claim in claims)
@@ -647,19 +646,21 @@ namespace Stageloom
                         continue;
                     }
                     stageCount = true;
-                    if (claim.Sequence >= newest)
+                    if (claim.Role == ClaimRole.Input)
                     {
-                        newest = claim.Sequence;
-                        stageEnabled = claim.Enabled;
+                        if (claim.Enabled) enabledIn = true;
                     }
-                    if (claim.Role == ClaimRole.Input) hasIn.Add(key);
                     else if (claim.Role == ClaimRole.Output)
                     {
-                        hasOut.Add(key);
-                        if (claim.Enabled) hasEnabledOut.Add(key);
+                        if (claim.Enabled) enabledOut = true;
                     }
                 }
-                if (stageCount) enabled[key] = stageEnabled;
+                if (enabledIn) hasIn.Add(key);
+                if (enabledOut) hasOut.Add(key);
+                // A key stays listed while a component claims it, even when
+                // both halves are disabled; its effective fields then say
+                // generator/one-way and `enabled` is false.
+                if (stageCount) enabled[key] = enabledIn || enabledOut;
                 if (paramList.Count > 0) parameters[key] = paramList;
             }
 
@@ -689,7 +690,6 @@ namespace Stageloom
             StageEnabled = enabled;
             StageHasIn = hasIn;
             StageHasOut = hasOut;
-            StageOutEnabled = hasEnabledOut;
             StageParams = parameters;
             KeyOwners = owners;
             Conflicts = conflicts;
@@ -833,13 +833,11 @@ namespace Stageloom
                 Slots.Clear();
                 Documents.Clear();
                 Claims.Clear();
-                _claimSequence = 0;
                 KeyOwners.Clear();
                 Conflicts.Clear();
                 StageEnabled.Clear();
                 StageHasIn.Clear();
                 StageHasOut.Clear();
-                StageOutEnabled.Clear();
                 RemovedKeys.Clear();
                 StageParams.Clear();
             }

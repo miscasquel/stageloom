@@ -164,12 +164,14 @@ def _on_client_hello(header, session_id=None):
     about it, so the next pass must ask even when its request id and frame have
     not moved.
 
-    A stage entry may also publish `has_stage_in` and `has_stage_out`. False
-    `has_stage_in` turns the stage into a generator (no Stage In, so no prefix).
-    False `has_stage_out` makes it one-way: the prefix is still delivered to its
-    Stage In, but nothing answers, so the stage must not wait or apply. Absent
-    fields mean an older client whose claims are unknown, and the saved modes
-    stay.
+    A stage entry may also publish effective `has_stage_in` and `has_stage_out`,
+    derived by Grasshopper from enabled Stage In/Out components. False
+    `has_stage_in` turns the stage into a generator (no enabled Stage In, so no
+    prefix). False `has_stage_out` makes it one-way: the prefix is still
+    delivered, but no enabled Stage Out answers, so the stage must not wait or
+    apply. Absent fields mean an older client whose claims are unknown, and the
+    saved modes stay. Old clients that still publish presence-only True keep
+    the saved two-way behavior for a disabled Stage Out.
 
     With a ``session_id`` the hello belongs to one connection session: its
     claims are registered atomically, only stages it owns (or that are still
@@ -301,12 +303,13 @@ def _apply_input_mode(stage, entry):
 
 
 def _apply_output_presence(stage, entry):
-    """Adopt one hello entry's `has_stage_out` claim, if it carries one.
+    """Adopt one hello entry's effective `has_stage_out` claim, if present.
 
-    No Stage Out means nothing will answer this stage's requests. It stays
-    useful as a one-way consumer (a Stage In still receives the prefix), but
-    Blender must never wait on it. An absent or non-boolean field is "unknown",
-    so an old plugin keeps the saved two-way behavior.
+    No enabled Stage Out means nothing will answer this stage's requests. It
+    stays useful as a one-way consumer (a Stage In still receives the prefix),
+    but Blender must never wait on it or apply a leftover answer. An absent or
+    non-boolean field is "unknown", so an old plugin keeps the saved two-way
+    behavior.
     """
     has_stage_out = entry.get("has_stage_out")
     if not isinstance(has_stage_out, bool):

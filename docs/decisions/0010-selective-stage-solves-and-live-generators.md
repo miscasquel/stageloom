@@ -7,7 +7,9 @@ shows one Kangaroo step per Blender frame and no cross-stage answers. Amended by
 half of section 6 are removed; every stage follows the live rules, and the
 generator/one-way decisions stand. Amended by
 [0017](0017-compatibility-shims.md), 2026-11-16: the test-only `PublishStage`
-alias is removed; `PublishStageOut` is the only name.
+alias is removed; `PublishStageOut` is the only name. Amended by
+[0023](0023-effective-stage-capabilities.md), 2026-12-17: `has_stage_in` and
+`has_stage_out` report enabled components, not raw presence.
 
 ## Context
 

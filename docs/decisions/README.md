@@ -13,7 +13,7 @@ Short records of decisions that shape the project. Format: context, decision, co
 | [0007](0007-github-publication.md) | Published on GitHub (public, GPL-3.0, history scrubbed) | Accepted |
 | [0008](0008-simulation-style-frame-cache.md) | Simulation-style frame cache; no automatic bake operator | Superseded by 0016 |
 | [0009](0009-playback-sync-and-native-stage-bake.md) | Play Every Frame sync; opt-in native stage bake | Accepted; amended by 0016 |
-| [0010](0010-selective-stage-solves-and-live-generators.md) | Selective stage solves; generator and live stages | Proposed; amended by 0016 |
+| [0010](0010-selective-stage-solves-and-live-generators.md) | Selective stage solves; generator and live stages | Proposed; amended by 0016 and 0023 |
 | [0011](0011-plugin-endpoint-configuration.md) | Persisted loopback endpoint for the Grasshopper plugin | Accepted |
 | [0012](0012-bake-data-irreversible.md) | Bake data is irreversible; Clear Bake confirms | Accepted |
 | [0013](0013-stage-key-uniqueness.md) | Stage keys are unique; duplicates are a strict conflict | Accepted |
@@ -26,3 +26,4 @@ Short records of decisions that shape the project. Format: context, decision, co
 | [0020](0020-version-source-and-reproducible-artifacts.md) | One version source; reproducible extension zip and `.gha`; derived deploy user | Accepted |
 | [0021](0021-generated-protocol-tables.md) | One source for the protocol tables; generated Python/C# outputs and drift checks | Accepted |
 | [0022](0022-connection-sessions-and-stage-ownership.md) | Connection sessions own stage keys and per-session metadata | Accepted |
+| [0023](0023-effective-stage-capabilities.md) | Effective enabled Stage In/Out capabilities in hello | Accepted; amends 0010 |

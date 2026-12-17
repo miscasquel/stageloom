@@ -1,7 +1,7 @@
 # Known issues
 
-**Status:** current working tree, 0.8.1 plus the post-release T12 batch-write
-change. Confirmed against HEAD `18d22c2` on 2026-12-16; the loaded-duplicate,
+**Status:** current working tree, 0.8.1 plus the post-release fixes.
+Confirmed against HEAD `18d22c2` on 2026-12-16; the loaded-duplicate,
 same-hash channel, partial-apply, zero-radius, and bind-error failures were also
 reproduced headlessly.
 
@@ -35,17 +35,6 @@ more than once for one Blender frame.
 **Workaround:** avoid editing parameters, scrubbing, or changing frame while a
 slow stateful solve is running. Use **Play Every Frame** where frame correctness
 matters.
-
-#### 5. A disabled Stage Out is still advertised as present
-
-`hello` reports `has_stage_out` from component presence, not from the Stage Out
-**Enabled** value. The protocol currently defines the field by presence, but a
-disabled Stage Out sends no answer, so Blender still treats the stage as two-way
-and waits for an answer that will not arrive.
-
-**Workaround:** leave the Stage Out enabled and disable the Blender stage
-modifier when you want to stop updates. If the Stage Out must stay disabled,
-also disable or freeze the Blender stage.
 
 #### 6. A send-side failure may leave the link falsely connected
 
@@ -218,6 +207,16 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
+
+The disabled Stage Out advertisement formerly listed as Medium issue #5 is
+fixed in the working tree: Grasshopper derives `has_stage_in` and
+`has_stage_out` from enabled Stage In/Out components, republishes `hello` when
+**Enabled** changes, and Blender treats a disabled Stage Out as one-way (no
+wait and no apply) and a disabled Stage In as a generator. Old Grasshopper
+senders that still report presence-only `true` keep the saved two-way
+behavior until the plugin is upgraded. See
+[docs/protocol.md](docs/protocol.md) §4.1 and
+[ADR 0023](docs/decisions/0023-effective-stage-capabilities.md).
 
 The non-finite Param bounds issue formerly listed as High issue #1 is fixed in
 the working tree: every published declaration is normalised at the ingress

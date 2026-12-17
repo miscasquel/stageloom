@@ -69,9 +69,10 @@ Sent once per connection, first.
   `blocks/2`, which means it reads multi-part definition entries (§5.2). The
   field is not identity and takes no part in the geometry, output or request
   hashes.
-- `stages` lists every Stage In or Stage Out in the document, with its key and enabled flag.
-- `has_stage_in` (optional, additive) is `true` when at least one Stage In component claims the key. `false` means the stage has only a Stage Out: it is a **generator**, ignores inbound geometry and is driven entirely by its Params. A reader that does not know the field treats its absence as unknown and keeps whatever mode it has saved.
-- `has_stage_out` (optional, additive) is `true` when at least one Stage Out component claims the key. `false` means the stage is a **one-way consumer**: its Stage In still receives geometry, but nothing answers, so Blender must not wait for or apply a response. Absence means unknown; a reader keeps its saved two-way behavior. GH republishes `hello` when either presence value changes.
+- `stages` lists every key with a Stage In or Stage Out component in the document, with its key and an `enabled` flag that is `true` while at least one enabled half claims it. A key whose components are all disabled stays listed with `enabled: false`.
+- `has_stage_in` (optional, additive) is `true` when at least one **enabled** Stage In component claims the key. `false` means the stage has no enabled Stage In (absent or disabled): it is a **generator**, ignores inbound geometry and is driven entirely by its Params. A reader that does not know the field treats its absence as unknown and keeps whatever mode it has saved.
+- `has_stage_out` (optional, additive) is `true` when at least one **enabled** Stage Out component claims the key. `false` means the stage has no enabled Stage Out (absent or disabled): it is a **one-way consumer**: its Stage In still receives geometry, but nothing answers, so Blender must not wait for or apply a response. Absence means unknown; a reader keeps its saved two-way behavior. GH republishes `hello` when either effective capability changes, including when a component's **Enabled** input changes.
+- Compatibility: an older GH sender still reports presence-only `has_stage_out: true` for a disabled Stage Out; a new Blender cannot distinguish that from a genuinely enabled Stage Out and keeps the saved two-way behavior (upgrade the plugin for the effective-capability fix). New GH sends `false`, which older Blender versions that know the field already treat as one-way. No capability string is needed because a `false` value is understood by existing readers and an absent field keeps the old behavior.
 - `doc` is the document's file name. It is for display only.
 - A connection's `hello` claims its `stages` keys for that connection session. Blender validates the claim set atomically: a key may have only one live owner. If any claimed key is already owned by another live session, Blender answers with `error` code `duplicate_stage` naming the key, closes the new connection, and leaves the existing owner's document, capabilities and stages unchanged. Distinct keys from multiple connections are isolated per session.
 
@@ -421,7 +422,7 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 
 **Timeouts.** A request with no response after 30 s (configurable) sets the stage to `error` with the message "timed out". The stage retries only on the next change or on Push.
 
-**GH disabled.** A Stage In or Stage Out set to disabled reports itself in `hello` as `enabled: false`. It sends no responses and holds no geometry.
+**GH disabled.** A disabled Stage Out advertises `has_stage_out: false` and sends no responses; a disabled Stage In advertises `has_stage_in: false` so the stage is treated as a generator. When no enabled Stage In/Out remains, the row stays in `hello` with `enabled: false`. Toggling **Enabled** republishes `hello`, so Blender re-evaluates the stage's effective mode and wait.
 
 **Conflicts.** Two connections that claim one stage key: the first live owner keeps the key, and the later `hello` is refused with `duplicate_stage` naming the key; the refused connection is closed without affecting the owner.
 
@@ -546,3 +547,9 @@ frame without it.
   Blender's native point-colour channel; uncoloured points merged with coloured
   clouds use opaque white, and generic `pts` attributes still travel through
   `attr.*` without duplicating the native channel (§5).
+- 2026-12-17: no wire change. `hello.stages[]`'s optional `has_stage_in` and
+  `has_stage_out` now report effective enabled capabilities: a disabled Stage
+  In is a generator (`false`) and a disabled Stage Out is one-way (`false`),
+  and GH republishes `hello` when **Enabled** changes. Absent fields still keep
+  the saved mode; an older presence-only sender still sends `true` for a
+  disabled Stage Out and keeps the old two-way path ([ADR 0023](decisions/0023-effective-stage-capabilities.md)).

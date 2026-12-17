@@ -1,7 +1,8 @@
 // Publication: hello/schema dirty flags and the UI-thread document snapshot.
-// Hello is published once per connection and again when the stage set, a role
-// half or the units change; a schema only when its canonical declaration
-// changes. Only the cached snapshot is read here, never RhinoDoc from a socket.
+// Hello is published once per connection and again when the stage set, an
+// effective role capability (an enabled Stage In/Out) or the units change; a
+// schema only when its canonical declaration changes. Only the cached snapshot
+// is read here, never RhinoDoc from a socket.
 
 using System;
 using System.Collections.Generic;
@@ -15,8 +16,9 @@ namespace Stageloom
     internal static class Publication
     {
         // Hello is published once per connection and republished when the stage
-        // set, a role half or the units change; a schema only when its canonical
-        // declaration changes. Nothing here reads RhinoDoc from a socket thread.
+        // set, an effective role capability (an enabled Stage In/Out) or the
+        // units change; a schema only when its canonical declaration changes.
+        // Nothing here reads RhinoDoc from a socket thread.
         private static bool _publishedThisConnection = false;
         private static volatile string _lastDocName = "(unsaved)";
         private static long _lastPublishTicks = DateTime.MinValue.Ticks;
@@ -176,8 +178,10 @@ namespace Stageloom
                         var entry = new Dictionary<string, object>();
                         entry["key"] = kv.Key;
                         entry["enabled"] = kv.Value;
-                        // Optional additive fields (protocol §4.1): true when a
-                        // Stage In / Stage Out claims the key.
+                        // Optional additive fields (protocol §4.1): true when an
+                        // enabled Stage In / Stage Out claims the key. A disabled
+                        // half sends no answer or consumes no prefix, so it is
+                        // advertised as an absent capability rather than a wait.
                         entry["has_stage_in"] = stageIns.Contains(kv.Key);
                         entry["has_stage_out"] = stageOuts.Contains(kv.Key);
                         list.Add(entry);

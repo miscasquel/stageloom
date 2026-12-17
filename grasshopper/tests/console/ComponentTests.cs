@@ -77,6 +77,7 @@ namespace Stageloom.Tests.Console
             }
 
             RunParamNonFiniteTests();
+            RunEffectiveCapabilityTests();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -1089,6 +1090,130 @@ namespace Stageloom.Tests.Console
             {
                 GhLink.Unregister(param);
                 GhLink.Unregister(stage);
+                GhLink.Stop();
+                server.Dispose();
+            }
+        }
+
+        /// <summary>hello advertises effective enabled capabilities, not raw
+        /// component presence. Toggling a Stage Out/In Enabled input must
+        /// republish hello with the flipped has_stage_out/has_stage_in value;
+        /// a disabled Stage Out cannot answer and a disabled Stage In is
+        /// generator-shaped, while a key with any enabled half stays enabled.</summary>
+        private static void RunEffectiveCapabilityTests()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("enabled stage capabilities");
+            var server = new FakeServer();
+            var outComponent = new StageOutHarness();
+            var inComponent = new StageInHarness();
+            try
+            {
+                GhLink.Configure("127.0.0.1", server.Port, false);
+                outComponent.Add(null);
+                inComponent.Add(null);
+                server.Accept();
+                ReadUntil(server, "hello");
+
+                const string key = "enabled-caps";
+
+                FakeDa outDa = StageOutData(outComponent, key);
+                outComponent.Run(outDa);
+                Dictionary<string, object> hello = ReadUntil(server, "hello");
+                Dictionary<string, object> row = FindStage(hello, key);
+                Check("an enabled Stage Out advertises has_stage_out",
+                    row != null
+                    && Json.Get(row, "has_stage_out") is bool
+                    && (bool)Json.Get(row, "has_stage_out")
+                    && Json.Get(row, "has_stage_in") is bool
+                    && !(bool)Json.Get(row, "has_stage_in")
+                    && (bool)Json.Get(row, "enabled"),
+                    "row=" + (row == null ? "(none)" : Json.WriteCanonical(row)));
+
+                outDa = StageOutData(outComponent, key);
+                outDa.Inputs["Enabled"] = false;
+                outComponent.Run(outDa);
+                hello = ReadUntil(server, "hello");
+                row = FindStage(hello, key);
+                Check("disabling Stage Out flips has_stage_out and republishes hello",
+                    row != null
+                    && Json.Get(row, "has_stage_out") is bool
+                    && !(bool)Json.Get(row, "has_stage_out")
+                    && Json.Get(row, "has_stage_in") is bool
+                    && !(bool)Json.Get(row, "has_stage_in")
+                    && !(bool)Json.Get(row, "enabled")
+                    && !GhLink.StageAnswers(key),
+                    "row=" + (row == null ? "(none)" : Json.WriteCanonical(row))
+                    + " answers=" + GhLink.StageAnswers(key));
+
+                // A Stage In on the disabled-Out key still receives geometry,
+                // so the stage is listed enabled but remains one-way.
+                FakeDa inDa = StageInData(inComponent, key);
+                inComponent.Run(inDa);
+                hello = ReadUntil(server, "hello");
+                row = FindStage(hello, key);
+                Check("a disabled Stage Out stays one-way beside an enabled Stage In",
+                    row != null
+                    && Json.Get(row, "has_stage_in") is bool
+                    && (bool)Json.Get(row, "has_stage_in")
+                    && Json.Get(row, "has_stage_out") is bool
+                    && !(bool)Json.Get(row, "has_stage_out")
+                    && (bool)Json.Get(row, "enabled")
+                    && !GhLink.StageAnswers(key),
+                    "row=" + (row == null ? "(none)" : Json.WriteCanonical(row))
+                    + " answers=" + GhLink.StageAnswers(key));
+
+                inDa = StageInData(inComponent, key);
+                inDa.Inputs["Enabled"] = false;
+                inComponent.Run(inDa);
+                hello = ReadUntil(server, "hello");
+                row = FindStage(hello, key);
+                Check("disabling Stage In flips has_stage_in and republishes hello",
+                    row != null
+                    && Json.Get(row, "has_stage_in") is bool
+                    && !(bool)Json.Get(row, "has_stage_in")
+                    && Json.Get(row, "has_stage_out") is bool
+                    && !(bool)Json.Get(row, "has_stage_out")
+                    && !(bool)Json.Get(row, "enabled"),
+                    "row=" + (row == null ? "(none)" : Json.WriteCanonical(row)));
+
+                outDa = StageOutData(outComponent, key);
+                outComponent.Run(outDa);
+                hello = ReadUntil(server, "hello");
+                row = FindStage(hello, key);
+                Check("re-enabling Stage Out restores has_stage_out and republishes",
+                    row != null
+                    && Json.Get(row, "has_stage_out") is bool
+                    && (bool)Json.Get(row, "has_stage_out")
+                    && Json.Get(row, "has_stage_in") is bool
+                    && !(bool)Json.Get(row, "has_stage_in")
+                    && (bool)Json.Get(row, "enabled")
+                    && GhLink.StageAnswers(key),
+                    "row=" + (row == null ? "(none)" : Json.WriteCanonical(row))
+                    + " answers=" + GhLink.StageAnswers(key));
+
+                inDa = StageInData(inComponent, key);
+                inComponent.Run(inDa);
+                hello = ReadUntil(server, "hello");
+                row = FindStage(hello, key);
+                Check("re-enabling Stage In restores has_stage_in",
+                    row != null
+                    && Json.Get(row, "has_stage_in") is bool
+                    && (bool)Json.Get(row, "has_stage_in")
+                    && Json.Get(row, "has_stage_out") is bool
+                    && (bool)Json.Get(row, "has_stage_out")
+                    && (bool)Json.Get(row, "enabled"),
+                    "row=" + (row == null ? "(none)" : Json.WriteCanonical(row)));
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL enabled stage capabilities: " + ex);
+            }
+            finally
+            {
+                GhLink.Unregister(inComponent);
+                GhLink.Unregister(outComponent);
                 GhLink.Stop();
                 server.Dispose();
             }

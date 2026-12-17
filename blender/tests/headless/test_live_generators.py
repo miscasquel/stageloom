@@ -15,6 +15,7 @@ import bpy
 
 from harness import (
     SCALE,
+    ManualSession,
     free_port,
     helper_max,
     isolate_data_root,
@@ -25,12 +26,13 @@ from harness import (
     start_fake,
     stop_fake,
 )
+from stageloom.blender import bridge, server
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import messages as engine_messages
 from stageloom.blender.engine import playback as engine_playback
 from stageloom.blender.engine import request as engine_request
 from stageloom.blender.engine import triggers as engine_triggers
-from stageloom.core import hashing
+from stageloom.core import codec, hashing
 
 
 class LiveTestCase(unittest.TestCase):
@@ -455,6 +457,207 @@ class OneWayStageTests(LiveTestCase):
         finally:
             ENGINE.forget(record.stack_id, self.stage.key)
             engine_request._set(self.stage, "state", "idle")
+
+
+class EffectiveCapabilityTests(LiveTestCase):
+    """hello's effective Stage In/Out presence drives generator and one-way behavior."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.obj, cls.stage = cls.stack_object("Capability")
+        cls.record = cls.stack_mod.stack_of(cls.obj)
+
+    def setUp(self):
+        self.stage.enabled = True
+        self.stage.frozen = False
+        self.stage.input_mode = self.stack_mod.INPUT_PREFIX
+        self.stage.has_stage_out = True
+        self.stage.rid = ""
+        self.stage.geom_hash = ""
+        self.stage.applied_out_hash = ""
+        self.stage.error = ""
+        self.stage.state = self.stack_mod.STATE_IDLE
+        ENGINE.clear_runtimes()
+        ENGINE.verify.clear()
+        ENGINE.dirty.clear()
+        bridge.clear_incoming()
+
+    def _post_hello(self, session, entry):
+        bridge.post_incoming(
+            {
+                "type": "hello",
+                "doc": "capabilities.gh",
+                "caps": [],
+                "stages": [entry],
+            },
+            {},
+            session.session_id,
+        )
+        engine_messages._handle_incoming()
+
+    def test_01_disabled_stage_out_becomes_one_way_and_reenabling_restores_it(self):
+        stage = self.stage
+        record = self.record
+        key = (record.stack_id, stage.key)
+        original_send = server.SERVER.send
+        frames = []
+        server.SERVER.send = lambda frame: frames.append(frame) or True
+        session = ManualSession([stage.key], caps=[])
+        try:
+            self._post_hello(
+                session,
+                {
+                    "key": stage.key,
+                    "has_stage_in": True,
+                    "has_stage_out": True,
+                },
+            )
+            self.assertTrue(stage.has_stage_out)
+            self.assertEqual(stage.input_mode, "prefix")
+
+            self.assertEqual(
+                engine_request._process_stage(self.obj, record, stage), "waiting"
+            )
+            self.assertTrue(stage.rid)
+            self.assertTrue(ENGINE.pending_of(record.stack_id, stage.key))
+            self.assertEqual(stage.state, self.stack_mod.STATE_WAITING)
+            self.assertEqual(len(frames), 1)
+
+            # A republished hello from disabling the Stage Out flips the
+            # effective capability and releases the outstanding wait.
+            self._post_hello(
+                session,
+                {
+                    "key": stage.key,
+                    "has_stage_in": True,
+                    "has_stage_out": False,
+                },
+            )
+            self.assertFalse(stage.has_stage_out)
+            self.assertEqual(stage.input_mode, "prefix")
+            self.assertEqual(stage.state, self.stack_mod.STATE_IDLE)
+            self.assertFalse(ENGINE.pending_of(record.stack_id, stage.key))
+            self.assertEqual(stage.rid, "")
+            self.assertIn(key, ENGINE.verify)
+
+            self.assertEqual(
+                engine_request._process_stage(self.obj, record, stage), "idle"
+            )
+            one_way_rid = stage.rid
+            self.assertTrue(one_way_rid)
+            self.assertEqual(stage.state, self.stack_mod.STATE_OK)
+            self.assertFalse(ENGINE.pending_of(record.stack_id, stage.key))
+            self.assertEqual(ENGINE.waiting_seconds(record.stack_id, stage.key), 0.0)
+            self.assertEqual(len(frames), 2)
+
+            applied = stage.applied_out_hash
+            engine_messages._handle_response(
+                {
+                    "type": "response",
+                    "stage": stage.key,
+                    "rid": one_way_rid,
+                    "out_hash": "sha256:late-one-way",
+                    "status": "ok",
+                    "warnings": [],
+                },
+                {},
+            )
+            self.assertEqual(
+                stage.applied_out_hash,
+                applied,
+                "a late answer to the one-way stage was applied",
+            )
+            self.assertEqual(stage.state, self.stack_mod.STATE_OK)
+
+            # Re-enabling Stage Out restores the two-way wait.
+            self._post_hello(
+                session,
+                {
+                    "key": stage.key,
+                    "has_stage_in": True,
+                    "has_stage_out": True,
+                },
+            )
+            self.assertTrue(stage.has_stage_out)
+            self.assertEqual(stage.rid, "")
+            self.assertIn(key, ENGINE.verify)
+            self.assertEqual(
+                engine_request._process_stage(self.obj, record, stage), "waiting"
+            )
+            self.assertTrue(stage.rid)
+            self.assertTrue(ENGINE.pending_of(record.stack_id, stage.key))
+            self.assertEqual(stage.state, self.stack_mod.STATE_WAITING)
+            self.assertEqual(len(frames), 3)
+        finally:
+            session.close()
+            server.SERVER.send = original_send
+            ENGINE.forget(record.stack_id, stage.key)
+            ENGINE.verify.clear()
+
+    def test_02_disabled_stage_in_reports_generator_and_skips_the_prefix(self):
+        stage = self.stage
+        record = self.record
+        original_send = server.SERVER.send
+        frames = []
+        server.SERVER.send = lambda frame: frames.append(frame) or True
+        session = ManualSession([stage.key], caps=[])
+        try:
+            self._post_hello(
+                session,
+                {
+                    "key": stage.key,
+                    "has_stage_in": False,
+                    "has_stage_out": True,
+                },
+            )
+            self.assertEqual(stage.input_mode, "generator")
+            self.assertTrue(stage.has_stage_out)
+            clones = ENGINE.stats()["prefix_clones"]
+            sections, geom_hash, attributes, definitions = (
+                engine_request._prefix_sections(self.obj, record, stage)
+            )
+            self.assertEqual(sections, [])
+            self.assertEqual(attributes, [])
+            self.assertEqual(definitions, [])
+            self.assertEqual(geom_hash, hashing.geometry_hash({}))
+            self.assertEqual(
+                ENGINE.stats()["prefix_clones"],
+                clones,
+                "a generator cloned the object",
+            )
+
+            self.assertEqual(
+                engine_request._process_stage(self.obj, record, stage), "waiting"
+            )
+            self.assertTrue(ENGINE.pending_of(record.stack_id, stage.key))
+            header, _sections = codec.decode_frame(frames[-1])
+            self.assertEqual(header.get("geom", {}).get("mode"), "full")
+            self.assertEqual(
+                header.get("geom", {}).get("hash"), hashing.geometry_hash({})
+            )
+
+            self._post_hello(
+                session,
+                {
+                    "key": stage.key,
+                    "has_stage_in": True,
+                    "has_stage_out": True,
+                },
+            )
+            self.assertEqual(stage.input_mode, "prefix")
+            self.assertFalse(ENGINE.pending_of(record.stack_id, stage.key))
+            self.assertEqual(stage.rid, "")
+            sections, prefix_hash, _attributes, _definitions = (
+                engine_request._prefix_sections(self.obj, record, stage)
+            )
+            self.assertNotEqual(prefix_hash, hashing.geometry_hash({}))
+            self.assertTrue(sections)
+        finally:
+            session.close()
+            server.SERVER.send = original_send
+            ENGINE.forget(record.stack_id, stage.key)
+            ENGINE.verify.clear()
 
 
 if __name__ == "__main__":

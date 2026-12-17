@@ -241,8 +241,9 @@ class StageloomStage(bpy.types.PropertyGroup):
     # Freeze: no requests — the helpers keep their last output. Pull still
     # refreshes on demand.
     frozen: BoolProperty(name="Frozen", default=False)
-    # What the stage consumes. Hello publishes `has_stage_in`; an absent field
-    # means an older client, whose claim is unknown, so the saved mode stays.
+    # What the stage consumes. Hello publishes effective `has_stage_in` (at
+    # least one enabled Stage In); an absent field means an older client, whose
+    # claim is unknown, so the saved mode stays.
     input_mode: EnumProperty(
         name="Input",
         items=(
@@ -256,10 +257,10 @@ class StageloomStage(bpy.types.PropertyGroup):
         default=INPUT_PREFIX,
         update=_stage_changed,
     )
-    # Whether Grasshopper has a Stage Out for this key. False is a one-way
-    # stage: Blender still delivers geometry to its Stage In, but there is no
-    # answer to wait for or apply. The field is unknown on older clients, so the
-    # default keeps the two-way path.
+    # Whether Grasshopper has an enabled Stage Out for this key. False (missing
+    # or disabled) is a one-way stage: Blender still delivers geometry to its
+    # Stage In, but there is no answer to wait for or apply. The field is
+    # unknown on older clients, so the default keeps the two-way path.
     has_stage_out: BoolProperty(name="Has Stage Out", default=True)
     # True while the stage's native Bake node holds render data. Baking freezes
     # the stage automatically; Clear Bake removes the data and unfreezes it.
