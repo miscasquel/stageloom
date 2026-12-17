@@ -1310,7 +1310,12 @@ namespace Stageloom.Core
             return cloud;
         }
 
-        /// <summary>Encode points as pts.positions.</summary>
+        /// <summary>Blender's default point radius. Rhino point clouds have no
+        /// per-point radius channel, so the sender states this value explicitly
+        /// rather than relying on an absent section meaning the default.</summary>
+        private const float PointRadiusDefault = 0.01f;
+
+        /// <summary>Encode points as pts.positions and explicit pts.radii.</summary>
         public static List<Section> SectionsFromPoints(IList<Point3d> points, double scale)
         {
             var sections = new List<Section>();
@@ -1319,6 +1324,9 @@ namespace Stageloom.Core
             for (int i = 0; i < points.Count; i++)
                 WriteWire(positions, i * 3, points[i], scale);
             sections.Add(Section.Floats("pts.positions", positions));
+            var radii = new float[points.Count];
+            for (int i = 0; i < radii.Length; i++) radii[i] = PointRadiusDefault;
+            sections.Add(Section.Floats("pts.radii", radii));
             return sections;
         }
 

@@ -10,6 +10,7 @@ from .common import (CREASE_ATTRIBUTE, GeometryIOError, _active_color,
                      _color_bytes, _count_note, _note, crv_sections,
                      sections_by_name, write_color_attribute)
 from .attributes import mesh_attributes, wire_attributes
+from .points import POINT_RADIUS_DEFAULT
 
 
 def mesh_to_sections(mesh, as_subd=False, prefix="", notes=None):
@@ -185,9 +186,12 @@ def wire_mesh_to_sections(mesh, index0=0, prefix="", definition=None, part=None,
         )
 
     if len(isolated):
-        sections.append(
-            (prefix + "pts.positions", "f32", np.ascontiguousarray(verts[isolated]))
-        )
+        positions = np.ascontiguousarray(verts[isolated])
+        sections.append((prefix + "pts.positions", "f32", positions))
+        sections.append((
+            prefix + "pts.radii", "f32",
+            np.full(len(isolated), POINT_RADIUS_DEFAULT, dtype=np.float32),
+        ))
 
     if len(mesh.polygons) == 0:
         # A face-less mesh travels entirely as crv/pts, neither of which carries

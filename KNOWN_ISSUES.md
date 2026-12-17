@@ -148,14 +148,6 @@ definitions removed earlier in the apply are not restored.
 response fails mid-apply, Push/Pull or reopen the file to restore a consistent
 state.
 
-#### 15. All-zero point radii reset to Blender's default
-
-`pts.radii` is omitted when every radius is zero. The receiver treats absent
-radii as "use the default", so authored zero radii return as `0.01`.
-
-**Workaround:** use a non-zero radius, or carry the intended radius as a named
-attribute.
-
 #### 16. Large float attribute changes can be missed by the prefix memo
 
 Generic `f32` attribute sections are compared with a relative tolerance. At
@@ -277,3 +269,10 @@ owning session, conflicting `hello` claims are refused with `duplicate_stage`
 without touching the active owner, closed-session frames are dropped, and a
 late standalone error no longer overwrites a settled applied stage. See
 [ADR 0022](docs/decisions/0022-connection-sessions-and-stage-ownership.md).
+
+The all-zero point radii issue formerly listed as Medium issue #15 is fixed in
+the working tree: current Blender and Grasshopper senders emit `pts.radii` for
+every non-empty point cloud, including all-zero radii, and the Grasshopper
+sender states its default `0.01` explicitly because Rhino's point cloud has no
+radius channel. Blender still resets absent radii to `0.01` on receive for
+legacy peers. See [docs/protocol.md](docs/protocol.md) §5.

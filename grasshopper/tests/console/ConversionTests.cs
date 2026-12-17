@@ -37,6 +37,7 @@ namespace Stageloom.Tests.Console
             CheckCurveRoundTrip();
             CheckMalformedCurveSections();
             CheckNullCurveWarning();
+            CheckPointSections();
 
             if (CanBuildRhinoGeometry())
             {
@@ -692,6 +693,48 @@ namespace Stageloom.Tests.Console
             Check("curves: every null curve is counted",
                 skipped != null && skipped.IndexOf("2 null", StringComparison.Ordinal) >= 0,
                 WarningText(warnings));
+        }
+
+        private static void CheckPointSections()
+        {
+            var points = new List<Point3d>
+            {
+                new Point3d(1, 2, 3),
+                new Point3d(4, 5, 6),
+            };
+            List<Section> sections = Conversion.SectionsFromPoints(points, 2.0);
+            Section positions = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), sections).Find("pts.positions");
+            Section radii = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), sections).Find("pts.radii");
+            float[] positionValues = positions == null ? null : positions.ToFloats();
+            float[] radiusValues = radii == null ? null : radii.ToFloats();
+            Check("points: positions are encoded in metres",
+                positions != null && positions.Dtype == "f32"
+                && positionValues != null && sameFloats(positionValues,
+                    new float[] { 0.5f, 1f, 1.5f, 2f, 2.5f, 3f }),
+                positions == null ? "no positions" : positionValues.Length + " floats");
+            Check("points: a non-empty cloud carries explicit default radii",
+                radii != null && radii.Dtype == "f32"
+                && radiusValues != null && radiusValues.Length == points.Count
+                && radiusValues[0] == 0.01f && radiusValues[1] == 0.01f,
+                radii == null ? "no radii"
+                    : radiusValues.Length + " values, first " + radiusValues[0]);
+
+            List<Section> empty = Conversion.SectionsFromPoints(new List<Point3d>(), 2.0);
+            Check("points: an empty cloud emits no sections", empty.Count == 0,
+                "sections " + empty.Count);
+
+            Dictionary<string, object> counts;
+            List<Section> geometry = Conversion.SectionsFromGeometry(
+                new List<Mesh>(), new List<Curve>(), points, new List<SubD>(),
+                new List<Brep>(), 2.0, new List<WireWarning>(), out counts);
+            Section geometryRadii = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), geometry).Find("pts.radii");
+            Check("points: Stage Out geometry includes explicit radii",
+                geometryRadii != null && geometryRadii.ToFloats().Length == points.Count
+                && (long)counts["points"] == points.Count,
+                geometryRadii == null ? "no radii" : geometryRadii.ToFloats().Length + " radii");
         }
 
         // ------------------------------------------------- optional native half

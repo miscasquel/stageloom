@@ -58,6 +58,20 @@ class FrameRoundTripTests(unittest.TestCase):
         header, _ = codec.decode_frame(frame)
         self.assertNotIn("sections", header)
 
+    def test_zero_point_radii_section_round_trips(self):
+        """An all-zero radii array is data, not absence: the codec must keep it."""
+        frame = codec.encode_frame(
+            {"type": "response", "stage": "s"},
+            [
+                ("pts.positions", "f32", (0.0, 0.0, 0.0, 1.0, 2.0, 3.0)),
+                ("pts.radii", "f32", (0.0, 0.0)),
+            ],
+        )
+        header, sections = codec.decode_frame(frame)
+        self.assertEqual(sections["pts.radii"], (0.0, 0.0))
+        names = [entry["name"] for entry in header["sections"]]
+        self.assertIn("pts.radii", names)
+
     def test_i32_round_trip(self):
         """i32 exists for Blender's signed INT attribute type; it is four bytes
         per element and round-trips negative values."""

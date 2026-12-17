@@ -201,7 +201,7 @@ Sections come in two groups. Plain meshes use `mesh.*`. SubD cages use `subd.*`.
 | `crv.knots_mode` | u8 | [C] | 0 normal, 1 endpoint, 2 Bezier (NURBS only) |
 | `crv.cyclic` | u8 | [C] | 0 or 1 |
 | `pts.positions` | f32 | [P,3] | |
-| `pts.radii` | f32 | [P] | Optional |
+| `pts.radii` | f32 | [P] | Optional per-point radius; absent defaults to 0.01 |
 | `pts.colors` | u8 | [P,4] | Optional RGBA |
 
 Rules:
@@ -214,6 +214,11 @@ Rules:
   `pts.*` point cloud. Loose edges and vertices beside a face mesh use the
   same path; the faces stay `mesh.*`. The exporter never sends a face-less
   `mesh.*` group.
+- `pts.radii` is optional for legacy peers: when absent, a receiver resets
+  every point to Blender's default radius `0.01`. Current senders include it
+  for every non-empty point cloud, including all-zero radii, so authored zero
+  radii stay explicit. A sender without a native radius channel (Rhino's
+  `PointCloud`) emits the `0.01` default explicitly.
 - `subd.colors` does not exist in v2.
 - `i32` is the signed 32-bit dtype, four bytes per element. It exists for Blender's signed `INT` attribute type.
 
@@ -526,3 +531,7 @@ frame without it.
   invalid header numbers; a sender sends non-finite bounds as `null` and falls
   back to the default step instead of aborting publication (§4.2). Wire v2 and
   frame formats are unchanged.
+- 2026-12-17: current senders include `pts.radii` for every non-empty point
+  cloud, including all-zero radii; absent `pts.radii` still means the legacy
+  default radius `0.01` on receive (§5). Wire v2 and frame formats are
+  unchanged.

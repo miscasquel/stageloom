@@ -65,6 +65,10 @@ class WireMeshTests(unittest.TestCase):
             atol=1e-6,
         )
         np.testing.assert_allclose(by["pts.positions"], [[9, 9, 9]], rtol=0, atol=1e-6)
+        np.testing.assert_array_equal(
+            by["pts.radii"],
+            np.full(1, geometry_io.POINT_RADIUS_DEFAULT, dtype=np.float32),
+        )
 
         top = descriptor(attributes, "crv", "Top")
         self.assertIsNotNone(top)

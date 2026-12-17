@@ -449,6 +449,23 @@ class PointRoundTripTests(unittest.TestCase):
         target.points.foreach_get("radius", got_r)
         np.testing.assert_allclose(got_r, np.asarray(radii, dtype=np.float32))
 
+    def test_all_zero_radii_round_trip(self):
+        positions = [(0, 0, 0), (1, 2, 3)]
+        obj = new_pointcloud_object("pts-zero-radii", positions, [0.0, 0.0])
+
+        sections = geometry_io.points_to_sections(obj.data)
+        by = by_name(sections)
+        self.assertIn("pts.radii", by)
+        np.testing.assert_array_equal(
+            by["pts.radii"], np.zeros(2, dtype=np.float32)
+        )
+
+        target = bpy.data.pointclouds.new("pts-zero-radii-dst")
+        geometry_io.sections_to_points(target, sections)
+        got = np.empty(2, dtype=np.float32)
+        target.points.foreach_get("radius", got)
+        np.testing.assert_array_equal(got, np.zeros(2, dtype=np.float32))
+
     def test_absent_radii_clear_a_previous_response(self):
         obj = new_pointcloud_object("pts-radii-clear", [(0, 0, 0), (1, 0, 0)], [2.0, 3.0])
         sections = geometry_io.points_to_sections(obj.data)

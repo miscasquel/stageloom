@@ -23,8 +23,9 @@ def points_to_sections(cloud, prefix="", notes=None):
 
     radii = np.empty(n, dtype=np.float32)
     cloud.points.foreach_get("radius", radii)
-    if radii.any():
-        sections.append((name + ".radii", "f32", radii))
+    # Emit radii even when every value is zero: presence distinguishes authored
+    # zero radii from an absent legacy channel (which receives as 0.01).
+    sections.append((name + ".radii", "f32", radii))
 
     colors = read_point_colors(cloud)
     if colors is not None:
