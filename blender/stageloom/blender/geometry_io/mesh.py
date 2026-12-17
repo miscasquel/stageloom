@@ -20,6 +20,71 @@ def write_color_attribute(owner, colors, section_name):
     return _common.write_color_attribute(owner, colors, section_name)
 
 
+def _read_mesh_positions(mesh):
+    """Flat float32 xyz positions of ``mesh`` via the bulk attribute path.
+
+    Blender 5.3's ``position`` attribute reads two orders of magnitude faster
+    than ``mesh.vertices.foreach_get("co")``; fall back when absent.
+    """
+    n_verts = len(mesh.vertices)
+    flat = np.empty(n_verts * 3, dtype=np.float32)
+    attr = mesh.attributes.get("position")
+    if (
+        attr is not None
+        and getattr(mesh, "shape_keys", None) is None
+        and attr.domain == "POINT"
+        and attr.data_type == "FLOAT_VECTOR"
+        and len(attr.data) == n_verts
+    ):
+        try:
+            attr.data.foreach_get("vector", flat)
+            return flat
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+    mesh.vertices.foreach_get("co", flat)
+    return flat
+
+
+def _read_loop_vertices(mesh):
+    """Flat u32 vertex index of each loop via the internal corner attribute."""
+    n_loops = len(mesh.loops)
+    attr = mesh.attributes.get(".corner_vert")
+    if (
+        attr is not None
+        and attr.domain == "CORNER"
+        and attr.data_type == "INT"
+        and len(attr.data) == n_loops
+    ):
+        signed = np.empty(n_loops, dtype=np.int32)
+        try:
+            attr.data.foreach_get("value", signed)
+            return signed.view(np.uint32)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+    indices = np.empty(n_loops, dtype=np.uint32)
+    mesh.loops.foreach_get("vertex_index", indices)
+    return indices
+
+
+def _read_loop_edges(mesh):
+    """Flat int32 edge index of each loop via the internal corner attribute, or None."""
+    n_loops = len(mesh.loops)
+    attr = mesh.attributes.get(".corner_edge")
+    if (
+        attr is not None
+        and attr.domain == "CORNER"
+        and attr.data_type == "INT"
+        and len(attr.data) == n_loops
+    ):
+        edges = np.empty(n_loops, dtype=np.int32)
+        try:
+            attr.data.foreach_get("value", edges)
+            return edges
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+    return None
+
+
 def mesh_to_sections(mesh, as_subd=False, prefix="", notes=None):
     """Read ``mesh`` into a list of ``(name, dtype, numpy array)`` sections.
 
@@ -29,18 +94,14 @@ def mesh_to_sections(mesh, as_subd=False, prefix="", notes=None):
     """
     group = "subd" if as_subd else "mesh"
     name = prefix + group
-    n_verts = len(mesh.vertices)
-    n_loops = len(mesh.loops)
     n_polys = len(mesh.polygons)
 
-    verts = np.empty(n_verts * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("co", verts)
+    verts = _read_mesh_positions(mesh)
 
     counts = np.empty(n_polys, dtype=np.uint32)
     mesh.polygons.foreach_get("loop_total", counts)
 
-    indices = np.empty(n_loops, dtype=np.uint32)
-    mesh.loops.foreach_get("vertex_index", indices)
+    indices = _read_loop_vertices(mesh)
 
     sections = [
         (name + ".verts", "f32", verts.reshape(-1, 3)),
@@ -82,8 +143,7 @@ def read_colors(mesh):
     if attr.domain == "POINT":
         return out
 
-    vertex_of_loop = np.empty(len(mesh.loops), dtype=np.uint32)
-    mesh.loops.foreach_get("vertex_index", vertex_of_loop)
+    vertex_of_loop = _read_loop_vertices(mesh)
     folded = np.zeros((len(mesh.vertices), 4), dtype=np.uint8)
     folded[vertex_of_loop] = out
     return folded
@@ -126,15 +186,23 @@ def read_creases(mesh, notes=None):
 def loose_edge_indices(mesh):
     """The mesh edges that belong to no face, as a u32 array.
 
-    A face-less mesh is all wire. For a mesh with faces, ``is_loose`` is read
-    through ``foreach_get``: the per-edge Python property costs a round trip for
-    every edge of every face mesh, which is measurable on large stages.
+    A face-less mesh is all wire. For a mesh with faces, mark every edge named
+    by a corner (the internal ``.corner_edge`` attribute) and take the rest.
+    This matches ``edges.is_loose`` and avoids the slow RNA ``is_loose``
+    foreach_get on large face meshes; the fallback keeps older Blender builds
+    working.
     """
     n = len(mesh.edges)
     if n == 0:
         return np.zeros(0, dtype=np.uint32)
     if len(mesh.polygons) == 0:
         return np.arange(n, dtype=np.uint32)
+    loop_edges = _read_loop_edges(mesh)
+    if loop_edges is not None:
+        used = np.zeros(n, dtype=bool)
+        if len(loop_edges):
+            used[loop_edges] = True
+        return np.nonzero(~used)[0].astype(np.uint32)
     mask = np.empty(n, dtype=bool)
     mesh.edges.foreach_get("is_loose", mask)
     return np.nonzero(mask)[0].astype(np.uint32)
@@ -170,14 +238,11 @@ def wire_mesh_to_sections(mesh, index0=0, prefix="", definition=None, part=None,
     if not len(loose) and not len(isolated):
         return [], []
 
-    n_verts = len(mesh.vertices)
     edge_verts = np.empty(len(mesh.edges) * 2, dtype=np.uint32)
     mesh.edges.foreach_get("vertices", edge_verts)
     edge_verts = edge_verts.reshape(-1, 2)
 
-    verts = np.empty(n_verts * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("co", verts)
-    verts = verts.reshape(-1, 3)
+    verts = _read_mesh_positions(mesh).reshape(-1, 3)
 
     sections = []
     if len(loose):
@@ -363,7 +428,7 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None,
             raise GeometryIOError("crease_edges and crease_values differ in length")
 
     if same_topology:
-        mesh.vertices.foreach_set("co", verts.reshape(-1))
+        _write_mesh_positions(mesh, verts)
     else:
         _rebuild_topology(mesh, verts, counts, indices)
 
@@ -372,6 +437,32 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None,
 
     mesh.update()
     return mesh
+
+
+def _write_mesh_positions(mesh, verts):
+    """Write ``verts`` as the mesh's point positions in one bulk call.
+
+    Blender 5.3's ``position`` attribute takes a flat ``foreach_set`` two
+    orders of magnitude faster than ``mesh.vertices.foreach_set("co")`` (which
+    goes through per-vertex RNA access). The attribute is the same data the
+    vertex collection reads, so fall back to the vertex path whenever the mesh
+    has no matching writable point-domain ``position`` channel.
+    """
+    flat = np.ascontiguousarray(verts, dtype=np.float32).reshape(-1)
+    attr = mesh.attributes.get("position")
+    if (
+        attr is not None
+        and getattr(mesh, "shape_keys", None) is None
+        and attr.domain == "POINT"
+        and attr.data_type == "FLOAT_VECTOR"
+        and len(attr.data) * 3 == flat.size
+    ):
+        try:
+            attr.data.foreach_set("vector", flat)
+            return
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            pass
+    mesh.vertices.foreach_set("co", flat)
 
 
 def _rebuild_topology(mesh, verts, counts, indices):
@@ -387,7 +478,7 @@ def _rebuild_topology(mesh, verts, counts, indices):
     mesh.clear_geometry()
     if len(verts):
         mesh.vertices.add(len(verts))
-        mesh.vertices.foreach_set("co", verts.reshape(-1))
+        _write_mesh_positions(mesh, verts)
     if len(indices):
         mesh.loops.add(len(indices))
         mesh.loops.foreach_set("vertex_index", indices)

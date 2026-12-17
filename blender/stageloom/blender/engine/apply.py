@@ -807,8 +807,7 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
             prepared_top, prepared_nested,
         )
 
-        snapshot.capture_group()
-        nodes.ensure_group(obj, stage.key, nested_rows)
+        nodes.ensure_group(obj, stage.key, nested_rows, rollback=snapshot)
     except BaseException:
         try:
             snapshot.rollback()

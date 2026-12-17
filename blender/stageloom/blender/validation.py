@@ -347,6 +347,14 @@ def _fast_section(info, expected_dtype, label, np):
     return _fast_view(raw, expected_dtype, np)
 
 
+# One-entry cache of the last validated mesh topology. A hit still compares
+# the actual incoming arrays byte-for-byte against the cached copies (after
+# their dtype was checked), so mutating or replacing a container revalidates;
+# only the repeated valid topology check skips its six face comparisons.
+_TOPOLOGY_CACHE = None
+_TOPOLOGY_CACHE_MAX_ELEMENTS = 400_000
+
+
 def _mesh_indices_unique_fast(counts, indices, np):
     """Vectorized equivalent of the mesh repeated-vertex check."""
     face_count = int(counts.size)
@@ -357,12 +365,21 @@ def _mesh_indices_unique_fast(counts, indices, np):
         if indices.size != face_count * first_size:
             return False
         faces = indices.reshape(face_count, first_size)
-        if first_size <= 4:
-            duplicates = np.zeros(face_count, dtype=bool)
-            for a in range(first_size):
-                for b in range(a + 1, first_size):
-                    duplicates |= (faces[:, a] == faces[:, b])
-            return not bool(duplicates.any())
+        if first_size == 3:
+            return not bool(
+                ((faces[:, 0] == faces[:, 1])
+                 | (faces[:, 0] == faces[:, 2])
+                 | (faces[:, 1] == faces[:, 2])).any()
+            )
+        if first_size == 4:
+            return not bool(
+                ((faces[:, 0] == faces[:, 1])
+                 | (faces[:, 0] == faces[:, 2])
+                 | (faces[:, 0] == faces[:, 3])
+                 | (faces[:, 1] == faces[:, 2])
+                 | (faces[:, 1] == faces[:, 3])
+                 | (faces[:, 2] == faces[:, 3])).any()
+            )
         ordered = np.sort(faces, axis=1)
         return not bool(np.any(ordered[:, 1:] == ordered[:, :-1]))
 
@@ -404,6 +421,49 @@ def _mesh_indices_unique_fast(counts, indices, np):
     return not bool(duplicates.any())
 
 
+def _mesh_topology_fast_ok(counts, indices, vertex_count, np):
+    """Whether counts/indices describe a valid topology (same rules as pure).
+
+    A repeated identical topology (the token fast path sends the same
+    counts/indices every frame) is verified by an exact array comparison
+    against the last validated copies instead of recomputing the checks; any
+    value change falls through to the full vectorized validation.
+    """
+    global _TOPOLOGY_CACHE
+    cached = _TOPOLOGY_CACHE
+    if (
+        cached is not None
+        and cached[0] == vertex_count
+        and cached[1].shape == counts.shape
+        and cached[2].shape == indices.shape
+        and np.array_equal(cached[1], counts)
+        and np.array_equal(cached[2], indices)
+    ):
+        return True
+    if counts.size:
+        if bool(((counts < 3) | (counts > _INT_MAX)).any()):
+            return False
+        try:
+            total = int(counts.sum(dtype=np.uint64))
+        except Exception:
+            return False
+    else:
+        total = 0
+    if total != int(indices.size):
+        return False
+    if indices.size and bool((indices >= vertex_count).any()):
+        return False
+    if not _mesh_indices_unique_fast(counts, indices, np):
+        return False
+    if int(counts.size) + int(indices.size) <= _TOPOLOGY_CACHE_MAX_ELEMENTS:
+        _TOPOLOGY_CACHE = (
+            vertex_count,
+            np.array(counts, copy=True),
+            np.array(indices, copy=True),
+        )
+    return True
+
+
 def _mesh_group_fast_ok(scope, key, group, np):
     """Whether a mesh/subd group is definitely valid (same rules as pure).
 
@@ -434,20 +494,7 @@ def _mesh_group_fast_ok(scope, key, group, np):
     if verts.size % 3 != 0:
         return False
     vertex_count = int(verts.size) // 3
-    if counts.size:
-        if bool(((counts < 3) | (counts > _INT_MAX)).any()):
-            return False
-        try:
-            total = int(counts.sum(dtype=np.uint64))
-        except Exception:
-            return False
-    else:
-        total = 0
-    if total != int(indices.size):
-        return False
-    if indices.size and bool((indices >= vertex_count).any()):
-        return False
-    if not _mesh_indices_unique_fast(counts, indices, np):
+    if not _mesh_topology_fast_ok(counts, indices, vertex_count, np):
         return False
 
     if group == "mesh" and "colors" in present:

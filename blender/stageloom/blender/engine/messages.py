@@ -382,39 +382,72 @@ def _answer_pending(record, stage, rid):
     return sent_at
 
 
-def _ensure_group_atomic(stack_obj, stage_key, nested_rows):
-    """Reconcile the node group, restoring the previous graph on failure."""
-    name = nodes.group_name(stage_key)
-    group = bpy.data.node_groups.get(name)
-    backup = nodes.snapshot_group(group) if group is not None else None
-    object_names = nodes.object_references(group)
-    try:
-        nodes.ensure_group(stack_obj, stage_key, nested_rows)
-    except BaseException:
-        current = bpy.data.node_groups.get(name)
-        if backup is None:
+class _GroupRollback:
+    """Lazy node-group backup for a same-hash non-repair reconciliation."""
+
+    def __init__(self, name):
+        self.name = name
+        self.group = None
+        self.backup = None
+        self.object_names = {}
+
+    def prepare_group_rebuild(self, group):
+        self.group = group
+        self.backup = nodes.snapshot_group(group)
+        self.object_names = nodes.object_references(group)
+        return self.backup, self.object_names
+
+    def restore(self):
+        if self.backup is None:
+            return
+        current = bpy.data.node_groups.get(self.name)
+        if current is not None and self.group is not None and (
+            current.as_pointer() == self.group.as_pointer()
+        ):
+            nodes.restore_group(current, self.backup, object_names=self.object_names)
+        else:
             if current is not None:
                 try:
                     bpy.data.node_groups.remove(current)
                 except (ReferenceError, RuntimeError):
                     pass
-        else:
-            if current is not None and group is not None and (
-                current.as_pointer() == group.as_pointer()
-            ):
-                nodes.restore_group(current, backup, object_names=object_names)
-            else:
-                if current is not None:
-                    try:
-                        bpy.data.node_groups.remove(current)
-                    except (ReferenceError, RuntimeError):
-                        pass
-                restored = bpy.data.node_groups.new(name, "GeometryNodeTree")
-                nodes.restore_group(restored, backup, object_names=object_names)
-        nodes.discard_group_snapshot(backup)
+            restored = bpy.data.node_groups.new(self.name, "GeometryNodeTree")
+            nodes.restore_group(
+                restored, self.backup, object_names=self.object_names
+            )
+        nodes.discard_group_snapshot(self.backup)
+        self.backup = None
+
+    def discard(self):
+        if self.backup is not None:
+            nodes.discard_group_snapshot(self.backup)
+            self.backup = None
+
+
+def _ensure_group_atomic(stack_obj, stage_key, nested_rows):
+    """Reconcile the node group, restoring the previous graph on failure.
+
+    The backup is taken lazily only when the builder actually rebuilds an
+    existing group, so an unchanged same-hash answer pays no copy.
+    """
+    name = nodes.group_name(stage_key)
+    existed = bpy.data.node_groups.get(name) is not None
+    rollback = _GroupRollback(name)
+    try:
+        nodes.ensure_group(stack_obj, stage_key, nested_rows, rollback=rollback)
+    except BaseException:
+        if rollback.backup is not None:
+            rollback.restore()
+        elif not existed:
+            current = bpy.data.node_groups.get(name)
+            if current is not None:
+                try:
+                    bpy.data.node_groups.remove(current)
+                except (ReferenceError, RuntimeError):
+                    pass
         raise
     else:
-        nodes.discard_group_snapshot(backup)
+        rollback.discard()
 
 
 def _handle_response(header, sections):

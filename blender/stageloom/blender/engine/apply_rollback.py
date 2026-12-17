@@ -456,25 +456,20 @@ class ApplySnapshot:
             self._cleanup_dangling()
             raise
 
-    def capture_group(self):
-        """Snapshot the existing node group before a rebuild can mutate it.
+    def prepare_group_rebuild(self, group):
+        """Snapshot ``group`` when ``nodes.ensure_group`` is about to rebuild it.
 
-        Called lazily just before ``nodes.ensure_group`` only when the apply
-        predicts a rebuild; an unchanged hot-path group pays no copy at all.
+        Adopted by the builder only after its signature/object match check has
+        already failed, so an unchanged hot-path group pays no copy at all and
+        a rebuild keeps exactly one backup (the builder does not copy again).
         """
-        if self._origin_group is None:
-            return
-        if self._group is not None:
-            return
-        name = self._origin_group["name"]
-        group = bpy.data.node_groups.get(name)
-        if group is None:
-            return
-        self._group = {
-            "name": group.name,
-            "pointer": group.as_pointer(),
-            "backup": nodes.snapshot_group(group),
-        }
+        if self._group is None:
+            self._group = {
+                "name": group.name,
+                "pointer": group.as_pointer(),
+                "backup": nodes.snapshot_group(group),
+            }
+        return self._group["backup"], self._group_objects
 
     def _capture_collection_shell(self, coll):
         return {

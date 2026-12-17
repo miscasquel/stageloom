@@ -52,7 +52,7 @@ def migrate_names():
                 modifier.name = MODIFIER_PREFIX + modifier.name[len(OLD_MODIFIER_PREFIX):]
 
 
-def ensure_group(stack_obj, stage_key, nested_rows=None):
+def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
     """The node group for one stage, wired to all of its helpers and block
     definitions, nested placements included. Returns the group.
 
@@ -63,6 +63,11 @@ def ensure_group(stack_obj, stage_key, nested_rows=None):
     (its points carry the child index in a ``child`` attribute). Child chains
     are shared, so a nested placement is one instance per row and the graph
     grows with definitions and distinct placements, never with depth.
+
+    ``rollback`` is an optional owner of the failure transaction (the apply
+    snapshot or a same-hash repair guard). It is asked for a backup only when
+    this call is actually about to rebuild an existing group; on failure it
+    owns restoration, so no second snapshot copy is taken here.
     """
     if _group_updates_held:
         # A native bake is running. The group already exists and is wired for
@@ -78,14 +83,21 @@ def ensure_group(stack_obj, stage_key, nested_rows=None):
         group, helpers_map, definitions, signature, nested_rows
     ):
         return group
+    existed = group is not None
+    external = False
     if group is None:
         group = bpy.data.node_groups.new(name, "GeometryNodeTree")
         backup = None
-    else:
+        group_objects = None
+    elif rollback is not None:
         # A rebuild mutates the existing group in place (callers hold its
-        # pointer and modifiers point at it). Keep a copy-on-write backup so a
-        # failure halfway through the builder restores the exact old graph
-        # instead of leaving a half-cleared node tree live.
+        # pointer and modifiers point at it). The owner supplies the one
+        # copy-on-write backup and restores it if this call or a later writer
+        # fails.
+        backup, group_objects = rollback.prepare_group_rebuild(group)
+        external = True
+    else:
+        # Direct callers keep the builder's own atomic backup.
         backup = snapshot_group(group)
         group_objects = object_references(group)
     try:
@@ -93,19 +105,19 @@ def ensure_group(stack_obj, stage_key, nested_rows=None):
             group, helpers_map, definitions, nested_rows, signature, stage_key
         )
     except BaseException:
-        if backup is None:
+        if not existed:
             try:
                 bpy.data.node_groups.remove(group)
             except (ReferenceError, RuntimeError):
                 pass
-        else:
+        elif not external:
             try:
                 restore_group(group, backup, object_names=group_objects)
             finally:
                 discard_group_snapshot(backup)
         raise
     else:
-        if backup is not None:
+        if backup is not None and not external:
             discard_group_snapshot(backup)
     return group
 
