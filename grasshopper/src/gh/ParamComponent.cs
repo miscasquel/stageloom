@@ -129,12 +129,12 @@ namespace Stageloom
             string type = TypeName(typeIndex);
             StageSlot slot = GhLink.Slot(this, key);
             object value = null;
-            // One read of the published snapshot: the socket thread replaces the
-            // dictionary whole, so a local keeps this solve on one request even
-            // if another lands meanwhile.
-            Dictionary<string, object> parameters = slot.Params;
-            if (parameters != null)
-                parameters.TryGetValue(_paramId.ToString(), out value);
+            // Read the solve's immutable input snapshot: a newer request may
+            // replace the slot's accepted params mid-solve, but every Param
+            // component in this solve still sees the pinned request's values.
+            SolveInput input = GhLink.ReadSolveInput(slot);
+            if (input.Parameters != null)
+                input.Parameters.TryGetValue(_paramId.ToString(), out value);
             if (value == null) value = ParamValues.ParseDefault(type, defaultText);
             // Coerce once to the declared type: the value may be left over from
             // a previous type, and the default must never be published untyped.

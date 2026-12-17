@@ -14,6 +14,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Data;
@@ -56,6 +57,7 @@ namespace Stageloom.Tests.Console
                 RunRefusedRefInvalidation(server, stageIn, stageOut);
                 RunStageOutNoRequest(server, stageOut);
                 RunStageOutDependentAnswer(server, stageOut);
+                RunSolveSnapshotComponents(server, stageIn, stageOut);
                 RunStageOutTopologyToken(server, stageOut);
                 RunEmptyFrame(server, stageIn);
                 RunOneWayTests(server);
@@ -578,6 +580,244 @@ namespace Stageloom.Tests.Console
             Check("the queued key answers in its own batch",
                 GhLink.ShouldAnswer(queued), "");
             GhLink.EndRequestSolveForTest();
+        }
+
+        /// <summary>A slow solve with several components all read the pinned
+        /// input snapshot captured when the batch began. A newer request that
+        /// arrives mid-solve updates the accepted slot and queues the next
+        /// batch (latest wins), but every remaining component in the old solve
+        /// still sees the old rid, params and frame, and answers the old rid.
+        /// No second solve starts until the first finishes, so each request
+        /// advances a stateful graph exactly once.</summary>
+        private static void RunSolveSnapshotComponents(FakeServer server,
+                                                       StageInHarness stageIn,
+                                                       StageOutHarness stageOut)
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("solve input snapshot components");
+
+            const string key = "component-snapshot";
+            const string ridA = "sha256:component-snapshot-a";
+            const string ridB = "sha256:component-snapshot-b";
+            var param = new ParamHarness();
+            try
+            {
+                GhLink.Register(param);
+                FieldInfo idField = typeof(ParamComponent).GetField("_paramId",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                Guid paramId = (Guid)idField.GetValue(param);
+
+                GhLink.PublishStageIn(stageIn, key, true);
+                GhLink.PublishStageOut(stageOut, key, true);
+                param.Run(ParamData(param, key));
+
+                SendSnapshotRequest(server, key, ridA, "sha256:component-hash-a",
+                    paramId, 1.0, "old_attr", Sections());
+                StageSlot slot = WaitSlot(key, ridA);
+                Check("snapshot component request A holds old inputs",
+                    slot.Rid == ridA && slot.Frame.Rid == ridA
+                    && SnapshotParam(slot, paramId, 1.0),
+                    "rid=" + slot.Rid + " params=" + Json.WriteCanonical(slot.Params));
+                Check("snapshot component batch A starts",
+                    GhLink.BeginRequestSolveForTest(), "no request context started");
+                Check("snapshot component batch A pins A",
+                    slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA,
+                    "solve rid=" + slot.SolveRid);
+
+                // One component reads A before the newer request arrives.
+                FakeDa firstIn = StageInData(stageIn, key);
+                stageIn.Run(firstIn);
+                Check("stage in before mid-solve reads A",
+                    Output(firstIn, "Request ID") == ridA
+                    && Output(firstIn, "Status") == "ok"
+                    && OutputListContains(firstIn, "Attributes", "old_attr"),
+                    "rid=" + Output(firstIn, "Request ID")
+                    + " status=" + Output(firstIn, "Status"));
+                FakeDa firstParam = ParamData(param, key);
+                param.Run(firstParam);
+                Check("param before mid-solve reads A",
+                    ParamValue(firstParam) == 1.0,
+                    "value=" + ParamValue(firstParam));
+
+                // Request B lands while batch A is still running.
+                SendSnapshotRequest(server, key, ridB, "sha256:component-hash-b",
+                    paramId, 2.0, "new_attr", Sections());
+                Check("mid-solve request B updates accepted state",
+                    WaitSnapshotAccepted(key, ridB, paramId, 2.0),
+                    "accepted state did not move");
+                Check("mid-solve request B queues only the next solve",
+                    !GhLink.BeginRequestSolveForTest(), "a second solve started");
+
+                // Components that run later in batch A still read A only.
+                FakeDa lateIn = StageInData(stageIn, key);
+                stageIn.Run(lateIn);
+                Check("stage in after mid-solve still reads A",
+                    Output(lateIn, "Request ID") == ridA
+                    && Output(lateIn, "Status") == "ok"
+                    && OutputListContains(lateIn, "Attributes", "old_attr")
+                    && !OutputListContains(lateIn, "Attributes", "new_attr"),
+                    "rid=" + Output(lateIn, "Request ID")
+                    + " attrs=" + AttributeText(lateIn));
+                FakeDa lateParam = ParamData(param, key);
+                param.Run(lateParam);
+                Check("param after mid-solve still reads A",
+                    ParamValue(lateParam) == 1.0,
+                    "value=" + ParamValue(lateParam));
+
+                FakeDa oldOut = StageOutData(stageOut, key);
+                oldOut.Inputs["Geometry"] =
+                    new List<IGH_Goo> { new GH_Point(new Point3d(0, 0, 0)) };
+                stageOut.Run(oldOut);
+                Dictionary<string, object> answerA = ReadUntil(server, "response");
+                Check("stage out in batch A answers A",
+                    (bool)OutputValue(oldOut, "Sent")
+                    && Output(oldOut, "Status") == "ok"
+                    && Json.GetString(answerA, "stage") == key
+                    && Json.GetString(answerA, "rid") == ridA,
+                    "sent=" + OutputValue(oldOut, "Sent")
+                    + " answer=" + Json.WriteCanonical(answerA));
+                Check("stale batch A status leaves B waiting",
+                    slot.Status == "waiting" && slot.InStatus == "waiting"
+                    && slot.OutStatus == "waiting",
+                    "status=" + slot.Status + " in=" + slot.InStatus
+                    + " out=" + slot.OutStatus);
+                Check("still no second solve before A finishes",
+                    !GhLink.BeginRequestSolveForTest(), "");
+
+                // SolutionEnd releases A and starts B's batch exactly once.
+                GhLink.EndRequestSolveForTest();
+                Check("finishing A makes room for B",
+                    string.IsNullOrEmpty(slot.SolveRid)
+                    && GhLink.BeginRequestSolveForTest(),
+                    "B batch did not start");
+                Check("next batch pins B",
+                    slot.SolveRid == ridB && GhLink.AnswerRid(slot) == ridB,
+                    "solve rid=" + slot.SolveRid);
+
+                FakeDa newIn = StageInData(stageIn, key);
+                stageIn.Run(newIn);
+                Check("stage in in batch B reads B",
+                    Output(newIn, "Request ID") == ridB
+                    && Output(newIn, "Status") == "ok"
+                    && OutputListContains(newIn, "Attributes", "new_attr")
+                    && !OutputListContains(newIn, "Attributes", "old_attr"),
+                    "rid=" + Output(newIn, "Request ID")
+                    + " attrs=" + AttributeText(newIn));
+                FakeDa newParam = ParamData(param, key);
+                param.Run(newParam);
+                Check("param in batch B reads B",
+                    ParamValue(newParam) == 2.0,
+                    "value=" + ParamValue(newParam));
+                FakeDa newOut = StageOutData(stageOut, key);
+                newOut.Inputs["Geometry"] =
+                    new List<IGH_Goo> { new GH_Point(new Point3d(0, 0, 0)) };
+                stageOut.Run(newOut);
+                Dictionary<string, object> answerB = ReadUntil(server, "response");
+                Check("stage out in batch B answers B",
+                    (bool)OutputValue(newOut, "Sent")
+                    && Output(newOut, "Status") == "ok"
+                    && Json.GetString(answerB, "stage") == key
+                    && Json.GetString(answerB, "rid") == ridB,
+                    "sent=" + OutputValue(newOut, "Sent")
+                    + " answer=" + Json.WriteCanonical(answerB));
+                Check("batch B writes its settled status",
+                    slot.Status == "ok" && slot.InStatus == "ok"
+                    && slot.OutStatus == "ok",
+                    "status=" + slot.Status + " in=" + slot.InStatus
+                    + " out=" + slot.OutStatus);
+
+                GhLink.EndRequestSolveForTest();
+                Check("each request produced one solve",
+                    !GhLink.BeginRequestSolveForTest(),
+                    "an extra solve was queued");
+                Quiet(slot);
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL solve input snapshot components: " + ex);
+            }
+            finally
+            {
+                GhLink.EndRequestSolveForTest();
+                while (GhLink.BeginRequestSolveForTest()) GhLink.EndRequestSolveForTest();
+                GhLink.Unregister(param);
+            }
+        }
+
+        private static void SendSnapshotRequest(FakeServer server, string key,
+            string rid, string hash, Guid paramId, double value, string attrName,
+            List<Section> sections)
+        {
+            var header = new Dictionary<string, object>();
+            header["type"] = "request";
+            header["stage"] = key;
+            header["rid"] = rid;
+            var geom = new Dictionary<string, object>();
+            geom["mode"] = "full";
+            geom["hash"] = hash;
+            header["geom"] = geom;
+            var parameters = new Dictionary<string, object>();
+            parameters[paramId.ToString()] = value;
+            header["params"] = parameters;
+            header["attributes"] = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "group", "mesh" }, { "name", attrName },
+                    { "type", "INT" }, { "domain", "POINT" },
+                },
+            };
+            server.Send(FrameCodec.Encode(header, sections));
+        }
+
+        private static bool WaitSnapshotAccepted(string key, string rid,
+            Guid paramId, double value)
+        {
+            DateTime end = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < end)
+            {
+                StageSlot slot = GhLink.FindSlot(key);
+                if (slot != null && slot.Rid == rid && slot.Frame.Rid == rid
+                    && SnapshotParam(slot, paramId, value))
+                    return true;
+                Thread.Sleep(20);
+            }
+            return false;
+        }
+
+        private static bool SnapshotParam(StageSlot slot, Guid paramId, double expected)
+        {
+            if (slot == null || slot.Params == null) return false;
+            object raw;
+            if (!slot.Params.TryGetValue(paramId.ToString(), out raw)) return false;
+            return Convert.ToDouble(raw,
+                System.Globalization.CultureInfo.InvariantCulture) == expected;
+        }
+
+        private static double ParamValue(FakeDa da)
+        {
+            object value = OutputValue(da, "Value");
+            return Convert.ToDouble(value,
+                System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static bool OutputListContains(FakeDa da, string name, string value)
+        {
+            IList list = OutputValue(da, name) as IList;
+            if (list == null) return false;
+            foreach (object item in list)
+                if (item as string == value) return true;
+            return false;
+        }
+
+        private static string AttributeText(FakeDa da)
+        {
+            IList list = OutputValue(da, "Attributes") as IList;
+            if (list == null) return "(none)";
+            var parts = new List<string>();
+            foreach (object item in list) parts.Add(Convert.ToString(item));
+            return string.Join(",", parts.ToArray());
         }
 
         /// <summary>The ok response carries the additive base-topology token

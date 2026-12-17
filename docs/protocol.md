@@ -129,6 +129,7 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
   warned fallback in §8.
 - `params` maps parameter `id` to a value cast to the schema type before encoding: floats as JSON numbers, ints as integers, bools as `true`/`false`, vectors and colors as arrays of three numbers, value lists as integers (the index), text as strings.
 - `attributes` (optional) lists the attribute sections the request carries (§5.1). It is present only with `sections`, so a `ref` request never carries it.
+- GH pins the complete solve input for a requested key — `rid`, params and held geometry — when its solve batch begins. A newer request may replace the accepted request while that solve is running, but it does not change the in-flight inputs or start a second solve concurrently; the latest queued request per key is solved in the next batch after the current solution ends. The answer still carries the pinned snapshot's `rid`.
 - `geom.mode` is `full` or `ref`.
   - `full`: `sections` carries the geometry (§5). `hash` is the geometry hash. It replaces the accepted request state and held geometry for the stage, including after an earlier refusal.
   - `ref`: `sections` is empty. `hash` names geometry GH already holds for this stage. GH validates the ref against its held geometry before accepting the request: a served ref publishes its new `rid`/params with the reused geometry. If GH does not hold that geometry, it answers `unknown_ref` for that `rid`, does not accept the refused `rid`/params, invalidates the held geometry, and answers no solve for the stage under any `rid` until Blender resends `full`. A later `ref` is refused the same way.
@@ -145,7 +146,7 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
  "sections":[ … ]}
 ```
 
-- `rid` echoes the request's `rid`. For a GH-initiated change (a slider upstream of Stage Out moved), `rid` is the last one received for that stage.
+- `rid` echoes the request's `rid`. It names the immutable solve snapshot the answer's inputs came from, so a newer request arriving mid-solve cannot relabel this answer; if Blender has already superseded that rid, it drops the stale answer by the normal §6.4 rule. For a GH-initiated change (a slider upstream of Stage Out moved), `rid` is the last one received for that stage.
 - `status` is `ok` or `error`. An `error` response has no sections, and `error` holds `{"code": …, "message": …}`.
 - `out_hash` identifies the output. Blender compares it for equality and never recomputes it (see §6.3).
 - `geom` (optional, additive) carries `{"topology": "<token>"}` when the response has any `mesh.*` or `subd.*` group. The token identifies the topology of every mesh helper the response writes: the base mesh/SubD group and each `idef.<i>.<part>.*` definition geometry group, by group name, vertex element count and raw `face_counts`/`face_indices` bytes, under the base or definition index/part. It deliberately excludes positions, colours, creases, attributes, curves, points, definition names and response order. Blender may reuse a helper's existing polygons and loops when the stored token equals this one and the vertex/face/loop counts agree; positions, colours, creases and attributes are still written. A changed token rebuilds every mesh helper in that response, and an absent or malformed field takes the verified path. The token is opaque to consumers, is not part of `out_hash`, and is never present on an error response.
@@ -433,7 +434,7 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 
 **Connect.** GH sends `hello`, then one `schema` per stage. Blender sends the current `request` for each stage, with `geom.mode = "full"` for the first request after a connection (GH may have lost its geometry).
 
-**Steady state.** Blender sends `request`s as the stack changes. GH sends `response`s after each solve whose output changed, and `schema` when declarations change.
+**Steady state.** Blender sends `request`s as the stack changes. GH sends `response`s after each solve whose output changed, and `schema` when declarations change. Requests arriving during a Grasshopper solution update accepted state and coalesce into at most one next batch (latest request per stage wins); the in-flight solve keeps reading its pinned snapshot and cannot start a second solve until it ends.
 
 **Disconnect.** Blender keeps the last good output and sets the closed session's stages to `disconnected`; other live sessions and the stages they own are unaffected. GH retries with backoff, starting at 0.5 s and capped at 5 s. No user action is needed.
 
@@ -585,3 +586,10 @@ frame without it.
   that stage until a `full` request arrives; the `unknown_ref` error still
   tells Blender to resend in full (§4.3, §4.6,
   [ADR 0024](decisions/0024-ref-refusal-invalidates-held-geometry.md)).
+- 2026-12-17: no wire change. GH captures an immutable per-key solve input
+  (`rid`, params, held frame) when a request batch begins, so a request arriving
+  mid-solve updates accepted state and queues the next batch (latest wins)
+  without changing the in-flight solve's inputs or starting a second solve; a
+  refused ref cancels that snapshot and a recovered `full` waits for its own
+  batch (§4.3, §4.4, §7,
+  [ADR 0025](decisions/0025-solve-input-snapshots.md)).

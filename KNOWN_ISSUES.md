@@ -24,18 +24,6 @@ Rhino/Grasshopper version, stage state, and the relevant log lines in the issue.
 
 ### Medium
 
-#### 4. A request arriving during a solve can replace that solve's inputs
-
-Only the answer RID is pinned for a solve. A newer request can replace the
-slot's parameters and held frame while the current solve is still running.
-Components that have not yet read their inputs can consume the newer request
-while the answer is labelled as the older one. Stateful definitions may advance
-more than once for one Blender frame.
-
-**Workaround:** avoid editing parameters, scrubbing, or changing frame while a
-slow stateful solve is running. Use **Play Every Frame** where frame correctness
-matters.
-
 #### 10. Play Every Frame can skip an outstanding same-frame answer
 
 The playback gate clears the pending entry but keeps the saved RID and frame. If
@@ -167,6 +155,18 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
 Recent releases have fixed the Clear Bake deleted-stack crash, whole-object
 deletion session-state leak, runtime duplicate-key splitting, stale-answer
 application, bake-token release, and the large instance/crease write path.
+
+The mid-solve input replacement issue formerly listed as Medium issue #4 is
+fixed in the working tree: `RequestScheduler` snapshots each requested key's
+immutable solve input (`rid`, params and held frame) when a batch starts, and
+Stage In, Stage Out and Param read only that snapshot for the whole solve. A
+newer request updates the slot's accepted state and queues at most the next
+batch (latest per key wins) without changing the in-flight solve's inputs or
+starting a second solve before `SolutionEnd`; answers carry the pinned rid and
+late status writes are dropped. A refused ref still cancels the active solve
+and keeps its held geometry invalid until the full resend runs in the next
+batch. See [docs/protocol.md](docs/protocol.md) §4.3, §4.4 and §7 and
+[ADR 0025](docs/decisions/0025-solve-input-snapshots.md).
 
 The refused-ref stale-answer issue formerly listed as Medium issue #7 is fixed
 in the working tree: a request is validated before it replaces accepted state.

@@ -110,11 +110,12 @@ namespace Stageloom
             }
 
             StageSlot slot = GhLink.Slot(this, key);
-            // Read the frame once: a request arriving during this solve must
-            // not pair its sections with this frame's attributes or rid. The
-            // epoch is read with it so a late verdict can be dropped.
-            int statusEpoch;
-            HeldFrame held = GhLink.ReadFrame(slot, out statusEpoch);
+            // Read the solve's immutable input once: the frame, attributes, rid
+            // and epoch belong together for this whole solve. An active
+            // request batch pins them, so a newer request arriving mid-solve
+            // updates the slot's accepted state without changing this result.
+            SolveInput input = GhLink.ReadSolveInput(slot);
+            HeldFrame held = input.Frame;
             string status = slot.InStatus;
             string message = slot.InMessage;
             string requestRid = held.Rid;
@@ -154,27 +155,31 @@ namespace Stageloom
                     AddRuntimeMessage(GH_RuntimeMessageLevel.Error,
                         "Stage In: " + error);
                 }
-                // Commit only if the frame that produced this result is still
-                // current. A refused ref invalidates it, and a newer request
-                // replaces it; neither may inherit this old result.
-                bool current = GhLink.IsFrameCurrent(slot, held, statusEpoch);
+                // Commit only while this solve's input is still valid. A pinned
+                // solve survives a newer accepted request (it answers its own
+                // rid); a refused ref cancels it, and a user-driven read loses
+                // when the accepted frame/epoch moves.
+                bool current = GhLink.IsSolveInputCurrent(slot, input);
                 if (current)
                 {
-                    GhLink.SetInStatus(slot, held, statusEpoch, buildStatus, buildMessage);
-                    current = GhLink.IsFrameCurrent(slot, held, statusEpoch);
+                    GhLink.SetInStatus(slot, held, input.StatusEpoch,
+                        buildStatus, buildMessage);
+                    current = GhLink.IsSolveInputCurrent(slot, input);
                 }
                 if (current)
                 {
                     // The import succeeded. Do not inherit Stage Out's verdict:
                     // the shared status made a Stage Out failure look like a
-                    // Stage In failure.
+                    // Stage In failure. For a pinned solve whose accepted slot
+                    // has moved on, SetInStatus drops the late write above but
+                    // this solve's output still names its own request.
                     status = buildStatus;
                     message = buildMessage;
                 }
                 else
                 {
                     geometry.Clear();
-                    HeldFrame latest = GhLink.ReadFrame(slot, out statusEpoch);
+                    HeldFrame latest = GhLink.ReadSolveInput(slot).Frame;
                     requestRid = "";
                     status = slot.InStatus;
                     message = slot.InMessage;
@@ -303,6 +308,10 @@ namespace Stageloom
             }
 
             StageSlot slot = GhLink.Slot(this, key);
+            // Read once: a request arriving mid-solve may replace the slot's
+            // accepted state, but this solve answers the rid and writes status
+            // only while its own immutable input snapshot is still current.
+            SolveInput input = GhLink.ReadSolveInput(slot);
             bool sent = false;
             string outHash = "";
             string status = slot.OutStatus;
@@ -396,31 +405,42 @@ namespace Stageloom
                     Dictionary<string, object> topologyHeader = TopologyHeader(sections);
                     // A request-driven stage always answers: Blender is waiting
                     // for this rid. A user-driven solve whose answer is
-                    // byte-identical to the last send is quiet.
-                    if (slot.ShouldSend(answerRid, outHash, GhLink.IsRequestDriven(key)))
+                    // byte-identical to the last send is quiet. A cancelled or
+                    // superseded user solve does not answer.
+                    if (GhLink.IsSolveInputCurrent(slot, input))
                     {
-                        var header = new Dictionary<string, object>();
-                        header["type"] = "response";
-                        header["stage"] = key;
-                        header["rid"] = answerRid;
-                        header["out_hash"] = outHash;
-                        header["status"] = "ok";
-                        header["warnings"] = warningList;
-                        header["counts"] = counts;
-                        if (topologyHeader != null)
-                            header["geom"] = topologyHeader;
-                        if (attributes.Count > 0)
-                            header["attributes"] = attributes;
-                        if (definitions.Count > 0)
-                            header["definitions"] = definitions;
-                        GhLink.Enqueue(FrameCodec.Encode(header, sections));
-                        slot.MarkSent(answerRid, outHash);
-                        sent = true;
+                        if (slot.ShouldSend(answerRid, outHash,
+                                GhLink.IsRequestDriven(key)))
+                        {
+                            var header = new Dictionary<string, object>();
+                            header["type"] = "response";
+                            header["stage"] = key;
+                            header["rid"] = answerRid;
+                            header["out_hash"] = outHash;
+                            header["status"] = "ok";
+                            header["warnings"] = warningList;
+                            header["counts"] = counts;
+                            if (topologyHeader != null)
+                                header["geom"] = topologyHeader;
+                            if (attributes.Count > 0)
+                                header["attributes"] = attributes;
+                            if (definitions.Count > 0)
+                                header["definitions"] = definitions;
+                            GhLink.Enqueue(FrameCodec.Encode(header, sections));
+                            slot.MarkSent(answerRid, outHash);
+                            sent = true;
+                        }
+                        status = "ok";
+                        // A late status from a superseded solve must not clear
+                        // the newer request's waiting state.
+                        GhLink.SetOutStatusIfCurrent(slot, input, "ok", "");
+                        foreach (WireWarning warning in warnings)
+                            AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, warning.Message);
                     }
-                    status = "ok";
-                    GhLink.SetOutStatus(slot, "ok", "");
-                    foreach (WireWarning warning in warnings)
-                        AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, warning.Message);
+                    else
+                    {
+                        status = slot.OutStatus;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -431,7 +451,7 @@ namespace Stageloom
                     // stage's `error` state and keeps the last good output.
                     // Only when nothing was sent — an exception after the ok
                     // frame went out must not answer the same request twice.
-                    if (!sent)
+                    if (!sent && GhLink.IsSolveInputCurrent(slot, input))
                     {
                         var error = new Dictionary<string, object>();
                         error["code"] = "gh_solve_failed";
@@ -453,7 +473,7 @@ namespace Stageloom
                         errorHeader["error"] = error;
                         errorHeader["warnings"] = new List<object>();
                         errorHeader["counts"] = errorCounts;
-                        GhLink.SetOutStatus(slot, "error", ex.Message);
+                        GhLink.SetOutStatusIfCurrent(slot, input, "error", ex.Message);
                         // The error answer supersedes the last good one: the
                         // next user solve must be free to send the recovered
                         // output even when it matches the old hash.
@@ -469,7 +489,7 @@ namespace Stageloom
                 // instead of sending an unsolicited empty ok frame or looking
                 // like a stalled request to RetryStaleSolves.
                 status = "idle";
-                GhLink.SetOutStatus(slot, "idle", "");
+                GhLink.SetOutStatusIfCurrent(slot, input, "idle", "");
             }
             da.SetData("Sent", sent);
             da.SetData("Output hash", outHash);

@@ -1,9 +1,10 @@
 // Stageloom link facade for components, live scripts and the console suites.
 // StageRegistry owns claims/slots, LinkConnection the socket/outbox,
 // RequestScheduler the one in-flight solve, ProtocolHandler inbound frames,
-// Publication hello/schema/units, and StageSlot/HeldFrame the per-stage
-// snapshot. This type forwards the stable names and coordinates the few
-// lifecycle transitions that span owners. It owns only the note buffer.
+// Publication hello/schema/units, and StageSlot/HeldFrame/SolveInput the
+// per-stage accepted and per-solve snapshots. This type forwards the stable
+// names and coordinates the few lifecycle transitions that span owners. It
+// owns only the note buffer.
 
 using System;
 using System.Collections.Generic;
@@ -140,12 +141,25 @@ namespace Stageloom
         {
             StageSlot.SetOutStatus(slot, status, message);
         }
+        internal static bool SetOutStatusIfCurrent(StageSlot slot, SolveInput input,
+                                                   string status, string message)
+        {
+            return StageSlot.SetOutStatusIfCurrent(slot, input, status, message);
+        }
         public static void SetInStatus(StageSlot slot, HeldFrame frame, int statusEpoch,
                                        string status, string message)
         {
             StageRegistry.SetInStatus(slot, frame, statusEpoch, status, message);
         }
         internal static bool StageAnswers(string key) { return StageRegistry.StageAnswers(key); }
+        internal static SolveInput ReadSolveInput(StageSlot slot)
+        {
+            return StageSlot.ReadSolveInput(slot);
+        }
+        internal static bool IsSolveInputCurrent(StageSlot slot, SolveInput input)
+        {
+            return StageSlot.IsSolveInputCurrent(slot, input);
+        }
         internal static HeldFrame ReadFrame(StageSlot slot, out int statusEpoch)
         {
             return StageSlot.ReadFrame(slot, out statusEpoch);

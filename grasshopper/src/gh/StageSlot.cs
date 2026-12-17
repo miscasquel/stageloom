@@ -1,11 +1,12 @@
 // The per-stage frame and status halves of the link.
 //
-// StageSlot is the only place one stage's inbound frame, request rid and
+// StageSlot is the only place one stage's accepted request, held frame and
 // direction verdicts live. ProtocolHandler validates a request before
-// accepting it and replaces the frame as one immutable snapshot; a refused ref
-// invalidates the frame without taking its rid/params. RequestScheduler pins
-// the solve rid; Stage In/Out transition the halves. HeldFrame.Empty is the
-// only "no frame".
+// accepting it and replaces the accepted state as one immutable snapshot; a
+// refused ref invalidates the frame without taking its rid/params.
+// RequestScheduler captures a separate immutable SolveInput per active key so
+// a request arriving mid-solve cannot mutate the inputs of that solve.
+// Stage In/Out transition the halves. HeldFrame.Empty is the only "no frame".
 
 using System;
 using System.Collections.Generic;
@@ -40,6 +41,48 @@ namespace Stageloom
             new List<object>(), "");
     }
 
+    /// <summary>Immutable inputs for one solve pass: the pinned rid, parameter
+    /// snapshot and held geometry frame. A solve batch reads only this snapshot
+    /// until SolutionEnd even when a newer request replaces the slot's accepted
+    /// state. A cancelled snapshot keeps the old params but carries no frame or
+    /// rid, so a solve dropped by a refused ref cannot fall through to the next
+    /// accepted request.</summary>
+    internal sealed class SolveInput
+    {
+        public readonly string Rid;
+        public readonly Dictionary<string, object> Parameters;
+        public readonly HeldFrame Frame;
+        public readonly int StatusEpoch;
+        public readonly bool Pinned;
+        public readonly bool Cancelled;
+
+        internal SolveInput(string rid, Dictionary<string, object> parameters,
+                            HeldFrame frame, int statusEpoch, bool pinned,
+                            bool cancelled)
+        {
+            Rid = rid ?? "";
+            Parameters = parameters ?? new Dictionary<string, object>();
+            Frame = frame ?? HeldFrame.Empty;
+            StatusEpoch = statusEpoch;
+            Pinned = pinned;
+            Cancelled = cancelled;
+        }
+
+        internal SolveInput AsPinned()
+        {
+            return new SolveInput(Rid, Parameters, Frame, StatusEpoch, true, Cancelled);
+        }
+
+        internal SolveInput AsCancelled()
+        {
+            return new SolveInput("", Parameters, HeldFrame.Empty, StatusEpoch,
+                Pinned, true);
+        }
+
+        internal static readonly SolveInput Empty = new SolveInput(
+            "", new Dictionary<string, object>(), HeldFrame.Empty, 0, false, false);
+    }
+
     /// <summary>What one stage has been told by Blender.</summary>
     public class StageSlot
     {
@@ -59,6 +102,11 @@ namespace Stageloom
             get { return _frame; }
             internal set { _frame = value; }
         }
+        // The active solve batch's immutable input snapshot. AcceptRequest
+        // replaces the accepted fields above without touching this reference;
+        // only BeginSolve/CancelSolve/EndSolve change it under State.
+        private volatile SolveInput _solve;
+        internal SolveInput ActiveSolve { get { return _solve; } }
         public volatile string Status = "waiting";
         public volatile string Message = "";
         internal volatile int StatusEpoch = 0;
@@ -100,7 +148,7 @@ namespace Stageloom
 
         /// <summary>Commits one validated request and its held-frame snapshot
         /// as the accepted state. Only a validated full request or a servable
-        /// ref may call this.</summary>
+        /// ref may call this. An in-flight solve keeps its own SolveInput.</summary>
         internal void AcceptRequest(string rid, Dictionary<string, object> parameters,
                                     HeldFrame frame)
         {
@@ -125,7 +173,7 @@ namespace Stageloom
         {
             Frame = HeldFrame.Empty;
             GeometryInvalid = true;
-            EndSolve();
+            CancelSolve();
             Status = "unknown_ref";
             Message = message;
             InStatus = "unknown_ref";
@@ -135,18 +183,64 @@ namespace Stageloom
             StatusEpoch++;
         }
 
-        internal void BeginSolve(string rid, DateTime started)
+        private static Dictionary<string, object> CopyParams(
+            Dictionary<string, object> parameters)
         {
-            SolveRid = rid;
+            return parameters == null
+                ? new Dictionary<string, object>()
+                : new Dictionary<string, object>(parameters);
+        }
+
+        /// <summary>Freezes the current accepted request under State. The
+        /// pending request and the pinned solve snapshot both reuse this, so a
+        /// later AcceptRequest cannot change what the solve reads.</summary>
+        internal SolveInput SnapshotAccepted(string rid)
+        {
+            return new SolveInput(rid ?? Rid, CopyParams(Params), Frame,
+                StatusEpoch, false, false);
+        }
+
+        internal void BeginSolve(SolveInput input, DateTime started)
+        {
+            SolveInput pinned = (input ?? SolveInput.Empty).AsPinned();
+            _solve = pinned;
+            SolveRid = pinned.Rid;
             SolveInFlight = true;
             SolveStartedAt = started;
         }
 
-        internal void EndSolve()
+        internal void BeginSolve(string rid, DateTime started)
         {
+            BeginSolve(SnapshotAccepted(rid), started);
+        }
+
+        /// <summary>Drops this key's active solve without letting the running
+        /// batch fall through to a newer accepted request. The cancelled
+        /// snapshot stays until the batch finishes (or is replaced by the next
+        /// BeginSolve), while the public solve state is cleared at once.</summary>
+        internal void CancelSolve()
+        {
+            SolveInput active = _solve;
+            if (active != null && !active.Cancelled) _solve = active.AsCancelled();
             SolveRid = "";
             SolveInFlight = false;
             SolveStartedAt = DateTime.MinValue;
+        }
+
+        internal void EndSolve()
+        {
+            _solve = null;
+            SolveRid = "";
+            SolveInFlight = false;
+            SolveStartedAt = DateTime.MinValue;
+        }
+
+        /// <summary>Clears a cancelled snapshot left by a dropped key when the
+        /// owning batch finishes, without touching an unrelated slot's
+        /// independently set SolveInFlight.</summary>
+        internal void ClearSolveSnapshot()
+        {
+            if (_solve != null) _solve = null;
         }
 
         internal void ApplyOutStatus(string status, string message)
@@ -184,13 +278,35 @@ namespace Stageloom
 
         internal static string AnswerRid(StageSlot slot)
         {
-            if (slot == null || slot.GeometryInvalid) return "";
-            return string.IsNullOrEmpty(slot.SolveRid) ? slot.Rid : slot.SolveRid;
+            if (slot == null) return "";
+            lock (LinkSync.State)
+            {
+                if (slot.GeometryInvalid) return "";
+                SolveInput active = slot._solve;
+                if (active != null && !active.Cancelled
+                    && !string.IsNullOrEmpty(active.Rid))
+                    return active.Rid;
+                return string.IsNullOrEmpty(slot.SolveRid) ? slot.Rid : slot.SolveRid;
+            }
         }
 
         internal static bool HasFrame(HeldFrame frame)
         {
             return frame != null && !object.ReferenceEquals(frame, HeldFrame.Empty);
+        }
+
+        /// <summary>The immutable input this component must read: the active
+        /// solve snapshot while a request batch owns the key, otherwise a
+        /// coherent snapshot of the accepted request.</summary>
+        internal static SolveInput ReadSolveInput(StageSlot slot)
+        {
+            if (slot == null) return SolveInput.Empty;
+            lock (LinkSync.State)
+            {
+                SolveInput active = slot._solve;
+                if (active != null) return active;
+                return slot.SnapshotAccepted(slot.Rid);
+            }
         }
 
         internal static HeldFrame ReadFrame(StageSlot slot, out int statusEpoch)
@@ -202,6 +318,12 @@ namespace Stageloom
             }
             lock (LinkSync.State)
             {
+                SolveInput active = slot._solve;
+                if (active != null)
+                {
+                    statusEpoch = active.StatusEpoch;
+                    return active.Frame;
+                }
                 statusEpoch = slot.StatusEpoch;
                 return slot.Frame;
             }
@@ -214,6 +336,58 @@ namespace Stageloom
             {
                 return slot.StatusEpoch == statusEpoch
                     && object.ReferenceEquals(slot.Frame, frame);
+            }
+        }
+
+        /// <summary>Whether the solve that read this input may still produce a
+        /// result. A pinned solve survives a newer accepted request (it answers
+        /// its own rid); it dies when the batch drops or cancels it. A
+        /// user-driven read dies when the accepted frame or epoch moves.</summary>
+        internal static bool IsSolveInputCurrent(StageSlot slot, SolveInput input)
+        {
+            if (slot == null || input == null) return false;
+            lock (LinkSync.State)
+            {
+                if (slot.GeometryInvalid) return false;
+                if (input.Pinned)
+                {
+                    SolveInput active = slot._solve;
+                    return !input.Cancelled && active != null && !active.Cancelled
+                        && object.ReferenceEquals(active, input);
+                }
+                return slot.StatusEpoch == input.StatusEpoch
+                    && object.ReferenceEquals(slot.Frame, input.Frame);
+            }
+        }
+
+        private static bool IsSolveStatusCurrentLocked(StageSlot slot, SolveInput input)
+        {
+            if (slot == null || input == null) return false;
+            if (slot.GeometryInvalid) return false;
+            if (slot.StatusEpoch != input.StatusEpoch) return false;
+            if (!object.ReferenceEquals(slot.Frame, input.Frame)) return false;
+            if (input.Pinned)
+            {
+                SolveInput active = slot._solve;
+                return !input.Cancelled && active != null && !active.Cancelled
+                    && object.ReferenceEquals(active, input);
+            }
+            return true;
+        }
+
+        internal static bool IsSolveStatusCurrent(StageSlot slot, SolveInput input)
+        {
+            lock (LinkSync.State) { return IsSolveStatusCurrentLocked(slot, input); }
+        }
+
+        internal static bool SetOutStatusIfCurrent(StageSlot slot, SolveInput input,
+            string status, string message)
+        {
+            lock (LinkSync.State)
+            {
+                if (!IsSolveStatusCurrentLocked(slot, input)) return false;
+                slot.ApplyOutStatus(status, message);
+                return true;
             }
         }
 

@@ -28,3 +28,4 @@ Short records of decisions that shape the project. Format: context, decision, co
 | [0022](0022-connection-sessions-and-stage-ownership.md) | Connection sessions own stage keys and per-session metadata | Accepted |
 | [0023](0023-effective-stage-capabilities.md) | Effective enabled Stage In/Out capabilities in hello | Accepted; amends 0010 |
 | [0024](0024-ref-refusal-invalidates-held-geometry.md) | A refused ref invalidates held geometry until full | Accepted |
+| [0025](0025-solve-input-snapshots.md) | Solve batches read an immutable input snapshot | Accepted |

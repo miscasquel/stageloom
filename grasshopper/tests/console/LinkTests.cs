@@ -444,6 +444,7 @@ namespace Stageloom.Tests.Console
             RunStopDuringHandshake();
             RunSolveRetry();
             RunRequestContext();
+            RunSolveSnapshotIsolation();
             RunRefusedRefState();
             RunTransportGuards();
             RunOwnerGuards();
@@ -1582,6 +1583,234 @@ namespace Stageloom.Tests.Console
                 && GhLink.AnswerRid(queued) == "sha256:context-queued",
                 "rid=" + GhLink.AnswerRid(queued));
             GhLink.EndRequestSolveForTest();
+        }
+
+        /// <summary>A solve batch reads one immutable input snapshot per key.
+        /// A newer request updates the accepted slot and queues the next batch
+        /// (latest wins) without changing the in-flight rid, params or frame;
+        /// no second solve starts before SolutionEnd. A refused ref cancels the
+        /// active snapshot, and a full resend before the batch ends waits for
+        /// its own next batch instead of leaking into the cancelled solve.</summary>
+        private static void RunSolveSnapshotIsolation()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("solve input snapshot");
+            var server = new FakeServer();
+            var inOwner = new TestComponent();
+            var outOwner = new TestComponent();
+            try
+            {
+                GhLink.Configure("127.0.0.1", server.Port, false);
+                GhLink.Start();
+                server.Accept();
+                ReadUntil(server, "hello");
+
+                const string key = "snapshot-state";
+                const string ridA = "sha256:snapshot-a";
+                const string ridB = "sha256:snapshot-b";
+                const string ridC = "sha256:snapshot-c";
+                const string ridD = "sha256:snapshot-d";
+                const string ridE = "sha256:snapshot-refused";
+                const string ridF = "sha256:snapshot-f";
+                GhLink.Register(inOwner);
+                GhLink.Register(outOwner);
+                GhLink.PublishStageIn(inOwner, key, true);
+                GhLink.PublishStageOut(outOwner, key, true);
+                GhLink.Publish(null);
+                ReadUntil(server, "hello");
+
+                SendSnapshotFull(server, key, ridA, "sha256:hash-a", 1.0);
+                Check("snapshot request A fills the slot",
+                    WaitFor(delegate
+                    {
+                        StageSlot current = GhLink.FindSlot(key);
+                        return current != null && current.Frame.Rid == ridA
+                            && SnapshotParam(current, 1.0);
+                    }), "slot not filled");
+                StageSlot slot = GhLink.FindSlot(key);
+
+                Check("snapshot batch A starts", GhLink.BeginRequestSolveForTest(), "");
+                Check("snapshot batch A pins its full input",
+                    slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA
+                    && SnapshotInputIs(slot, ridA, 1.0, "sha256:hash-a"),
+                    "rid=" + slot.SolveRid + " answer=" + GhLink.AnswerRid(slot));
+
+                // Request B arrives while A is still solving: accepted state
+                // moves on, the in-flight snapshot does not.
+                SendSnapshotFull(server, key, ridB, "sha256:hash-b", 2.0);
+                Check("mid-solve request B updates the accepted slot",
+                    WaitFor(delegate
+                    {
+                        return slot.Rid == ridB && slot.Frame.Rid == ridB
+                            && slot.Frame.GeometryHash == "sha256:hash-b"
+                            && SnapshotParam(slot, 2.0)
+                            && slot.Status == "waiting";
+                    }), "accepted state did not move");
+                Check("mid-solve request B leaves batch A's input untouched",
+                    slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA
+                    && SnapshotInputIs(slot, ridA, 1.0, "sha256:hash-a"),
+                    "input changed");
+                Check("mid-solve request B queues but starts no second solve",
+                    !GhLink.BeginRequestSolveForTest(), "a second batch started");
+
+                // Request C supersedes B for the next batch (latest wins). The
+                // active solve still reads A.
+                SendSnapshotFull(server, key, ridC, "sha256:hash-c", 3.0);
+                Check("a later mid-solve request C replaces the next batch",
+                    WaitFor(delegate
+                    {
+                        return slot.Rid == ridC && slot.Frame.Rid == ridC
+                            && SnapshotParam(slot, 3.0);
+                    }), "accepted state did not move to C");
+                Check("mid-solve requests B and C leave batch A pinned",
+                    slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA
+                    && SnapshotInputIs(slot, ridA, 1.0, "sha256:hash-a")
+                    && GhLink.ShouldAnswer(key) && GhLink.IsRequestDriven(key)
+                    && !GhLink.BeginRequestSolveForTest(),
+                    "batch A changed");
+
+                GhLink.EndRequestSolveForTest();
+                Check("finishing batch A releases its snapshot",
+                    string.IsNullOrEmpty(slot.SolveRid)
+                    && !GhLink.IsRequestDriven(key)
+                    && SnapshotAcceptedIs(slot, ridC, 3.0, "sha256:hash-c"),
+                    "rid=" + slot.SolveRid);
+                Check("the next batch starts only after A finishes",
+                    GhLink.BeginRequestSolveForTest(), "batch C did not start");
+                Check("next batch C pins C's full input, not B",
+                    slot.SolveRid == ridC && GhLink.AnswerRid(slot) == ridC
+                    && SnapshotInputIs(slot, ridC, 3.0, "sha256:hash-c"),
+                    "rid=" + slot.SolveRid);
+                GhLink.EndRequestSolveForTest();
+                Check("one solve per queued request",
+                    !GhLink.BeginRequestSolveForTest(), "an extra solve was queued");
+
+                // A refused ref drops the active solve. A full resend before
+                // the old batch ends must not leak the new frame into it; the
+                // resend still gets its own batch after SolutionEnd.
+                SendSnapshotFull(server, key, ridD, "sha256:hash-d", 4.0);
+                Check("refusal setup accepts D",
+                    WaitFor(delegate
+                    {
+                        return slot.Rid == ridD && slot.Frame.Rid == ridD
+                            && SnapshotParam(slot, 4.0);
+                    }), "D not accepted");
+                Check("refusal setup starts batch D",
+                    GhLink.BeginRequestSolveForTest(), "");
+                SendSnapshotRef(server, key, ridE, "sha256:not-held", 9.0);
+                Dictionary<string, object> refusal = ReadUntil(server, "error");
+                Check("refused ref still answers unknown_ref",
+                    (string)Json.Get(refusal, "code") == "unknown_ref"
+                    && (string)Json.Get(refusal, "stage") == key
+                    && (string)Json.Get(refusal, "rid") == ridE,
+                    "error=" + Json.WriteCanonical(refusal));
+                Check("refused ref cancels active solve D",
+                    WaitFor(delegate
+                    {
+                        return slot.Status == "unknown_ref"
+                            && string.IsNullOrEmpty(slot.SolveRid)
+                            && GhLink.AnswerRid(slot) == ""
+                            && !GhLink.ShouldAnswer(key);
+                    }), "solve did not drop");
+
+                SendSnapshotFull(server, key, ridF, "sha256:hash-f", 5.0);
+                Check("full resend mid-batch restores accepted F",
+                    WaitFor(delegate
+                    {
+                        return slot.Rid == ridF && slot.Frame.Rid == ridF
+                            && SnapshotParam(slot, 5.0)
+                            && !slot.GeometryInvalid && slot.Status == "waiting";
+                    }), "F not accepted");
+                int cancelledEpoch;
+                HeldFrame cancelledFrame = GhLink.ReadFrame(slot, out cancelledEpoch);
+                Check("cancelled batch D stays empty, not F",
+                    !GhLink.HasFrame(cancelledFrame)
+                    && !GhLink.ShouldAnswer(key)
+                    && GhLink.AnswerRid(slot) == ridF
+                    && !GhLink.IsRequestDriven(key)
+                    && !GhLink.BeginRequestSolveForTest(),
+                    "frame=" + (GhLink.HasFrame(cancelledFrame) ? "held" : "empty")
+                    + " answer=" + GhLink.AnswerRid(slot));
+
+                GhLink.EndRequestSolveForTest();
+                Check("finishing cancelled batch clears its marker",
+                    SnapshotAcceptedIs(slot, ridF, 5.0, "sha256:hash-f")
+                    && GhLink.BeginRequestSolveForTest(),
+                    "F batch did not start");
+                Check("recovered batch F pins F's full input",
+                    slot.SolveRid == ridF && GhLink.AnswerRid(slot) == ridF
+                    && SnapshotInputIs(slot, ridF, 5.0, "sha256:hash-f"),
+                    "rid=" + slot.SolveRid);
+                GhLink.EndRequestSolveForTest();
+            }
+            catch (Exception ex)
+            {
+                _failures++;
+                System.Console.WriteLine("FAIL solve input snapshot: " + ex);
+            }
+            finally
+            {
+                GhLink.Unregister(inOwner);
+                GhLink.Unregister(outOwner);
+                GhLink.Stop();
+                server.Dispose();
+            }
+        }
+
+        private static void SendSnapshotFull(FakeServer server, string key, string rid,
+                                             string hash, double parameter)
+        {
+            var header = Header("request", key, rid);
+            header["geom"] = Geom("full", hash);
+            var parameters = new Dictionary<string, object>();
+            parameters["p"] = parameter;
+            header["params"] = parameters;
+            server.Send(Frame(header, MeshSections()));
+        }
+
+        private static void SendSnapshotRef(FakeServer server, string key, string rid,
+                                            string hash, double parameter)
+        {
+            var header = Header("request", key, rid);
+            header["geom"] = Geom("ref", hash);
+            var parameters = new Dictionary<string, object>();
+            parameters["p"] = parameter;
+            header["params"] = parameters;
+            server.Send(Frame(header, null));
+        }
+
+        private static bool SnapshotParam(StageSlot slot, double expected)
+        {
+            if (slot == null || slot.Params == null) return false;
+            object raw;
+            if (!slot.Params.TryGetValue("p", out raw)) return false;
+            return Convert.ToDouble(raw,
+                System.Globalization.CultureInfo.InvariantCulture) == expected;
+        }
+
+        private static bool SnapshotInputIs(StageSlot slot, string rid,
+            double parameter, string hash)
+        {
+            SolveInput input = GhLink.ReadSolveInput(slot);
+            if (input == null || input.Rid != rid || input.Frame == null
+                || input.Frame.Rid != rid || input.Frame.GeometryHash != hash)
+                return false;
+            object raw;
+            if (!input.Parameters.TryGetValue("p", out raw)) return false;
+            return Convert.ToDouble(raw,
+                System.Globalization.CultureInfo.InvariantCulture) == parameter;
+        }
+
+        private static bool SnapshotAcceptedIs(StageSlot slot, string rid,
+            double parameter, string hash)
+        {
+            int epoch;
+            HeldFrame frame = GhLink.ReadFrame(slot, out epoch);
+            if (frame == null || frame.Rid != rid || frame.GeometryHash != hash
+                || !SnapshotParam(slot, parameter))
+                return false;
+            SolveInput input = GhLink.ReadSolveInput(slot);
+            return input.Rid == rid && input.Frame.GeometryHash == hash;
         }
 
         private static Dictionary<string, object> FindStage(Dictionary<string, object> hello, string key)

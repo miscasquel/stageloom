@@ -17,11 +17,20 @@ namespace Stageloom
         private sealed class PendingRequest
         {
             public Guid DocumentId;
-            public string Rid;
+            public SolveInput Input;
+            public string Rid { get { return Input == null ? "" : Input.Rid; } }
+
+            public PendingRequest(Guid documentId, SolveInput input)
+            {
+                DocumentId = documentId;
+                Input = input ?? SolveInput.Empty;
+            }
+
             public PendingRequest(Guid documentId, string rid)
             {
                 DocumentId = documentId;
-                Rid = rid ?? "";
+                Input = new SolveInput(rid, new Dictionary<string, object>(),
+                    HeldFrame.Empty, 0, false, false);
             }
         }
 
@@ -90,7 +99,14 @@ namespace Stageloom
                 Guid documentId = slot != null
                     ? slot.DocumentId
                     : (owned ? owner : Guid.Empty);
-                PendingRequests[key] = new PendingRequest(documentId, rid);
+                // Freeze the accepted request with its rid now, under State:
+                // the next solve must read the same params and frame even if
+                // another request replaces the slot before the delegate runs.
+                SolveInput input = slot != null
+                    ? slot.SnapshotAccepted(rid ?? "")
+                    : new SolveInput(rid, new Dictionary<string, object>(),
+                        HeldFrame.Empty, 0, false, false);
+                PendingRequests[key] = new PendingRequest(documentId, input);
             }
             SchedulePendingSolve(worker);
         }
@@ -108,7 +124,8 @@ namespace Stageloom
             lock (LinkSync.State)
             {
                 if (worker != null && !LinkWorker.IsCurrentLocked(worker)) return;
-                if (_solveQueued || PendingRequests.Count == 0) return;
+                if (_solveQueued || _activeRequests != null
+                    || PendingRequests.Count == 0) return;
                 Guid first = Guid.Empty;
                 foreach (KeyValuePair<string, PendingRequest> pair in PendingRequests)
                 {
@@ -241,6 +258,10 @@ namespace Stageloom
             lock (LinkSync.State)
             {
                 if (worker != null && !LinkWorker.IsCurrentLocked(worker)) return null;
+                // At most one request batch may be in flight. A duplicate
+                // delegate or a request that arrived mid-solve stays pending
+                // until the current SolutionEnd schedules the next batch.
+                if (_activeRequests != null) return null;
                 var active = new Dictionary<string, PendingRequest>();
                 foreach (KeyValuePair<string, PendingRequest> pair in PendingRequests)
                     if (pair.Value.DocumentId == documentId) active[pair.Key] = pair.Value;
@@ -257,9 +278,10 @@ namespace Stageloom
                 {
                     StageSlot slot = StageRegistry.FindSlotLocked(documentId, pair.Key);
                     if (slot == null) continue;
-                    // Pin the answer rid per requested key before its inputs
-                    // are read: a request arriving mid-solve overwrites Rid.
-                    slot.BeginSolve(pair.Value.Rid, started);
+                    // Pin the immutable request snapshot for the whole batch:
+                    // a request arriving mid-solve may replace the slot's
+                    // accepted state, but not what this solve reads or answers.
+                    slot.BeginSolve(pair.Value.Input, started);
                 }
                 return StageRegistry.StageComponentsLocked(active.Keys, documentId);
             }
@@ -294,6 +316,10 @@ namespace Stageloom
                 }
                 _activeRequests = null;
             }
+            // Dropped keys keep a cancelled snapshot so an already-running
+            // batch cannot fall through to a newer request; release those too.
+            foreach (StageSlot slot in StageRegistry.AllSlotsLocked())
+                slot.ClearSolveSnapshot();
             _activeDocumentId = Guid.Empty;
             _solveDocumentId = Guid.Empty;
             _solveQueued = false;
@@ -375,7 +401,7 @@ namespace Stageloom
             PendingRequests.Remove(key);
             if (_activeRequests == null || !_activeRequests.Remove(key)) return;
             foreach (StageSlot slot in StageRegistry.AllSlotsLocked())
-                if (slot.Key == key) slot.EndSolve();
+                if (slot.Key == key) slot.CancelSolve();
         }
 
         internal static void TakeKeyLocked(string key, List<KeyValuePair<string, string>> refusals)
