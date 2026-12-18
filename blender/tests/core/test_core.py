@@ -15,8 +15,8 @@ class CanonicalJsonTests(unittest.TestCase):
         self.assertEqual(raw, '{"a":[1,2,{"c":3,"d":4}],"b":1}')
 
     def test_version_defaults_to_current(self):
-        head = json.loads(codec.canonical_json({"type": "ping", "v": 2}))
-        self.assertEqual(head["v"], 2)
+        head = json.loads(codec.canonical_json({"type": "ping", "v": 1}))
+        self.assertEqual(head["v"], 1)
 
     def test_non_finite_numbers_are_not_json(self):
         for value in (float("nan"), float("inf"), float("-inf")):
@@ -124,14 +124,14 @@ class FrameRoundTripTests(unittest.TestCase):
         with self.assertRaises(codec.HeaderError):
             codec.decode_frame(b"\x05\x00\x00\x00short")
         # Truncated payload after a valid header.
-        head = codec.canonical_json({"type": "x", "v": 2}).encode()
+        head = codec.canonical_json({"type": "x", "v": 1}).encode()
         bad = codec._HEADER_LEN.pack(len(head)) + head + b"\x00"
         with self.assertRaises(codec.HeaderError):
             codec.decode_frame(bad)
 
     def test_proto_mismatch(self):
         frame = codec.encode_frame({"type": "x"})
-        frame = frame.replace(b'"v":2', b'"v":3', 1)
+        frame = frame.replace(b'"v":1', b'"v":3', 1)
         with self.assertRaises(codec.CodecError) as ctx:
             codec.decode_frame(frame)
         self.assertEqual(ctx.exception.code, "proto_mismatch")

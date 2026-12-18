@@ -277,7 +277,7 @@ non-attribute f32 payloads stay exact. The prefix memo compares the canonical
 geometry hash, attribute descriptors and definitions exactly, with no float
 tolerance and no substitution of old memo bytes: Blender's last-bit evaluation
 noise maps to identical bytes and stays quiet, while large-magnitude edits and
-NaN-to-finite changes always move the hash and request id. Wire v2 and C# peers
+NaN-to-finite changes always move the hash and request id. Wire v1 and C# peers
 are unchanged.
 
 The same-hash channel repair issue formerly listed as Medium issue #9 is fixed

@@ -1,6 +1,6 @@
 {
   "frame_bytes": 1546,
-  "frame_sha256": "sha256:8a920069037e16e8490066b63062c48b0922697ba1cb429516a2abd79f832db8",
+  "frame_sha256": "sha256:de8b83831ac24544bda606bec6e89666ed36de2002550a779868f5aa423cab18",
   "header": {
     "attributes": [
       {
@@ -120,7 +120,7 @@
     "stage": "panelize-3f9a",
     "status": "ok",
     "type": "response",
-    "v": 2,
+    "v": 1,
     "warnings": []
   },
   "sections": {

@@ -9,8 +9,9 @@
 #   - response-mixed: a valid ping frame, so the typed-accessor checks fail
 #     without any of the raw-byte checks failing first
 #
-# The temporary root carries a copy of protocol/number-corpus.json next to it
-# so only the fixture checks fail. The checked-in fixtures are never modified.
+# The temporary root carries copies of protocol/number-corpus.json and
+# protocol/compat-cases.json next to it so only the fixture checks fail. The
+# checked-in fixtures are never modified.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -36,6 +37,7 @@ cp protocol/fixtures/ping/frame.bin "$TMP/fixtures/missing-expect/frame.bin"
 cp protocol/fixtures/ping/frame.bin "$TMP/fixtures/response-mixed/frame.bin"
 cp protocol/fixtures/ping/expect.json "$TMP/fixtures/response-mixed/expect.json"
 cp protocol/number-corpus.json "$TMP/number-corpus.json"
+cp protocol/compat-cases.json "$TMP/compat-cases.json"
 
 LOG="$TMP/runner.log"
 set +e

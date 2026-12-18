@@ -191,13 +191,18 @@ namespace Stageloom
                     // Keep in sync with blender_manifest.toml (the release path
                     // enforces that one) and the example in docs/protocol.md.
                     hello["client"] = "Stageloom 0.8.2";
+                    // Optional additive field (protocol §4.1, §8): the semantic
+                    // app version for the compatibility handshake.
+                    hello["app"] = Compatibility.AppVersion;
                     hello["doc"] = _lastDocName;
                     hello["doc_units"] = units;
                     hello["stages"] = list;
-                    // Optional additive field (protocol §4.1): this client reads
-                    // multi-part definition entries. Older Blender ignores it.
+                    // Optional additive caps (protocol §4.1, §8): this client
+                    // reads multi-part definition entries and participates in
+                    // the version handshake. Older Blender ignores both.
                     var caps = new List<object>();
                     caps.Add(ProtocolHandler.Blocks2Capability);
+                    caps.Add(ProtocolHandler.Handshake1Capability);
                     hello["caps"] = caps;
                     // Encode before committing the published state: a failed
                     // hello leaves the connection dirty so a later publish

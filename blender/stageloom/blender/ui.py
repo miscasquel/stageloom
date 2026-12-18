@@ -92,6 +92,10 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
             row.operator("stageloom.start_server", text="Start Server", icon="PLAY")
         if state.get("error"):
             box.label(text=state["error"], icon="ERROR")
+        if state.get("version_error"):
+            box.label(text=state["version_error"], icon="ERROR")
+        if state.get("version_warning"):
+            box.label(text=state["version_warning"], icon="INFO")
         if state.get("notice"):
             box.label(text=state["notice"], icon="INFO")
 

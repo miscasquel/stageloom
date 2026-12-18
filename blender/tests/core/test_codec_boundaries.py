@@ -48,7 +48,7 @@ def section(name="mesh.verts", dtype="f32", nbytes=4, shape=_MISSING):
 
 
 def sections_frame(entries, body=b"", **header):
-    value = {"type": "response", "v": 2, "sections": entries}
+    value = {"type": "response", "v": 1, "sections": entries}
     value.update(header)
     return frame_from_header(value, body)
 
@@ -81,32 +81,32 @@ class DecodeFrameTests(CodecBoundaryTestCase):
 
     def test_truncated_header(self):
         self.assert_decode_code(
-            "bad_frame", codec.HeaderError, struct.pack("<I", 16) + b'{"v":2}'
+            "bad_frame", codec.HeaderError, struct.pack("<I", 16) + b'{"v":1}'
         )
 
     def test_truncated_payload(self):
         frame = frame_from_header(
-            {"type": "response", "v": 2, "sections": [section(nbytes=8)]}, b"\x00" * 7
+            {"type": "response", "v": 1, "sections": [section(nbytes=8)]}, b"\x00" * 7
         )
         self.assert_decode_code("bad_frame", codec.HeaderError, frame)
 
     def test_trailing_payload_bytes(self):
-        frame = frame_from_header({"type": "ping", "v": 2}, b"\x00")
+        frame = frame_from_header({"type": "ping", "v": 1}, b"\x00")
         self.assert_decode_code("bad_frame", codec.HeaderError, frame)
 
     def test_header_over_the_cap_is_too_large(self):
-        frame = frame_from_header({"type": "ping", "v": 2})
+        frame = frame_from_header({"type": "ping", "v": 1})
         with mock.patch.object(codec, "MAX_HEADER_BYTES", 8):
             self.assert_decode_code("too_large", codec.CodecError, frame)
 
     def test_frame_over_the_cap_is_too_large(self):
-        frame = frame_from_header({"type": "ping", "v": 2})
+        frame = frame_from_header({"type": "ping", "v": 1})
         with mock.patch.object(codec, "MAX_MESSAGE_BYTES", 8):
             self.assert_decode_code("too_large", codec.CodecError, frame)
 
     def test_bytes_like_inputs_decode_identically(self):
         frame = codec.encode_frame(
-            {"type": "response", "v": 2},
+            {"type": "response", "v": 1},
             [("mesh.verts", "f32", (0.0, 1.0, 2.0)), ("mesh.face_counts", "u32", (3,))],
         )
         expected = codec.decode_frame(frame)
@@ -129,26 +129,26 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
 
     def test_header_type_must_be_a_non_empty_string(self):
         for header in (
-            {"v": 2},
-            {"v": 2, "type": ""},
-            {"v": 2, "type": None},
-            {"v": 2, "type": 5},
-            {"v": 2, "type": []},
+            {"v": 1},
+            {"v": 1, "type": ""},
+            {"v": 1, "type": None},
+            {"v": 1, "type": 5},
+            {"v": 1, "type": []},
         ):
             with self.subTest(header=header):
                 self.assert_decode_code(
                     "bad_frame", codec.HeaderError, frame_from_header(header)
                 )
 
-    def test_version_must_be_the_integer_two(self):
+    def test_version_must_be_the_integer_one(self):
         headers = [
             {"type": "x"},
             {"type": "x", "v": None},
-            {"type": "x", "v": 1},
+            {"type": "x", "v": 2},
             {"type": "x", "v": 3},
-            {"type": "x", "v": 2.0},
+            {"type": "x", "v": 1.0},
             {"type": "x", "v": True},
-            {"type": "x", "v": "2"},
+            {"type": "x", "v": "1"},
         ]
         for header in headers:
             with self.subTest(header=header):
@@ -160,7 +160,7 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
         for literal in ("NaN", "Infinity", "-Infinity"):
             with self.subTest(literal=literal):
                 frame = frame_from_text(
-                    '{"type":"x","v":2,"number":%s}' % literal
+                    '{"type":"x","v":1,"number":%s}' % literal
                 )
                 self.assert_decode_code("bad_frame", codec.HeaderError, frame)
 
@@ -168,7 +168,7 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
         for literal in ("1e400", "-1e400"):
             with self.subTest(literal=literal):
                 frame = frame_from_text(
-                    '{"type":"x","v":2,"number":%s}' % literal
+                    '{"type":"x","v":1,"number":%s}' % literal
                 )
                 self.assert_decode_code("bad_frame", codec.HeaderError, frame)
 
@@ -179,17 +179,17 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
         ):
             with self.subTest(literal=literal):
                 frame = frame_from_text(
-                    '{"type":"x","v":2,"number":%s}' % literal
+                    '{"type":"x","v":1,"number":%s}' % literal
                 )
                 header, _ = codec.decode_frame(frame)
                 self.assertEqual(header["number"], value)
 
         for text in (
-            '{"type":"x","v":2,"number":9223372036854775808}',
-            '{"type":"x","v":2,"number":-9223372036854775809}',
-            '{"type":"x","v":2,"number":1000000000000000000000000000000}',
-            '{"type":"x","v":2,"items":[9223372036854775808]}',
-            '{"type":"x","v":2,"outer":{"number":-9223372036854775809}}',
+            '{"type":"x","v":1,"number":9223372036854775808}',
+            '{"type":"x","v":1,"number":-9223372036854775809}',
+            '{"type":"x","v":1,"number":1000000000000000000000000000000}',
+            '{"type":"x","v":1,"items":[9223372036854775808]}',
+            '{"type":"x","v":1,"outer":{"number":-9223372036854775809}}',
         ):
             with self.subTest(text=text):
                 self.assert_decode_code(
@@ -198,9 +198,9 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
 
     def test_lone_surrogates_are_rejected(self):
         texts = (
-            r'{"type":"x","v":2,"note":"\ud800"}',
-            r'{"type":"x","v":2,"\ud800":1}',
-            r'{"type":"x","v":2,"items":["ok","\udfff"]}',
+            r'{"type":"x","v":1,"note":"\ud800"}',
+            r'{"type":"x","v":1,"\ud800":1}',
+            r'{"type":"x","v":1,"items":["ok","\udfff"]}',
         )
         for text in texts:
             with self.subTest(text=text):
@@ -210,7 +210,7 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
 
     def test_valid_escape_and_finite_numbers_still_decode(self):
         frame = frame_from_text(
-            r'{"type":"x","v":2,"note":"caf\u00e9","number":1e308}'
+            r'{"type":"x","v":1,"note":"caf\u00e9","number":1e308}'
         )
         header, sections = codec.decode_frame(frame)
         self.assertEqual(header["note"], "caf\u00e9")
@@ -219,8 +219,8 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
 
     def test_duplicate_json_keys_are_rejected(self):
         texts = (
-            '{"type":"x","v":2,"type":"y"}',
-            '{"type":"x","v":2,"outer":{"a":1,"a":2}}',
+            '{"type":"x","v":1,"type":"y"}',
+            '{"type":"x","v":1,"outer":{"a":1,"a":2}}',
         )
         for text in texts:
             with self.subTest(text=text):
@@ -230,8 +230,8 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
 
     def test_raw_control_characters_are_rejected(self):
         for text in (
-            '{"type":"x","v":2,"note":"line\nbreak"}',
-            '{"type":"x","v":2,"note":"tab\there"}',
+            '{"type":"x","v":1,"note":"line\nbreak"}',
+            '{"type":"x","v":1,"note":"tab\there"}',
         ):
             with self.subTest(text=text):
                 self.assert_decode_code(
@@ -239,7 +239,7 @@ class DecodeHeaderValueTests(CodecBoundaryTestCase):
                 )
 
     def test_invalid_utf8_is_rejected(self):
-        frame = frame_from_raw_head(b'{"type":"x","v":2,"note":"\xff"}')
+        frame = frame_from_raw_head(b'{"type":"x","v":1,"note":"\xff"}')
         self.assert_decode_code("bad_frame", codec.HeaderError, frame)
 
 
@@ -250,7 +250,7 @@ class DecodeSectionTableTests(CodecBoundaryTestCase):
                 self.assert_decode_code(
                     "bad_frame",
                     codec.HeaderError,
-                    frame_from_header({"type": "response", "v": 2, "sections": value}),
+                    frame_from_header({"type": "response", "v": 1, "sections": value}),
                 )
 
     def test_section_entry_must_be_an_object(self):
@@ -393,7 +393,7 @@ class DecodeSectionTableTests(CodecBoundaryTestCase):
 
     def test_empty_sections_list_is_valid(self):
         header, decoded = codec.decode_frame(
-            frame_from_header({"type": "response", "v": 2, "sections": []})
+            frame_from_header({"type": "response", "v": 1, "sections": []})
         )
         self.assertEqual(header["sections"], [])
         self.assertEqual(decoded, {})
@@ -407,26 +407,26 @@ class EncodeValidationTests(CodecBoundaryTestCase):
 
     def test_type_must_be_a_non_empty_string(self):
         for header in (
-            {"v": 2},
-            {"type": "", "v": 2},
-            {"type": None, "v": 2},
-            {"type": 5, "v": 2},
-            {"type": [], "v": 2},
+            {"v": 1},
+            {"type": "", "v": 1},
+            {"type": None, "v": 1},
+            {"type": 5, "v": 1},
+            {"type": [], "v": 1},
         ):
             with self.subTest(header=header):
                 self.assert_encode_code("bad_frame", codec.HeaderError, header)
 
-    def test_version_is_exactly_two(self):
-        for v in (1, 3, 2.0, True, "2", None):
+    def test_version_is_exactly_one(self):
+        for v in (2, 3, 1.0, True, "1", None):
             with self.subTest(v=v):
                 self.assert_encode_code(
                     "proto_mismatch", codec.CodecError, {"type": "x", "v": v}
                 )
 
-    def test_version_defaults_to_two(self):
+    def test_version_defaults_to_one(self):
         frame = codec.encode_frame({"type": "ping"})
         header, _ = codec.decode_frame(frame)
-        self.assertEqual(header["v"], 2)
+        self.assertEqual(header["v"], 1)
 
     def test_duplicate_section_names_are_rejected(self):
         self.assert_encode_code(
@@ -585,7 +585,7 @@ class RoundTripTests(CodecBoundaryTestCase):
         self.assertEqual(codec.encode_frame(header, rebuilt), frame)
 
     def test_canonical_bytes_are_exact(self):
-        expected_head = b'{"sections":[{"bytes":4,"dtype":"f32","name":"mesh.verts","shape":[1]}],"type":"response","v":2}'
+        expected_head = b'{"sections":[{"bytes":4,"dtype":"f32","name":"mesh.verts","shape":[1]}],"type":"response","v":1}'
         expected = (
             struct.pack("<I", len(expected_head))
             + expected_head
@@ -597,7 +597,7 @@ class RoundTripTests(CodecBoundaryTestCase):
         )
         self.assertEqual(frame, expected)
 
-        expected_head = b'{"t":12.5,"type":"ping","v":2}'
+        expected_head = b'{"t":12.5,"type":"ping","v":1}'
         self.assertEqual(
             codec.encode_frame({"type": "ping", "t": 12.5}),
             struct.pack("<I", len(expected_head)) + expected_head,

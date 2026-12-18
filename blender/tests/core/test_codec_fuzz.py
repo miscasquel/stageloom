@@ -98,16 +98,16 @@ def _valid_frames():
         ),
         # A valid non-canonical table shape (shape is optional) and multi-dim shape.
         _frame_from_header(
-            {"type": "response", "v": 2,
+            {"type": "response", "v": 1,
              "sections": [{"name": "a", "dtype": "u8", "shape": [2, 2], "bytes": 4}]},
             b"\x01\x02\x03\x04",
         ),
         _frame_from_header(
-            {"type": "response", "v": 2,
+            {"type": "response", "v": 1,
              "sections": [{"name": "a", "dtype": "f32", "bytes": 4}]},
             struct.pack("<f", 1.5),
         ),
-        _frame_from_header({"type": "response", "v": 2, "sections": []}),
+        _frame_from_header({"type": "response", "v": 1, "sections": []}),
     ]
     for frame in frames:
         header, _sections = codec.decode_frame(frame)
@@ -172,7 +172,7 @@ def _header_text(rng, frame, _pool):
         lambda value: value.replace('"f32"', '"f64"', 1),
         lambda value: value.replace('"dtype":"u32"', '"dtype":"u8"', 1),
         lambda value: value.replace('"bytes":4', '"bytes":3', 1),
-        lambda value: value.replace('"v":2', '"v":3', 1),
+        lambda value: value.replace('"v":1', '"v":3', 1),
         lambda value: value.replace('"type":"response"', '"type":""', 1),
         lambda value: value.replace('"name":"mesh.verts"', '"name":"mesh.other"', 1),
         lambda value: value.replace('"name":"attr.0.values"', '"name":"attr.1.values"', 1),
@@ -180,8 +180,8 @@ def _header_text(rng, frame, _pool):
         lambda value: value.replace(":", ",", 1),
         lambda value: value[: rng.randrange(len(value) + 1)],
         lambda value: value + '{"a":1,"a":2}',
-        lambda value: value.replace('"v":2,', '"v":2,"note":"\\ud800",', 1),
-        lambda value: value.replace('"v":2,', '"v":2,"note":"line\nbreak",', 1),
+        lambda value: value.replace('"v":1,', '"v":1,"note":"\\ud800",', 1),
+        lambda value: value.replace('"v":1,', '"v":1,"note":"line\nbreak",', 1),
         lambda value: value.replace('"sections"', '"sections":{},"old_sections"', 1),
         lambda value: value + ' ',
         lambda value: value[:1] + value[2:],
@@ -340,7 +340,7 @@ _STRATEGIES = (
 def _check_decoded(frame, header, sections):
     """Assert a successful decode is internally coherent and invented nothing."""
     assert isinstance(header, dict), "header is not an object"
-    assert header.get("v") == 2, "decoded v is not 2"
+    assert header.get("v") == 1, "decoded v is not 1"
     assert isinstance(header.get("type"), str) and header["type"], "decoded type is invalid"
     table = header.get("sections", [])
     assert isinstance(table, list), "decoded sections table is not a list"

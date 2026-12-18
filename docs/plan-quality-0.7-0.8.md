@@ -217,7 +217,7 @@ as accepted ADRs rather than open findings.
 | D3 | **Compatibility shims need a policy.** | See §2.1. Each shim: ADR/comment, migration test, removal version. |
 | D4 | **Bake only the selected stage. Compute the full downstream dependency closure, trigger each dependent once, and freeze it when its answer lands. Clear Bake touches only that stage's bake and the freeze markers it created.** | New W5. Supersedes ADR 0014's "downstream stays live" decision with ADR 0015. No chain-wide Clear Bake; no downstream native bakes. |
 | D5 | **Stage labels are editable; the stage key stays immutable.** | W6. Modifier and helper naming derive from the label; keys, caches and requests use the key. |
-| D6 | **No breaking protocol redesign.** | Clarifies rev. 1's "no protocol v3": see §2.2. |
+| D6 | **No breaking protocol redesign.** | Clarifies rev. 1's "no protocol v2": see §2.2. |
 | D7 | **Blender extension compliance is a first-class constraint.** | W9. The add-on stays pure Python + official wheel; T2 deleted the vendored tree and kept the wheel as the only source (ADR 0018); validate the artifact. |
 
 ### 2.1 What a compatibility shim is (D3)
@@ -241,10 +241,10 @@ prevents "legacy stuff" from accumulating invisibly.
 ### 2.2 Protocol versioning (D6)
 
 `v` is the major framing/semantic version; the current value is **2**. There is
-no protocol v3 in this plan. Rev. 1's "no protocol v3" meant: no breaking
+no protocol v2 in this plan. Rev. 1's "no protocol v2" meant: no breaking
 redesign of framing, correlation, or geometry semantics.
 
-- Additive optional fields are allowed within v2.
+- Additive optional fields are allowed within v1.
 - A semantic change old peers would silently misread needs a capability flag or
   a major bump. For D1 we use an optional `caps` list in `hello` and `request`
   (for example `"blocks/2"`), and the sender refuses multi-part definitions to a
@@ -406,7 +406,7 @@ visible in `stage.warnings`.
 
 This is a protocol and both-halves workstream, not just a Blender fix.
 
-**Wire grammar (v2 extension):**
+**Wire grammar (v1 extension):**
 
 - A definition entry gains an optional `parts: N` (default 1).
 - Single-part definitions keep the current `idef.<i>.*` names, so existing

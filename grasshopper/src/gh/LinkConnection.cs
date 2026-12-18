@@ -140,6 +140,123 @@ namespace Stageloom
         private static MiniWsClient _client; // under State; Stop disposes it
         private static int _activeSenders;
 
+        // Version handshake state (protocol §4.1, §4.7, §8), all under State.
+        // `_versionError` is a persistent terminal refusal; `_versionWarning`
+        // marks a compatible connection whose versions differ (or a legacy
+        // peer without handshake/1), and `_versionBlocked` stops auto-retry.
+        private static bool _versionBlocked;
+        private static string _versionWarning = "";
+        private static string _versionError = "";
+        private static string _peerApp = "";
+        private static bool _welcomeReceived;
+        private static bool _legacyWarned;
+        private static string _pendingProtocolMismatch = "";
+
+        internal static string VersionWarning
+        {
+            get { lock (LinkSync.State) { return _versionWarning; } }
+        }
+
+        internal static string VersionError
+        {
+            get { lock (LinkSync.State) { return _versionError; } }
+        }
+
+        internal static string PeerApp
+        {
+            get { lock (LinkSync.State) { return _peerApp; } }
+        }
+
+        private static void ResetVersionForConnectionLocked()
+        {
+            _versionWarning = "";
+            _peerApp = "";
+            _welcomeReceived = false;
+            _legacyWarned = false;
+            _pendingProtocolMismatch = "";
+        }
+
+        private static void ResetVersionStateLocked()
+        {
+            ResetVersionForConnectionLocked();
+            _versionError = "";
+            _versionBlocked = false;
+        }
+
+        internal static void HandleWelcome(Dictionary<string, object> header, LinkWorker worker)
+        {
+            string app = Json.GetString(header, "app");
+            CompatibilityResult result = Compatibility.Evaluate(
+                Compatibility.AppVersion, app);
+            if (!result.Compatible)
+            {
+                string message;
+                if (result.Outcome == "malformed")
+                    message = "add-on sent invalid handshake version " + (app ?? "(missing)")
+                        + "; expected MAJOR.MINOR.PATCH";
+                else
+                    message = "add-on " + app + " is too old for plugin "
+                        + Compatibility.AppVersion + "; this plugin supports add-on "
+                        + result.Floor + " and newer (protocol v1)";
+                FailVersion(message, worker);
+                return;
+            }
+            lock (LinkSync.State)
+            {
+                if (!LinkWorker.IsCurrentLocked(worker)) return;
+                _welcomeReceived = true;
+                _peerApp = app ?? "";
+                if (result.Outcome == "same")
+                    _versionWarning = "";
+                else if (result.Outcome == "forward")
+                    _versionWarning = "add-on " + app + " is newer than plugin "
+                        + Compatibility.AppVersion
+                        + "; connected forward-compatibly, but behavior may differ";
+                else
+                    _versionWarning = "add-on " + app + " is older than plugin "
+                        + Compatibility.AppVersion
+                        + " (within 2 minor versions); behavior may differ";
+            }
+        }
+
+        internal static void NoteLegacyIfNeeded(LinkWorker worker)
+        {
+            lock (LinkSync.State)
+            {
+                if (!LinkWorker.IsCurrentLocked(worker)) return;
+                if (_versionBlocked || _welcomeReceived || _legacyWarned) return;
+                _welcomeReceived = true;
+                _legacyWarned = true;
+                _versionWarning =
+                    "add-on did not complete the version handshake (older add-on?); "
+                    + "behavior may differ";
+            }
+        }
+
+        internal static void NoteProtocolMismatch(string message, LinkWorker worker)
+        {
+            lock (LinkSync.State)
+            {
+                if (!LinkWorker.IsCurrentLocked(worker)) return;
+                if (string.IsNullOrEmpty(_pendingProtocolMismatch))
+                    _pendingProtocolMismatch = message;
+            }
+        }
+
+        internal static void FailVersion(string message, LinkWorker worker)
+        {
+            bool added = false;
+            lock (LinkSync.State)
+            {
+                if (worker != null && !LinkWorker.IsCurrentLocked(worker)) return;
+                if (!_versionBlocked) added = true;
+                _versionError = message;
+                _versionWarning = "";
+                _versionBlocked = true;
+            }
+            if (added) LinkNotes.Add(message);
+        }
+
         // Test/diagnostic: one sender loop per connection.
         internal static int ActiveSenders
         {
@@ -166,6 +283,7 @@ namespace Stageloom
             lock (LinkSync.State)
             {
                 if (_thread != null && _thread.IsAlive) return;
+                if (_versionBlocked) return;
                 LinkWorker worker = LinkWorker.BeginLocked();
                 _thread = new Thread(delegate() { Loop(worker); });
                 _thread.IsBackground = true;
@@ -216,6 +334,7 @@ namespace Stageloom
                 LinkOutbox.ClearLocked();
                 Publication.ResetConnectionLocked();
                 RequestScheduler.ClearAll();
+                ResetVersionStateLocked();
             }
         }
 
@@ -264,6 +383,9 @@ namespace Stageloom
             int backoffMs = 500;
             while (worker.Running)
             {
+                bool blocked;
+                lock (LinkSync.State) { blocked = _versionBlocked; }
+                if (blocked) { worker.Running = false; return; }
                 MiniWsClient client = null;
                 bool opened = false;
                 bool failed = false;
@@ -279,6 +401,7 @@ namespace Stageloom
                         if (!LinkWorker.IsCurrentLocked(worker)) return;
                         _client = client;
                         _connected = true;
+                        ResetVersionForConnectionLocked();
                         Publication.ConnectionOpenedLocked();
                         // Frames queued for any earlier connection are stale.
                         LinkOutbox.ClearLocked();
@@ -321,6 +444,7 @@ namespace Stageloom
                 {
                     if (client != null) client.Dispose();
                     bool current = false;
+                    bool terminallyBlocked = false;
                     lock (LinkSync.State)
                     {
                         // Only the current worker may tear down the shared
@@ -333,11 +457,21 @@ namespace Stageloom
                             if (object.ReferenceEquals(_client, client)) _client = null;
                             ProtocolHandler.ResetPeerCapsLocked();
                             LinkOutbox.ClearLocked();
+                            _versionWarning = "";
+                            _welcomeReceived = false;
+                            if (!string.IsNullOrEmpty(_pendingProtocolMismatch))
+                            {
+                                _versionError = _pendingProtocolMismatch;
+                                _versionBlocked = true;
+                                _pendingProtocolMismatch = "";
+                            }
+                            terminallyBlocked = _versionBlocked;
+                            if (terminallyBlocked) worker.Running = false;
                         }
                     }
                     // Report only after the owner cleared the connected state,
                     // and never for a worker a newer connection replaced.
-                    if (opened && !failed && current)
+                    if (opened && !failed && current && !terminallyBlocked)
                         LinkNotes.Add("connection closed; retrying");
                 }
                 int slept = 0;

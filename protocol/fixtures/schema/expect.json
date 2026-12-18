@@ -1,6 +1,6 @@
 {
   "frame_bytes": 394,
-  "frame_sha256": "sha256:990598d2bcdc4de49d95982dc0029a595e87f966aed6936557776ffa1ee38eb5",
+  "frame_sha256": "sha256:c472114e310c0b0b5ed869ac1149799b064e70eaf5b7fc7dbafff8aef9a19874",
   "header": {
     "params": [
       {
@@ -32,7 +32,7 @@
     ],
     "stage": "panelize-3f9a",
     "type": "schema",
-    "v": 2
+    "v": 1
   },
   "sections": {}
 }

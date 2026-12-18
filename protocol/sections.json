@@ -198,7 +198,7 @@
     "inst.ref_def",
     "inst.transforms"
   ],
-  "version": 2,
+  "version": 1,
   "warning_codes": [
     {
       "name": "BrepMeshed",

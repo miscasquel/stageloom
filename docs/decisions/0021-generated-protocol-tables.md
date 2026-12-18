@@ -76,7 +76,7 @@ wrong; the codecs would then accept different frames or hash them differently.
   key order, sorted inventories, dtype/struct/numpy consistency, attribute dtypes
   and the fixture directory list before writing.
 - Residual hand-written protocol literals are deliberate: the historical
-  `RID_DOMAIN = b"gh-stack/rid/v2"` must not change with a table edit (saved
+  `RID_DOMAIN = b"gh-stack/rid/v1"` must not change with a table edit (saved
   request IDs depend on it), the hashing/framing algorithms remain code, and
   protocol prose in `docs/protocol.md` stays prose. The generated tables own the
   vocabulary, not the algorithms.

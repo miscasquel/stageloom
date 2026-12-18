@@ -204,7 +204,7 @@ path stays. A stage with neither a Stage In nor a Stage Out is not published.
   optimisation).
 - Blender-declared parameter types/schemas. The current split is retained.
 - Multi-stage batch solves that would remove the dependent-stack round trip.
-- A `geom.mode = "none"` wire value; generator requests keep the v2 full/ref
+- A `geom.mode = "none"` wire value; generator requests keep the v1 full/ref
   envelope with an empty geometry hash.
 
 ## Verification

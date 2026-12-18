@@ -75,6 +75,8 @@ namespace Stageloom.Tests.Console
 
             CheckNumberCorpus(root);
 
+            CheckCompatibility(root);
+
             CheckJsonWriter();
 
             CheckEndpoint();
@@ -233,6 +235,59 @@ namespace Stageloom.Tests.Console
             Report(name, problems);
         }
 
+        /// <summary>The shared version-handshake policy vectors (protocol §8).
+        /// Both codecs read protocol/compat-cases.json so the Python and C#
+        /// compatibility rules cannot drift.</summary>
+        private static void CheckCompatibility(string fixturesRoot)
+        {
+            var problems = new List<string>();
+            string protocolDir = Path.GetDirectoryName(
+                fixturesRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            string path = Path.Combine(protocolDir ?? "", "compat-cases.json");
+            try
+            {
+                var cases = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as List<object>;
+                if (cases == null || cases.Count == 0)
+                {
+                    problems.Add("compat-cases.json is not a non-empty list");
+                }
+                else
+                {
+                    for (int i = 0; i < cases.Count; i++)
+                    {
+                        var entry = cases[i] as Dictionary<string, object>;
+                        if (entry == null)
+                        {
+                            problems.Add("case " + i + " is not an object");
+                            continue;
+                        }
+                        string local = Json.GetString(entry, "local");
+                        string peer = Json.GetString(entry, "peer");
+                        string outcome = Json.GetString(entry, "outcome");
+                        object compatible = Json.Get(entry, "compatible");
+                        object warning = Json.Get(entry, "warning");
+                        CompatibilityResult result = Compatibility.Evaluate(local, peer);
+                        if (result.Outcome != outcome
+                            || !(compatible is bool) || result.Compatible != (bool)compatible
+                            || !(warning is bool) || result.Warning != (bool)warning)
+                            problems.Add("case " + i + " (" + local + " vs " + peer + "): got "
+                                + result.Outcome + "/" + result.Compatible + "/" + result.Warning
+                                + " expected " + outcome + "/" + compatible + "/" + warning);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                problems.Add("cannot check compat-cases.json: " + ex.Message);
+            }
+            if (Compatibility.ParseVersion(Compatibility.AppVersion) == null)
+                problems.Add("Compatibility.AppVersion is not MAJOR.MINOR.PATCH");
+            if (Compatibility.FloorVersion("0.9.0") != "0.7.0"
+                || Compatibility.FloorVersion("1.3.0") != "1.1.0")
+                problems.Add("Compatibility.FloorVersion is wrong");
+            Report("compatibility", problems);
+        }
+
         /// <summary>The generated protocol vocabulary. This pins the values the
         /// C# production code consumes (version, dtype sizes, hash order,
         /// attribute rows and warning codes).</summary>
@@ -242,8 +297,8 @@ namespace Stageloom.Tests.Console
 
             int version = FrameCodec.ProtocolVersion;
             int tableVersion = ProtocolTables.ProtocolVersion;
-            if (version != 2 || tableVersion != 2)
-                problems.Add("protocol version is not 2");
+            if (version != 1 || tableVersion != 1)
+                problems.Add("protocol version is not 1");
             if (FrameCodec.HashSectionOrder.Length != ProtocolTables.HashSectionOrder.Length)
                 problems.Add("FrameCodec.HashSectionOrder length differs from the generated table");
             else
@@ -976,7 +1031,7 @@ namespace Stageloom.Tests.Console
 
             // A header that is not valid JSON decodes as a bad_frame.
             CheckFrameProblem(problems, "truncated header json",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2"), "bad_frame");
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1"), "bad_frame");
             CheckFrameProblem(problems, "deeply nested header",
                 FrameWithHeader(new string('[', 1000) + new string(']', 1000)), "bad_frame");
             CheckFrameProblem(problems, "header is not an object",
@@ -985,40 +1040,40 @@ namespace Stageloom.Tests.Console
             // The JSON boundary applies to the header as a whole, including
             // duplicate keys, controls, escapes and surrogates.
             CheckFrameProblem(problems, "duplicate top-level json key",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"type\":\"pong\"}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"type\":\"pong\"}"),
                 "bad_frame");
             CheckFrameProblem(problems, "duplicate nested json key",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"outer\":{\"a\":1,\"a\":2}}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"outer\":{\"a\":1,\"a\":2}}"),
                 "bad_frame");
             CheckFrameProblem(problems, "raw control character in header",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"note\":\"line\nbreak\"}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"note\":\"line\nbreak\"}"),
                 "bad_frame");
             CheckFrameProblem(problems, "bad unicode escape in header",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"note\":\"\\u12G4\"}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"note\":\"\\u12G4\"}"),
                 "bad_frame");
             CheckFrameProblem(problems, "lone surrogate value in header",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"note\":\"\\ud800\"}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"note\":\"\\ud800\"}"),
                 "bad_frame");
             CheckFrameProblem(problems, "lone surrogate key in header",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"\\ud800\":1}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"\\ud800\":1}"),
                 "bad_frame");
             CheckFrameProblem(problems, "lone surrogate nested in header",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"items\":[\"ok\",\"\\udfff\"]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"items\":[\"ok\",\"\\udfff\"]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "invalid UTF-8 header",
                 FrameWithRawHeader(InvalidUtf8Header()), "bad_frame");
             CheckFrameProblem(problems, "NaN header value",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"number\":NaN}"), "bad_frame");
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"number\":NaN}"), "bad_frame");
             CheckFrameProblem(problems, "Infinity header value",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"number\":Infinity}"), "bad_frame");
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"number\":Infinity}"), "bad_frame");
             CheckFrameProblem(problems, "overflowing float header value",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"number\":1e400}"), "bad_frame");
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"number\":1e400}"), "bad_frame");
 
             // A valid escape and finite number still decode; this is the accept
             // side of the tightening above.
             DecodedFrame escapedFrame = CheckFrameAccepted(problems,
                 "valid escapes and finite numbers",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"note\":\"caf\\u00e9\",\"number\":1e308}"));
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"note\":\"caf\\u00e9\",\"number\":1e308}"));
             if (escapedFrame != null)
             {
                 if (Json.GetString(escapedFrame.Header, "note") != "caf" + (char)0x00E9)
@@ -1029,7 +1084,7 @@ namespace Stageloom.Tests.Console
             }
             DecodedFrame boundsFrame = CheckFrameAccepted(problems,
                 "signed 64-bit integer bounds",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"low\":-9223372036854775808,\"high\":9223372036854775807}"));
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"low\":-9223372036854775808,\"high\":9223372036854775807}"));
             if (boundsFrame != null)
             {
                 if (!(Json.Get(boundsFrame.Header, "low") is long)
@@ -1040,95 +1095,95 @@ namespace Stageloom.Tests.Console
                     problems.Add("long.MaxValue did not reach the header as a long");
             }
             CheckFrameProblem(problems, "integer above signed 64-bit in header",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"number\":9223372036854775808}"),
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"number\":9223372036854775808}"),
                 "bad_frame");
             CheckFrameProblem(problems, "integer below signed 64-bit in header",
-                FrameWithHeader("{\"type\":\"x\",\"v\":2,\"number\":-9223372036854775809}"),
+                FrameWithHeader("{\"type\":\"x\",\"v\":1,\"number\":-9223372036854775809}"),
                 "bad_frame");
 
             // The section table's field types are part of the contract: a
             // number where a name belongs, or a string where a length belongs,
             // is a bad_frame.
             CheckFrameProblem(problems, "numeric section name",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":7,\"dtype\":\"f32\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":7,\"dtype\":\"f32\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "numeric dtype",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":9,\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":9,\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "string section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":\"4\"}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":\"4\"}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "negative section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":-4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":-4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "astronomical section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":9223372036854775807}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":9223372036854775807}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "beyond-long section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":1000000000000000000000000000000}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":1000000000000000000000000000000}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "header sections is null",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":null}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":null}"),
                 "bad_frame");
 
             string[] notArrays = new string[] { "{}", "\"mesh.verts\"", "null", "7", "true" };
             foreach (string value in notArrays)
                 CheckFrameProblem(problems, "sections is " + value,
-                    FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":" + value + "}"),
+                    FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":" + value + "}"),
                     "bad_frame");
 
             string[] badEntries = new string[] { "42", "\"mesh.verts\"", "[]", "null", "true" };
             foreach (string entry in badEntries)
                 CheckFrameProblem(problems, "section entry is " + entry,
-                    FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[" + entry + "]}"),
+                    FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[" + entry + "]}"),
                     "bad_frame");
 
             // Name and dtype: missing, null, empty and the wrong JSON type are
             // all bad_frames before any payload is read.
             CheckFrameProblem(problems, "missing section name",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"dtype\":\"f32\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"dtype\":\"f32\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "empty section name",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"\",\"dtype\":\"f32\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"\",\"dtype\":\"f32\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "null section name",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":null,\"dtype\":\"f32\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":null,\"dtype\":\"f32\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "array section name",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":[],\"dtype\":\"f32\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":[],\"dtype\":\"f32\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "missing section dtype",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "null section dtype",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":null,\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":null,\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "empty section dtype",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "unknown section dtype",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f64\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f64\",\"bytes\":4}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "float32 section dtype",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"float32\",\"bytes\":4}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"float32\",\"bytes\":4}]}"),
                 "bad_frame");
 
             // bytes must be a JSON integer, not a float, bool, string or null.
             CheckFrameProblem(problems, "missing section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\"}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\"}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "null section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":null}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":null}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "float section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":4.0}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":4.0}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "bool section bytes",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":true}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":true}]}"),
                 "bad_frame");
 
             CheckFrameProblem(problems, "duplicate section names",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":["
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":["
                     + "{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":4},"
                     + "{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"bytes\":4}]}"),
                 "bad_frame");
@@ -1138,14 +1193,14 @@ namespace Stageloom.Tests.Console
             string[] badShapes = new string[] { "\"4\"", "4", "null", "{}" };
             foreach (string shape in badShapes)
                 CheckFrameProblem(problems, "shape is " + shape,
-                    FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"shape\":"
+                    FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"shape\":"
                         + shape + ",\"bytes\":4}]}"),
                     "bad_frame");
 
             string[] badShapeValues = new string[] { "[true]", "[-1]", "[1.0]", "[\"1\"]", "[[1]]", "[null]" };
             foreach (string shape in badShapeValues)
                 CheckFrameProblem(problems, "shape holds " + shape,
-                    FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"shape\":"
+                    FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"f32\",\"shape\":"
                         + shape + ",\"bytes\":4}]}"),
                     "bad_frame");
 
@@ -1158,25 +1213,25 @@ namespace Stageloom.Tests.Console
             };
             foreach (string entry in badProducts)
                 CheckFrameProblem(problems, "shape product mismatch",
-                    FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[" + entry + "]}"),
+                    FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[" + entry + "]}"),
                     "bad_frame");
 
             DecodedFrame shape22 = CheckFrameAccepted(problems, "shape [2,2] u8",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[2,2],\"bytes\":4}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[2,2],\"bytes\":4}]}",
                     new byte[] { 1, 2, 3, 4 }));
             if (shape22 == null || shape22.Sections.Count != 1 || shape22.Sections[0].Raw.Length != 4)
                 problems.Add("shape [2,2] u8 did not decode");
             DecodedFrame shapeEmpty = CheckFrameAccepted(problems, "empty shape u8",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[],\"bytes\":1}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[],\"bytes\":1}]}",
                     new byte[] { 5 }));
             if (shapeEmpty == null || shapeEmpty.Sections.Count != 1 || shapeEmpty.Sections[0].ElementCount != 1)
                 problems.Add("empty shape u8 did not decode as one element");
             DecodedFrame shapeZero = CheckFrameAccepted(problems, "zero-length f32",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"shape\":[0],\"bytes\":0}]}"));
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"shape\":[0],\"bytes\":0}]}"));
             if (shapeZero == null || shapeZero.Sections.Count != 1 || shapeZero.Sections[0].ElementCount != 0)
                 problems.Add("zero-length f32 did not decode");
             DecodedFrame shapeOptional = CheckFrameAccepted(problems, "shape omitted",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
                     new byte[4]));
             if (shapeOptional == null || shapeOptional.Sections.Count != 1)
                 problems.Add("a section without shape did not decode");
@@ -1185,44 +1240,44 @@ namespace Stageloom.Tests.Console
             // arbitrary-precision product; the C# checked multiply must not
             // overflow before it sees the zero.
             CheckFrameAccepted(problems, "shape [LONG_MAX,0]",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[9223372036854775807,0],\"bytes\":0}]}"));
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[9223372036854775807,0],\"bytes\":0}]}"));
             CheckFrameProblem(problems, "shape [LONG_MAX,2] overflows",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[9223372036854775807,2],\"bytes\":0}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[9223372036854775807,2],\"bytes\":0}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "shape [LONG_MAX] mismatches",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[9223372036854775807],\"bytes\":0}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[9223372036854775807],\"bytes\":0}]}"),
                 "bad_frame");
             CheckFrameProblem(problems, "shape dimension beyond long",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[1000000000000000000000000000000],\"bytes\":0}]}"),
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[1000000000000000000000000000000],\"bytes\":0}]}"),
                 "bad_frame");
 
             // Alignment and payload extent.
             CheckFrameProblem(problems, "misaligned f32",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":3}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":3}]}",
                     new byte[3]), "bad_frame");
             CheckFrameProblem(problems, "misaligned i32",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"i32\",\"bytes\":6}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"i32\",\"bytes\":6}]}",
                     new byte[6]), "bad_frame");
             CheckFrameProblem(problems, "misaligned u32",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u32\",\"bytes\":1}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u32\",\"bytes\":1}]}",
                     new byte[1]), "bad_frame");
             CheckFrameProblem(problems, "section past the payload",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
                     new byte[2]), "bad_frame");
             CheckFrameProblem(problems, "trailing bytes after a section",
-                FrameWithPayload("{\"type\":\"ping\",\"v\":2,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"u8\",\"bytes\":1}]}", "xy"),
+                FrameWithPayload("{\"type\":\"ping\",\"v\":1,\"sections\":[{\"name\":\"mesh.verts\",\"dtype\":\"u8\",\"bytes\":1}]}", "xy"),
                 "bad_frame");
             CheckFrameProblem(problems, "trailing bytes after multiple sections",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2,\"sections\":["
+                FrameWithBody("{\"type\":\"ping\",\"v\":1,\"sections\":["
                     + "{\"name\":\"a\",\"dtype\":\"u8\",\"bytes\":2},"
                     + "{\"name\":\"b\",\"dtype\":\"u8\",\"bytes\":2}]}",
                     new byte[5]), "bad_frame");
             CheckFrameProblem(problems, "trailing bytes with no sections",
-                FrameWithBody("{\"type\":\"ping\",\"v\":2}", new byte[] { 0 }), "bad_frame");
+                FrameWithBody("{\"type\":\"ping\",\"v\":1}", new byte[] { 0 }), "bad_frame");
 
             // An empty table is valid and the body must then be empty.
             DecodedFrame emptyTable = CheckFrameAccepted(problems, "empty sections list",
-                FrameWithHeader("{\"type\":\"response\",\"v\":2,\"sections\":[]}"));
+                FrameWithHeader("{\"type\":\"response\",\"v\":1,\"sections\":[]}"));
             if (emptyTable == null || emptyTable.Sections.Count != 0)
                 problems.Add("empty sections list did not decode");
 
@@ -1238,50 +1293,52 @@ namespace Stageloom.Tests.Console
             CheckFrameProblem(problems, "header over the cap", overCap, "too_large");
 
             // v: exactly Python's check_version semantics — only the JSON
-            // integer 2 is accepted. 2.0 and true compare equal in C# but are
+            // integer 1 is accepted. 1.0 and true compare equal in C# but are
             // different JSON values, so they are proto_mismatch like a string,
             // a list, null, a missing key or a different integer. 1e400 is
             // non-finite after parsing, so it is a bad_frame before the version
-            // check, exactly as Q6 rejected it.
-            CheckVersionAccepted(problems, "v=2", "{\"type\":\"ping\",\"v\":2}");
-            CheckFrameProblem(problems, "v=2.0",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2.0}"), "proto_mismatch");
+            // check, exactly as the Python codec rejects it.
+            CheckVersionAccepted(problems, "v=1", "{\"type\":\"ping\",\"v\":1}");
+            CheckFrameProblem(problems, "v=1.0",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1.0}"), "proto_mismatch");
             CheckFrameProblem(problems, "v=1e0",
                 FrameWithHeader("{\"type\":\"ping\",\"v\":1e0}"), "proto_mismatch");
-            CheckFrameProblem(problems, "v=\"2\"",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":\"2\"}"), "proto_mismatch");
+            CheckFrameProblem(problems, "v=\"1\"",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":\"1\"}"), "proto_mismatch");
             CheckFrameProblem(problems, "v=true",
                 FrameWithHeader("{\"type\":\"ping\",\"v\":true}"), "proto_mismatch");
-            CheckFrameProblem(problems, "v=[2]",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":[2]}"), "proto_mismatch");
+            CheckFrameProblem(problems, "v=[1]",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":[1]}"), "proto_mismatch");
             CheckFrameProblem(problems, "v=null",
                 FrameWithHeader("{\"type\":\"ping\",\"v\":null}"), "proto_mismatch");
             CheckFrameProblem(problems, "v missing",
                 FrameWithHeader("{\"type\":\"ping\"}"), "proto_mismatch");
+            CheckFrameProblem(problems, "v=2",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":2}"), "proto_mismatch");
             CheckFrameProblem(problems, "v=3",
                 FrameWithHeader("{\"type\":\"ping\",\"v\":3}"), "proto_mismatch");
-            CheckFrameProblem(problems, "v=2.5",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2.5}"), "proto_mismatch");
-            CheckFrameProblem(problems, "v=2.0000000000000004",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":2.0000000000000004}"), "proto_mismatch");
+            CheckFrameProblem(problems, "v=1.5",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1.5}"), "proto_mismatch");
+            CheckFrameProblem(problems, "v=1.0000000000000004",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":1.0000000000000004}"), "proto_mismatch");
             CheckFrameProblem(problems, "v=1e400",
                 FrameWithHeader("{\"type\":\"ping\",\"v\":1e400}"), "bad_frame");
-            CheckFrameProblem(problems, "v=+2 (not JSON)",
-                FrameWithHeader("{\"type\":\"ping\",\"v\":+2}"), "bad_frame");
+            CheckFrameProblem(problems, "v=+1 (not JSON)",
+                FrameWithHeader("{\"type\":\"ping\",\"v\":+1}"), "bad_frame");
 
             // type must be a non-empty string.
             CheckFrameProblem(problems, "type missing",
-                FrameWithHeader("{\"v\":2}"), "bad_frame");
+                FrameWithHeader("{\"v\":1}"), "bad_frame");
             CheckFrameProblem(problems, "type empty",
-                FrameWithHeader("{\"type\":\"\",\"v\":2}"), "bad_frame");
+                FrameWithHeader("{\"type\":\"\",\"v\":1}"), "bad_frame");
             CheckFrameProblem(problems, "type null",
-                FrameWithHeader("{\"type\":null,\"v\":2}"), "bad_frame");
+                FrameWithHeader("{\"type\":null,\"v\":1}"), "bad_frame");
             CheckFrameProblem(problems, "type number",
-                FrameWithHeader("{\"type\":5,\"v\":2}"), "bad_frame");
+                FrameWithHeader("{\"type\":5,\"v\":1}"), "bad_frame");
             CheckFrameProblem(problems, "type array",
-                FrameWithHeader("{\"type\":[],\"v\":2}"), "bad_frame");
+                FrameWithHeader("{\"type\":[],\"v\":1}"), "bad_frame");
             CheckFrameProblem(problems, "type bool",
-                FrameWithHeader("{\"type\":true,\"v\":2}"), "bad_frame");
+                FrameWithHeader("{\"type\":true,\"v\":1}"), "bad_frame");
 
             // The encoder must refuse what the decoder refuses.
             CheckEncodeProblem(problems, "encode null header", null, null, "bad_frame");
@@ -1293,7 +1350,7 @@ namespace Stageloom.Tests.Console
             CheckEncodeProblem(problems, "encode type number", HeaderWith(5L, null), null, "bad_frame");
             CheckEncodeProblem(problems, "encode type array", HeaderWith(new List<object>(), null), null, "bad_frame");
 
-            object[] badVersions = new object[] { 1L, 3L, 2.0, true, "2", null };
+            object[] badVersions = new object[] { 2L, 3L, 1.0, true, "1", null };
             foreach (object badVersion in badVersions)
             {
                 var badHeader = new Dictionary<string, object>();
@@ -1354,21 +1411,21 @@ namespace Stageloom.Tests.Console
                 && Json.GetString(pairDecoded.Header, "note") != char.ConvertFromUtf32(0x1F600))
                 problems.Add("valid surrogate pair did not round-trip");
 
-            // v defaults to 2; an explicit integer 2 is accepted and a caller's
+            // v defaults to 1; an explicit integer 1 is accepted and a caller's
             // header is not mutated.
             var defaultHeader = PingHeader();
             byte[] defaultFrame = FrameCodec.Encode(defaultHeader, null);
             DecodedFrame defaultDecoded = CheckFrameAccepted(problems, "encode default v", defaultFrame);
             if (defaultDecoded != null && !(Json.Get(defaultDecoded.Header, "v") is long
-                                            && (long)Json.Get(defaultDecoded.Header, "v") == 2L))
-                problems.Add("encode did not write integer v=2");
+                                            && (long)Json.Get(defaultDecoded.Header, "v") == 1L))
+                problems.Add("encode did not write integer v=1");
             if (defaultHeader.ContainsKey("v") || defaultHeader.ContainsKey("sections"))
                 problems.Add("encode mutated the caller header");
 
-            CheckFrameAccepted(problems, "encode explicit long v=2",
-                FrameCodec.Encode(HeaderWith("x", 2L), null));
-            CheckFrameAccepted(problems, "encode explicit int v=2",
-                FrameCodec.Encode(HeaderWith("x", 2), null));
+            CheckFrameAccepted(problems, "encode explicit long v=1",
+                FrameCodec.Encode(HeaderWith("x", 1L), null));
+            CheckFrameAccepted(problems, "encode explicit int v=1",
+                FrameCodec.Encode(HeaderWith("x", 1), null));
 
             // Valid sections keep their order and survive decode/re-encode.
             var validSections = new List<Section>();
@@ -1514,7 +1571,7 @@ namespace Stageloom.Tests.Console
         /// <summary>UTF-8 bytes with one invalid 0xFF inside a header string.</summary>
         private static byte[] InvalidUtf8Header()
         {
-            var head = new List<byte>(Encoding.UTF8.GetBytes("{\"type\":\"ping\",\"v\":2,\"note\":\""));
+            var head = new List<byte>(Encoding.UTF8.GetBytes("{\"type\":\"ping\",\"v\":1,\"note\":\""));
             head.Add(0xFF);
             head.AddRange(Encoding.UTF8.GetBytes("\"}"));
             return head.ToArray();

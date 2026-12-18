@@ -651,7 +651,7 @@ def _random_definition_frame(rng):
 
     header = {
         "type": "response",
-        "v": 2,
+        "v": 1,
         "stage": "fuzz",
         "definitions": definitions,
         "attributes": attributes,

@@ -6,8 +6,9 @@
 The runner puts the pinned official wheel on ``sys.path`` itself; no checkout
 setup or vendored tree is needed.
 
-It speaks protocol v2: sends `hello` and one `schema` (a float parameter), then
-answers every `request`. The "definition" is deliberately trivial and visible:
+It speaks protocol v1: sends `hello` (with the version handshake) and one
+`schema` (a float parameter), then answers every `request`. The "definition" is
+deliberately trivial and visible:
 the input mesh is scaled by the parameter value, so a test can assert the
 round trip and the parameter flow. It never draws a dialog and never blocks.
 
@@ -33,7 +34,7 @@ for path in (WHEEL, REPO_ROOT):
 import numpy as np  # noqa: E402
 import websockets  # noqa: E402
 from blender.stageloom.core import attributes as attr_mod  # noqa: E402
-from blender.stageloom.core import codec, hashing  # noqa: E402
+from blender.stageloom.core import APP_VERSION, CAP_HANDSHAKE_1, codec, hashing  # noqa: E402
 
 PARAM_ID = "00000000-0000-4000-8000-0000000000aa"
 
@@ -266,6 +267,8 @@ async def session(ws, args, state):
     hello = {
         "type": "hello",
         "client": "fake-gh 0.1",
+        "app": APP_VERSION,
+        "caps": [CAP_HANDSHAKE_1],
         "doc": args.doc,
         "doc_units": "Meters",
         "stages": [stage_row],
@@ -434,8 +437,8 @@ async def session(ws, args, state):
         if args.schema_after and state.responses == args.schema_after:
             state.schema_updates += 1
             _write_report(args, state)
-            await ws.send(codec.encode_frame(_schema_message(args.stage, args.scale_param, suffix=" v2")))
-            print("[fake-gh] schema v2 sent", flush=True)
+            await ws.send(codec.encode_frame(_schema_message(args.stage, args.scale_param, suffix=" v1")))
+            print("[fake-gh] schema v1 sent", flush=True)
 
 
 def _is_u8(name):

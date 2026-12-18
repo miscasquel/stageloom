@@ -11,8 +11,9 @@ namespace Stageloom
 {
     internal static class ProtocolHandler
     {
-        // The capability this client advertises in hello (protocol §4.1, §8).
+        // The capabilities this client advertises in hello (protocol §4.1, §8).
         internal const string Blocks2Capability = "blocks/2";
+        internal const string Handshake1Capability = Compatibility.HandshakeCapability;
 
         private static HashSet<string> _peerCaps = new HashSet<string>();
 
@@ -36,6 +37,9 @@ namespace Stageloom
             catch (FrameException ex)
             {
                 LinkNotes.Add("bad frame (" + ex.Code + "): " + ex.Message);
+                if (ex.Code == "proto_mismatch")
+                    LinkConnection.NoteProtocolMismatch(
+                        "protocol version mismatch: " + ex.Message, worker);
                 // The two failures the peer can act on are answered before the
                 // frame is dropped. bad_frame stays a local note.
                 if (ex.Code == "proto_mismatch" || ex.Code == "too_large") LinkOutbox.Enqueue(ErrorFrame(ex.Code, ex.Message, null, null));
@@ -61,6 +65,12 @@ namespace Stageloom
             Dictionary<string, object> header = decoded.Header;
             string type = Json.GetString(header, "type");
 
+            if (type == "welcome")
+            {
+                LinkConnection.HandleWelcome(header, worker);
+                return;
+            }
+
             if (type == "error")
             {
                 // A protocol error from Blender (protocol §4.6). Surface it on
@@ -68,6 +78,15 @@ namespace Stageloom
                 string stageKey = Json.GetString(header, "stage");
                 string problem = Json.GetString(header, "code");
                 string detail = Json.GetString(header, "message");
+                if (problem == "version_mismatch")
+                {
+                    string refusal = string.IsNullOrEmpty(detail)
+                        ? "version mismatch"
+                        : "version mismatch: " + detail;
+                    LinkConnection.FailVersion(refusal, worker);
+                    return;
+                }
+                LinkConnection.NoteLegacyIfNeeded(worker);
                 StageSlot target = string.IsNullOrEmpty(stageKey)
                     ? null
                     : StageRegistry.FindSlot(stageKey);
@@ -81,9 +100,11 @@ namespace Stageloom
 
             if (type != "request")
             {
+                LinkConnection.NoteLegacyIfNeeded(worker);
                 LinkNotes.Add("ignoring message type " + type);
                 return;
             }
+            LinkConnection.NoteLegacyIfNeeded(worker);
 
             HashSet<string> peerCaps = ReadCaps(header);
             lock (LinkSync.State) { _peerCaps = peerCaps; }

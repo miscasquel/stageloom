@@ -1,4 +1,4 @@
-"""Protocol v2 hashing: geometry hashes, request IDs, output hashes.
+"""Protocol v1 hashing: geometry hashes, request IDs, output hashes.
 
 All three are SHA-256, prefixed ``sha256:`` and hex-encoded, per protocol §6.
 This module is pure Python: the hash is over bytes the caller already has
@@ -15,9 +15,8 @@ B_PREFIX = b"sha256:"
 # the protocol fixes for the geometry hash (protocol §5 table order). Sections
 # not present are skipped, in this order.
 
-# Historical hash domain: saved stage records carry request IDs derived from
-# this string. Keep it across the rebrand so existing .blend records stay coherent.
-RID_DOMAIN = b"gh-stack/rid/v2"
+# Request-ID hash domain for protocol v1. Fixed for the frozen 1.0 contract.
+RID_DOMAIN = b"gh-stack/rid/v1"
 
 
 def _prefixed(digest):

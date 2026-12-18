@@ -61,7 +61,7 @@ every second connection would be too broad.
   unowned and another connection can claim it cleanly.
 - Closed-session frames already queued are dropped, so a late response cannot
   apply to a new session that reuses the stage key.
-- The wire format is unchanged (protocol v2, no new error codes); the C#
+- The wire format is unchanged (protocol v1, no new error codes); the C#
   `ProtocolHandler` already surfaces error frames on the named stage. See
   `blender/tests/headless/test_client_sessions.py` for the session isolation,
   duplicate refusal, close/reconnect fencing and late-error regressions.

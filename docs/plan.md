@@ -89,7 +89,7 @@ files. The release assets are `dist/stageloom-0.8.2.zip` (SHA-256
 `3f84af35207ba48254e99dc66757f7341b48cb5562760d0067a06c2c34268c4f`); both
 reproduced byte-for-byte, the extension was installed and enabled with the
 round trip passing, and `scripts/check-deployed` reports the deployed plugin
-current. Protocol v2, the fourteen fixtures and `out_hash` are unchanged; there
+current. Protocol v1, the fourteen fixtures and `out_hash` are unchanged; there
 is no `.blend` migration.
 
 **Authority:** this document is the roadmap for 1.0. The wire contract is
@@ -286,8 +286,8 @@ path behavior is covered by tests or a recorded manual checklist.
 
 **Work**
 
-- Freeze protocol v2 as the 1.0 wire contract. Additive fields are allowed;
-  breaking changes require protocol v3. Both codecs already share golden
+- Freeze protocol v1 as the 1.0 wire contract. Additive fields are allowed;
+  breaking changes require protocol v2. Both codecs already share golden
   fixtures; extend them for any additive field.
 - Keep stage keys, parameter GUIDs, component GUIDs and persisted custom-property
   names stable.
@@ -386,7 +386,7 @@ after 0.8 except fixes required by a gate.
 | **0.6** | Performance harness and instance fix; units matrix; plugin endpoint; bake undo safety | Shipped 2026-11-14 |
 | **0.7** | Quality release: live-only stages, nested/multi-part blocks, bake dependents, codec/geometry hardening, lifecycle/UI/state; custom cache and `Live` removed | Shipped 2026-11-16; full gate green, no known blocker or major from the 2026-11-15 audit |
 | **0.8** | Architecture seams (W7), performance gates (W8), lean/docs/CI (W9), verification (W10), tag-triggered distribution; native Windows/Rhino acceptance deferred beyond 0.8; .NET migration recorded as a no-go ([ADR 0019](decisions/0019-keep-csharp5-mono.md)) | **Shipped 2026-11-19**; every module ≥ 8.5; full gate 26/26 in 181.1 s with the baseline enforced; docs/CI true; reproducible extension zip and `.gha` for the same tree/toolchain; no native-parity or framework-migration claim |
-| **0.9** | Release candidate; soak; freeze protocol v2 and file formats; full acceptance on supported platforms | No open release-blocking defect; all gates below pass |
+| **0.9** | Release candidate; soak; freeze protocol v1 and file formats; full acceptance on supported platforms | No open release-blocking defect; all gates below pass |
 | **1.0** | Release | Artifacts, notes and hashes published; support matrix signed off |
 
 ---
@@ -423,7 +423,7 @@ The old A1–A10 remain the functional core. Add the release gates that the
   with Clear Bake. The headless chain is green in 0.7.0; the Windows/Rhino
   render remains the 1.0 acceptance.
 - **A13 Compatibility.** Old GH components gain new outputs through migration;
-  an incompatible add-on/plugin pair reports a clear mismatch; protocol v2
+  an incompatible add-on/plugin pair reports a clear mismatch; protocol v1
   remains interoperable.
 - **A14 Units and Breps.** Non-metre Rhino documents round-trip correctly; the
   lossy Brep path is covered and warned.
@@ -484,7 +484,7 @@ The old A1–A10 remain the functional core. Add the release gates that the
 
 ## 10. References
 
-- [`protocol.md`](protocol.md) - wire protocol v2.
+- [`protocol.md`](protocol.md) - wire protocol v1.
 - [`decisions/`](decisions/) - architecture decisions, including live-only
   stages (0016), compatibility shims (0017), the official wheel (0018) and the
   C# 5/Mono no-go (0019).

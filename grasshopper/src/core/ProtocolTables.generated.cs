@@ -26,7 +26,7 @@ namespace Stageloom.Core
     /// <summary>The protocol vocabulary shared by both codecs.</summary>
     public static class ProtocolTables
     {
-        public const int ProtocolVersion = 2;
+        public const int ProtocolVersion = 1;
 
         public static readonly string[] HashSectionOrder = new string[]
         {

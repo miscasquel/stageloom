@@ -1,6 +1,6 @@
 """Geometry <-> protocol sections, on the Blender side.
 
-Reads evaluated geometry into protocol v2 sections and writes sections back in
+Reads evaluated geometry into protocol v1 sections and writes sections back in
 place where topology allows. Section names follow protocol §5. Curves keep
 order, weights and endpoint/uniform modes; what Blender cannot express exactly
 is returned as a counted note on the stage's input warnings (and warned about

@@ -25,7 +25,7 @@ objects. There is no new feature, and the wire protocol, golden fixtures and
 **Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
 (Grasshopper scans `Libraries` only on load). The Blender add-on upgrades in
 place; existing `.blend` stages, parameters, keyframes, helpers and animation
-are preserved. Protocol v2, the fourteen golden fixtures and existing `.blend`
+are preserved. Protocol v1, the fourteen golden fixtures and existing `.blend`
 files are unchanged: no re-bake, re-freeze or migration is needed. Generic
 `FLOAT_COLOR` attributes now carry raw numeric values with no implicit
 colour-space conversion; native `mesh.colors` and `pts.colors` keep their
@@ -220,7 +220,7 @@ churn soak rather than by happy-path tests alone.
 **Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
 (Grasshopper scans `Libraries` only on load). The Blender add-on upgrades in
 place; existing `.blend` stages, parameters, keyframes, helpers and animation
-are preserved. The wire protocol is unchanged: protocol v2, the same frames,
+are preserved. The wire protocol is unchanged: protocol v1, the same frames,
 fixtures and `out_hash`, and no `.blend` migration. Nothing needs to be
 re-baked or re-frozen for the upgrade.
 
@@ -494,7 +494,7 @@ The N-panel also draws correctly on Blender 5.3 with several stages.
 
 **Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino. The
 Blender add-on upgrades in place; existing `.blend` stages, parameters and
-animation are preserved. Protocol v2 gains two optional `hello` fields
+animation are preserved. Protocol v1 gains two optional `hello` fields
 (`has_stage_in`, `has_stage_out`); older peers keep their saved behavior. A
 stage saved before this release keeps its Live checkbox value; Live is the
 default for new stages.
@@ -545,7 +545,7 @@ longer reads the stage prefix.
 Blender add-on upgrades in place; existing `.blend` stages, parameters and
 animation are preserved. Each stage's node group is rebuilt once to add its
 native Bake node, and the frame cache refills once after the upgrade. Protocol
-v2 is unchanged.
+v1 is unchanged.
 
 ### Added
 
@@ -601,7 +601,7 @@ v2 is unchanged.
 A bug-fix release for multi-stage stacks. Stage Out now handles n-gons and
 holey n-gons, responses are gated to real requests, stages follow the modifier
 stack, surface objects are refused cleanly, and file-load state is reset before
-verification. Protocol v2 is unchanged.
+verification. Protocol v1 is unchanged.
 
 **Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino. The
 Blender add-on upgrades in place; existing `.blend` stages, parameters and
@@ -651,7 +651,7 @@ directory, and prepares the add-on for a future extensions-platform release.
 
 **Upgrade:** remove the old GH Stack add-on and `GhStack.gha` before installing
 0.4.0. The extension id, Python package and C# assembly changed, and the old
-`.gha` shares component GUIDs. Protocol v2 is unchanged; existing `.blend`
+`.gha` shares component GUIDs. Protocol v1 is unchanged; existing `.blend`
 stages, parameters and animation are preserved; helper, scene and modifier names
 migrate on load. The old frame cache is not read.
 
@@ -1355,7 +1355,7 @@ First public release: a working demo of the Blender ↔ Grasshopper loop.
 
 ### Added
 
-- Protocol v2: frame codec, hashing, request rules, and cache index in both
+- Protocol v1: frame codec, hashing, request rules, and cache index in both
   Python and C#, verified against ten shared golden fixtures
   (`protocol/fixtures/`).
 - Blender add-on (`blender/gh_stack/`): WebSocket server on a background

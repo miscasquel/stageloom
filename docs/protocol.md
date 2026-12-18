@@ -1,10 +1,11 @@
-# Stageloom protocol v2
+# Stageloom protocol v1
 
-Stageloom is the new name for GH Stack. The wire protocol is unchanged (v2).
+Stageloom is the new name for GH Stack. The wire protocol is unchanged (v1).
 
-**Status:** protocol v2, frozen at M2 (2026-10-11). Additive changes stay
-within v2 and are recorded in the changelog (§11); a breaking change needs a
-version bump.
+**Status:** protocol v1, frozen for 1.0. The pre-launch draft was renumbered
+from v2 to v1 on 2026-12-19, before any public contract shipped; the wire
+layout is otherwise unchanged. Additive changes stay within v1 and are recorded
+in the changelog (§11); a breaking change needs a version bump.
 **Scope:** the messages between the Blender add-on (`stageloom`, WebSocket server) and the Grasshopper plugin (`Stageloom.gha`, WebSocket client).
 
 ---
@@ -22,7 +23,7 @@ version bump.
 - Library on the Blender side: `websockets` 17.2 (pure Python). The server runs on a background thread. Blender's main thread reads a queue.
 - Library on the GH side: the plugin's hand-rolled `MiniWsClient` over a
   `TcpClient`, on a background thread.
-- Loopback only. No authentication in v2. Connections from non-loopback addresses are refused.
+- Loopback only. No authentication in v1. Connections from non-loopback addresses are refused.
 - Maximum message size: 512 MiB. The Blender server enforces it at the
   WebSocket layer (`websockets` `max_size`) before the payload is buffered; an
   incoming message over it is closed with WebSocket code 1009 (no application
@@ -42,7 +43,7 @@ version bump.
   unchanged.
 - Keepalive: the WebSocket layer's own ping - every 5 s from Blender, a peer
   that does not pong within 20 s is dropped. There is no application-level
-  `ping`/`pong` in v2 (the message types are reserved, §4.5). A dropped socket
+  `ping`/`pong` in v1 (the message types are reserved, §4.5). A dropped socket
   shows as `disconnected`; the stage keeps its last good output until the client
   reconnects with `hello` (protocol §8.8).
 - A socket write failure is terminal for that connection, not a dropped frame:
@@ -68,24 +69,31 @@ version bump.
 
 ## 4. Message types
 
-Every message carries `"v": 2`. A message with a different `v` is answered with `error` code `proto_mismatch` and dropped; the server additionally closes the connection (a client answers, so the diagnosis travels before the close).
+Every message carries `"v": 1`. A message with a different `v` is answered with `error` code `proto_mismatch` and dropped; the server additionally closes the connection (a client answers, so the diagnosis travels before the close).
 
 ### 4.1 `hello` (GH → Blender)
 
 Sent once per connection, first.
 
 ```json
-{"type":"hello","v":2,"client":"Stageloom 0.8.2","doc":"Panels.gh",
- "doc_units":"Millimeters","caps":["blocks/2"],
+{"type":"hello","v":1,"client":"Stageloom 0.8.2","app":"0.8.2","doc":"Panels.gh",
+ "doc_units":"Millimeters","caps":["blocks/2","handshake/1"],
  "stages":[{"key":"panelize-3f9a","enabled":true,"has_stage_in":true,"has_stage_out":true}]}
 ```
 
 - `caps` (optional, additive) is an array of capability strings. A reader
   ignores capability strings it does not know. Absence means the client
   advertises none; it never means "try it and see". This client advertises
-  `blocks/2`, which means it reads multi-part definition entries (§5.2). The
-  field is not identity and takes no part in the geometry, output or request
-  hashes.
+  `blocks/2`, which means it reads multi-part definition entries (§5.2), and
+  `handshake/1`, which means it sends `app` and understands `welcome` and
+  `version_mismatch` (§4.7, §8). The field is not identity and takes no part
+  in the geometry, output or request hashes.
+- `app` (optional, additive) is the plugin's semantic version
+  (`MAJOR.MINOR.PATCH`). A peer that advertises `handshake/1` must send a
+  valid `app`; Blender applies the compatibility policy in §8 before it
+  accepts any claimed stage key. A legacy peer without `handshake/1` keeps
+  the existing shims, connects with a visible warning, and receives no
+  `welcome`.
 - `stages` lists every key with a Stage In or Stage Out component in the document, with its key and an `enabled` flag that is `true` while at least one enabled half claims it. A key whose components are all disabled stays listed with `enabled: false`.
 - `has_stage_in` (optional, additive) is `true` when at least one **enabled** Stage In component claims the key. `false` means the stage has no enabled Stage In (absent or disabled): it is a **generator**, ignores inbound geometry and is driven entirely by its Params. A reader that does not know the field treats its absence as unknown and keeps whatever mode it has saved.
 - `has_stage_out` (optional, additive) is `true` when at least one **enabled** Stage Out component claims the key. `false` means the stage has no enabled Stage Out (absent or disabled): it is a **one-way consumer**: its Stage In still receives geometry, but nothing answers, so Blender must not wait for or apply a response. Absence means unknown; a reader keeps its saved two-way behavior. GH republishes `hello` when either effective capability changes, including when a component's **Enabled** input changes.
@@ -98,7 +106,7 @@ Sent once per connection, first.
 Sent after `hello`, and again whenever a Param component's declaration changes.
 
 ```json
-{"type":"schema","v":2,"stage":"panelize-3f9a","params":[
+{"type":"schema","v":1,"stage":"panelize-3f9a","params":[
   {"id":"6f1c…guid…","label":"Radius","type":"float",
    "default":2.0,"min":0.0,"max":10.0,"step":0.01,"values":[],"group":"Shape"}]}
 ```
@@ -113,7 +121,7 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
 ### 4.3 `request` (Blender → GH)
 
 ```json
-{"type":"request","v":2,"stage":"panelize-3f9a",
+{"type":"request","v":1,"stage":"panelize-3f9a",
  "rid":"sha256:…","nonce":0,
  "params":{"6f1c…guid…":2.5,"0b7e…guid…":3},
  "geom":{"mode":"full","hash":"sha256:…"},
@@ -139,7 +147,7 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
 ### 4.4 `response` (GH → Blender)
 
 ```json
-{"type":"response","v":2,"stage":"panelize-3f9a","rid":"sha256:…",
+{"type":"response","v":1,"stage":"panelize-3f9a","rid":"sha256:…",
  "out_hash":"sha256:…","status":"ok","error":null,
  "warnings":[{"code":"subd_creases","message":"creases transferred as tags; semi-sharp and vertex creases are not available"}],
  "counts":{"meshes":1,"subd":0,"curves":0,"points":0,"approximated_curves":0},
@@ -157,12 +165,12 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
 
 ### 4.5 `ping` / `pong`
 
-Reserved for a future application-level keepalive; not sent or answered in v2.
+Reserved for a future application-level keepalive; not sent or answered in v1.
 Liveness is the WebSocket layer's keepalive (§2).
 
 ```json
-{"type":"ping","v":2,"t":1234.5}
-{"type":"pong","v":2,"t":1234.5}
+{"type":"ping","v":1,"t":1234.5}
+{"type":"pong","v":1,"t":1234.5}
 ```
 
 `t` is echoed unchanged.
@@ -170,7 +178,7 @@ Liveness is the WebSocket layer's keepalive (§2).
 ### 4.6 `error`
 
 ```json
-{"type":"error","v":2,"code":"unknown_ref","message":"no geometry for hash","stage":"panelize-3f9a","rid":"sha256:…"}
+{"type":"error","v":1,"code":"unknown_ref","message":"no geometry for hash","stage":"panelize-3f9a","rid":"sha256:…"}
 ```
 
 `stage` and `rid` are optional.
@@ -184,8 +192,27 @@ Liveness is the WebSocket layer's keepalive (§2).
 | `unknown_stage` | Stage key not present in the document | Show error on the stage |
 | `unknown_ref` | `ref` for geometry GH does not hold; GH invalidates its held geometry and stops answering that stage until `full` arrives | Blender resends `full` |
 | `duplicate_stage` | A new connection's `hello` claims a key owned by another live connection | Refuse that `hello` naming the key, close the new connection; the existing owner and its state stay unchanged |
+| `version_mismatch` | A `handshake/1` peer is older than the add-on's compatibility floor, or sent a malformed `app` | Refuse before claiming stages, close the connection, show the cause in the Blender panel and Grasshopper; GH stops retrying until reload or endpoint change |
 | `gh_solve_failed` | The GH document raised an error during solve | Keep last good output, show the message |
 | `too_large` | Message exceeds the size limit | Reject |
+
+### 4.7 `welcome` (Blender → GH)
+
+Sent only after Blender accepts a `hello` that advertised `handshake/1`, before
+any `schema`, `request` or other frame on that connection. Legacy clients
+never receive it, so adding the message type cannot disturb them.
+
+```json
+{"type":"welcome","v":1,"app":"0.8.2"}
+```
+
+- `app` is the add-on's semantic version (`MAJOR.MINOR.PATCH`).
+- On an accepted handshake, the two app versions decide whether the connection
+  connects silently (identical versions) or carries a persistent warning in
+  both UIs that behavior may differ (see §8). A plugin that receives no
+  `welcome` before another valid frame infers a legacy add-on and warns too.
+- A plugin that receives a malformed or incompatible `welcome` treats it as a
+  terminal `version_mismatch`: it shows the cause and stops reconnecting.
 
 ## 5. Sections
 
@@ -256,7 +283,7 @@ Rules:
   opaque white (`255,255,255,255`), so every point has one colour entry. Native
   point colours travel only through `pts.colors`, never as a duplicate generic
   `pts` attribute; other named point attributes still use §5.1.
-- `subd.colors` does not exist in v2.
+- `subd.colors` does not exist in v1.
 - `i32` is the signed 32-bit dtype, four bytes per element. It exists for Blender's signed `INT` attribute type.
 
 ### 5.1 Attributes
@@ -395,7 +422,7 @@ order:
   `idef.0.crv.points`, and so on, with the same names and dtypes. Attribute
   descriptors for definition `i` carry `"definition": i` and their sections are
   prefixed too: `idef.<i>.attr.<j>.values` (with `.<j>.offsets` for STRING).
-  This is the original v2 form and is byte-for-byte unchanged.
+  This is the original v1 form and is byte-for-byte unchanged.
 - **Multi-part namespace (`parts` > `1`).** Each part `p` in `0..N-1` is a
   complete §5 section group prefixed `idef.<i>.<p>.`: `idef.0.0.mesh.verts`,
   `idef.0.1.crv.points`, and so on. An attribute on a part carries
@@ -505,7 +532,7 @@ the hash.
 
 SHA-256 over these fields, separated by 0x00 bytes, in this order:
 
-1. The literal `gh-stack/rid/v2`
+1. The literal `gh-stack/rid/v1`
 2. Stage key (UTF-8)
 3. Canonical parameter JSON (UTF-8). Keys sorted, values cast to schema types, floats encoded by Python's `repr`.
 4. Geometry hash (the string, including `sha256:`)
@@ -530,7 +557,7 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 
 ## 7. Lifecycle
 
-**Connect.** GH sends `hello`, then one `schema` per stage. Blender sends the current `request` for each stage, with `geom.mode = "full"` for the first request after a connection (GH may have lost its geometry).
+**Connect.** GH sends `hello` (carrying `app` and `handshake/1`), then one `schema` per stage. Blender checks the handshake before accepting any claim: an incompatible peer is refused with `version_mismatch` and closed; an accepted handshake-capable peer receives `welcome` before any request. Blender then sends the current `request` for each stage, with `geom.mode = "full"` for the first request after a connection (GH may have lost its geometry). Identical app versions connect silently; any differing compatible version or legacy peer shows the warning from §8 in both UIs.
 
 **Steady state.** Blender sends `request`s as the stack changes. GH sends `response`s after each solve whose output changed, and `schema` when declarations change. Requests arriving during a Grasshopper solution update accepted state and coalesce into at most one next batch (latest request per stage wins); the in-flight solve keeps reading its pinned snapshot and cannot start a second solve until it ends.
 
@@ -544,7 +571,7 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 
 ## 8. Versioning
 
-- `v` is the protocol version. This document is version 2.
+- `v` is the protocol version. This document is version 1.
 - Additive changes inside a version (new optional fields, new warning codes) are allowed. Readers ignore unknown fields.
 - Breaking changes bump `v`.
 - **Capabilities.** A semantic change an old peer would silently misread
@@ -560,9 +587,25 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
   stage (or log it, for a frame with no stage). Emitting the multi-part frame
   anyway is a bug: an old peer ignores the `parts` field and the
   `idef.<i>.<p>.*` sections, so the parts collapse silently.
-- The fallback is sender-side only; the wire stays v2. A receiver does not
+- The fallback is sender-side only; the wire stays v1. A receiver does not
   guess a missing `parts` from section names: `parts` absent means one part.
 - `caps` is excluded from request IDs, geometry hashes and output hashes.
+- **`handshake/1` and app versions.** A peer advertising `handshake/1` sends
+  a semantic `app` version (`MAJOR.MINOR.PATCH`, strict ASCII digits with no
+  leading zeros) in `hello`; Blender answers an accepted handshake with
+  `welcome` carrying its own `app` and refuses an incompatible one with
+  `version_mismatch`. The policy is forward compatible: a newer peer is
+  accepted because additive fields and `caps` preserve interoperability. An
+  older peer is accepted only down to two minor versions before the local
+  version in the same major line (for local `M.m.p`, the same major with minor
+  at least `max(0, m - 2)`). Outside that window, or with a malformed `app`, the
+  pair is incompatible and refused before any stage claim. Any accepted pair
+  whose versions differ — newer or older, patch included — connects with a
+  persistent warning in the Blender panel and Grasshopper that behavior may
+  change; only identical versions connect silently. A peer without
+  `handshake/1` stays on the legacy additivity shims, connects, and is warned
+  that the handshake was absent and behavior may differ. Protocol `v`
+  mismatches remain hard `proto_mismatch` refusals.
 
 ## 9. Fixtures
 
@@ -616,12 +659,12 @@ frame without it.
   list) and the `i32` dtype; the geometry and output hashes fold the descriptor
   list in as `attr.descriptors` so a rename invalidates the cache. The
   `response-attributes` fixture pins i32, `f32`, `u8` and the STRING offsets
-  section through both codecs. Additive inside v2.
+  section through both codecs. Additive inside v1.
 - 2026-10-16: instances add §5.2 (`idef.<i>.*` groups, an `inst.*` row pair and
   a `definitions` header list); the geometry hash orders definition sections by
   definition index and folds the list in as `definitions`, and the output hash
   folds it in the same way. The `request-instances` fixture pins nested rows and
-  a per-definition attribute through both codecs. Additive inside v2.
+  a per-definition attribute through both codecs. Additive inside v1.
 - 2026-10-17: the keepalive statement in §2 matched no implementation. It now
   describes what runs - the WebSocket layer's 5 s ping / 20 s timeout - and the
   `ping`/`pong` messages are marked reserved (§4.5). A frame over the size or
@@ -635,7 +678,7 @@ frame without it.
   `has_stage_out` booleans (§4.1). A stage with no Stage In is a generator: it
   ignores geometry, is driven by its Params, and its requests carry an empty
   geometry hash. A stage with no Stage Out is one-way: Blender still delivers
-  geometry to its Stage In, but no response is expected. Additive inside v2;
+  geometry to its Stage In, but no response is expected. Additive inside v1;
   the existing `hello` fixture intentionally has no such fields and remains a
   valid old-version frame.
 - 2026-11-16: Blender's local frame cache and `Live` toggle are removed. The wire
@@ -647,21 +690,21 @@ frame without it.
   `blocks/2` (§4.1, §4.3, §8). Single-part names and hashes are unchanged; the
   geometry hash orders parts numerically after the definition index and keeps a
   definition's nested rows last. `request-instances-multipart` and
-  `response-instances-multipart` pin both directions. Additive inside v2.
+  `response-instances-multipart` pin both directions. Additive inside v1.
 - 2026-11-18: no wire change. The version, dtype, hash-order, attribute,
   warning-code, codec-error and fixture vocabularies are now generated from
   `protocol/sections.json` into both codecs ([ADR 0021](decisions/0021-generated-protocol-tables.md)).
 - 2026-12-16: connection sessions and per-stage ownership make the existing
   `duplicate_stage` refusal semantics explicit (§4.1, §4.6, §7): a later
   connection claiming an owned key is refused and closed without disturbing the
-  owner. Wire v2 and frame formats are unchanged ([ADR 0022](decisions/0022-connection-sessions-and-stage-ownership.md)).
+  owner. Wire v1 and frame formats are unchanged ([ADR 0022](decisions/0022-connection-sessions-and-stage-ownership.md)).
 - 2026-12-16: non-finite `min`/`max`/`step` in a `schema` declaration are
   invalid header numbers; a sender sends non-finite bounds as `null` and falls
-  back to the default step instead of aborting publication (§4.2). Wire v2 and
+  back to the default step instead of aborting publication (§4.2). Wire v1 and
   frame formats are unchanged.
 - 2026-12-17: current senders include `pts.radii` for every non-empty point
   cloud, including all-zero radii; absent `pts.radii` still means the legacy
-  default radius `0.01` on receive (§5). Wire v2 and frame formats are
+  default radius `0.01` on receive (§5). Wire v1 and frame formats are
   unchanged.
 - 2026-12-17: no wire change. Grasshopper Stage Out emits a point cloud's native
   colours as `pts.colors` (including inside block definitions), matching
@@ -704,3 +747,11 @@ frame without it.
   and all-or-nothing instance row pairing without truncation. Shared valid and
   malformed vectors live in `protocol/validation-cases.json` and run in both
   the Python and C# suites (§5).
+- 2026-12-19: pre-launch protocol renumbering: the protocol version is now
+  `1` across headers, generated tables, golden fixtures and the request-ID
+  domain (`gh-stack/rid/v1`); no framing layout changed. The same change adds
+  the version handshake (§4.1, §4.7, §8): optional `hello.app` and
+  `handshake/1` capability, the Blender `welcome` reply, the `version_mismatch`
+  error code, and the forward-compatible two-minor-backwards policy with
+  persistent warnings for differing or legacy versions. Shared compatibility
+  vectors live in `protocol/compat-cases.json`.

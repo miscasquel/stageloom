@@ -42,6 +42,9 @@ namespace Stageloom
 
         public static string Endpoint { get { return LinkConnection.Endpoint; } }
         public static int Port { get { return LinkConnection.Port; } }
+        public static string VersionWarning { get { return LinkConnection.VersionWarning; } }
+        public static string VersionError { get { return LinkConnection.VersionError; } }
+        public static string PeerApp { get { return LinkConnection.PeerApp; } }
         public static bool Connected { get { return LinkConnection.Connected; } }
         public static bool Running { get { return LinkConnection.Running; } }
         internal static bool IsUiThread { get { return StageRegistry.IsUiThread; } }

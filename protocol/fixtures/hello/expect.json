@@ -1,6 +1,6 @@
 {
   "frame_bytes": 183,
-  "frame_sha256": "sha256:338d2e56212f5267a249bb8b42f6ca1a4080b03a604ed25fa5eed7eda86cd24c",
+  "frame_sha256": "sha256:60a304b669ea4846c9a68f2b1dc02c374eaf99a6b4fb8f01858f97fb1ecc9091",
   "header": {
     "client": "GhStack 0.1.0",
     "doc": "Panels.gh",
@@ -16,7 +16,7 @@
       }
     ],
     "type": "hello",
-    "v": 2
+    "v": 1
   },
   "sections": {}
 }

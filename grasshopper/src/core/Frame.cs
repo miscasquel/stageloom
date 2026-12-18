@@ -1,4 +1,4 @@
-// Protocol v2 frame codec: encode and decode the binary frames, plus the two
+// Protocol v1 frame codec: encode and decode the binary frames, plus the two
 // hashes. The C# twin of blender/stageloom/core/codec.py and hashing.py, checked
 // against the same golden fixtures (protocol/fixtures, docs/protocol.md §9).
 //

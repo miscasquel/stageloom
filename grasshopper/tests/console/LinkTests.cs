@@ -80,6 +80,22 @@ namespace Stageloom.Tests.Console
                 Check("hello advertises blocks/2",
                     helloCaps != null && helloCaps.Contains(GhLink.Blocks2Capability),
                     "caps=" + Json.WriteCanonical(Json.Get(hello, "caps")));
+                Check("hello advertises handshake/1",
+                    helloCaps != null && helloCaps.Contains(Compatibility.HandshakeCapability),
+                    "caps=" + Json.WriteCanonical(Json.Get(hello, "caps")));
+                Check("hello carries the app version",
+                    (string)Json.Get(hello, "app") == Compatibility.AppVersion,
+                    "app=" + Json.Get(hello, "app"));
+                server.Send(Frame(WelcomeHeader(Compatibility.AppVersion), null));
+                Check("a same-version welcome connects silently",
+                    WaitFor(delegate
+                    {
+                        return GhLink.PeerApp == Compatibility.AppVersion
+                            && GhLink.VersionWarning == ""
+                            && GhLink.VersionError == "";
+                    }),
+                    "peer=" + GhLink.PeerApp + " warning=" + GhLink.VersionWarning
+                    + " error=" + GhLink.VersionError);
 
                 // 2. a request before any component: no slot, a note, no growth.
                 server.Send(Frame(Header("request", "k0", "r0"), null));
@@ -384,7 +400,7 @@ namespace Stageloom.Tests.Console
                 Check("too_large code", (string)Json.Get(tooLarge, "code") == "too_large",
                     "code=" + Json.Get(tooLarge, "code"));
 
-                server.Send(FrameWithHeader("{\"type\":\"ping\",\"v\":2"));
+                server.Send(FrameWithHeader("{\"type\":\"ping\",\"v\":1"));
                 Check("bad_frame is noted, not answered", NoErrorFrame(server, 500), "");
 
                 // 10. a foreign key while components exist is provisional; the
@@ -451,6 +467,7 @@ namespace Stageloom.Tests.Console
             RunSlotStatus();
             RunDefinitionContentGuard();
             RunPublicationFailureRecovery();
+            RunVersionHandshake();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -1754,6 +1771,196 @@ namespace Stageloom.Tests.Console
                 GhLink.Unregister(outOwner);
                 GhLink.Stop();
                 server.Dispose();
+            }
+        }
+
+        private static Dictionary<string, object> WelcomeHeader(string app)
+        {
+            var header = new Dictionary<string, object>();
+            header["type"] = "welcome";
+            header["app"] = app;
+            return header;
+        }
+
+        private static Dictionary<string, object> VersionErrorHeader(string detail)
+        {
+            var header = new Dictionary<string, object>();
+            header["type"] = "error";
+            header["code"] = "version_mismatch";
+            header["message"] = detail;
+            return header;
+        }
+
+        /// <summary>The Grasshopper half of the protocol §8 version handshake:
+        /// forward-compatible newer and 2-minor-backwards older peers warn,
+        /// identical versions are silent, legacy peers without welcome warn,
+        /// malformed welcome and version_mismatch are terminal and stop retry.</summary>
+        private static void RunVersionHandshake()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("version handshake");
+
+            // Compatible same-version welcome was checked on the main link.
+            // Newer and two-minor-older peers both connect with a warning.
+            string[] peers = new string[]
+            {
+                "9.9.9", Compatibility.FloorVersion(Compatibility.AppVersion),
+            };
+            string[] warningFragments = new string[]
+            {
+                "newer than plugin", "older than plugin",
+            };
+            string[] warningChecks = new string[]
+            {
+                "behavior may differ", "within 2 minor versions",
+            };
+            for (int i = 0; i < peers.Length; i++)
+            {
+                var server = new FakeServer();
+                try
+                {
+                    GhLink.Configure("127.0.0.1", server.Port, false);
+                    GhLink.Start();
+                    server.Accept();
+                    ReadUntil(server, "hello");
+                    server.Send(Frame(WelcomeHeader(peers[i]), null));
+                    Check("welcome " + peers[i] + ": connects with warning",
+                        WaitFor(delegate
+                        {
+                            return GhLink.PeerApp == peers[i]
+                                && GhLink.VersionWarning.IndexOf(warningFragments[i],
+                                    StringComparison.Ordinal) >= 0
+                                && GhLink.VersionWarning.IndexOf(warningChecks[i],
+                                    StringComparison.Ordinal) >= 0
+                                && GhLink.VersionError == "";
+                        }),
+                        "peer=" + GhLink.PeerApp + " warning=" + GhLink.VersionWarning
+                        + " error=" + GhLink.VersionError);
+                }
+                catch (Exception ex)
+                {
+                    _failures++;
+                    System.Console.WriteLine("FAIL version handshake peer warning: " + ex);
+                }
+                finally
+                {
+                    GhLink.Stop();
+                    server.Dispose();
+                }
+            }
+
+            // A legacy add-on sends no welcome; the first valid frame marks the
+            // connection as a legacy peer and warns.
+            {
+                var server = new FakeServer();
+                try
+                {
+                    GhLink.Configure("127.0.0.1", server.Port, false);
+                    GhLink.Start();
+                    server.Accept();
+                    ReadUntil(server, "hello");
+                    server.Send(FrameWithHeader("{\"type\":\"ping\",\"v\":1}"));
+                    Check("a legacy add-on warns without a welcome",
+                        WaitFor(delegate
+                        {
+                            return GhLink.VersionWarning.IndexOf(
+                                "did not complete the version handshake",
+                                StringComparison.Ordinal) >= 0
+                                && GhLink.VersionWarning.IndexOf("behavior may differ",
+                                    StringComparison.Ordinal) >= 0
+                                && GhLink.VersionError == "";
+                        }),
+                        "warning=" + GhLink.VersionWarning + " error=" + GhLink.VersionError);
+                }
+                catch (Exception ex)
+                {
+                    _failures++;
+                    System.Console.WriteLine("FAIL version handshake legacy warning: " + ex);
+                }
+                finally
+                {
+                    GhLink.Stop();
+                    server.Dispose();
+                }
+            }
+
+            // A malformed welcome is terminal: the error is visible and the
+            // worker stops instead of reconnecting.
+            {
+                var server = new FakeServer();
+                try
+                {
+                    GhLink.Configure("127.0.0.1", server.Port, false);
+                    GhLink.Start();
+                    server.Accept();
+                    ReadUntil(server, "hello");
+                    server.Send(Frame(WelcomeHeader("not-a-version"), null));
+                    Check("a malformed welcome is a terminal version error",
+                        WaitFor(delegate
+                        {
+                            return GhLink.VersionError.IndexOf("invalid handshake version",
+                                StringComparison.Ordinal) >= 0;
+                        }),
+                        "error=" + GhLink.VersionError);
+                    server.ResetClient();
+                    Check("a malformed welcome stops the worker",
+                        WaitFor(delegate { return !GhLink.Running; }),
+                        "running=" + GhLink.Running);
+                }
+                catch (Exception ex)
+                {
+                    _failures++;
+                    System.Console.WriteLine("FAIL version handshake malformed welcome: " + ex);
+                }
+                finally
+                {
+                    GhLink.Stop();
+                    server.Dispose();
+                }
+            }
+
+            // version_mismatch from Blender is terminal and persistent.
+            {
+                var server = new FakeServer();
+                try
+                {
+                    GhLink.Configure("127.0.0.1", server.Port, false);
+                    GhLink.Start();
+                    server.Accept();
+                    ReadUntil(server, "hello");
+                    server.Send(Frame(VersionErrorHeader("plugin 0.6.0 is too old"), null));
+                    Check("version_mismatch is reported as a terminal error",
+                        WaitFor(delegate
+                        {
+                            return GhLink.VersionError.IndexOf("too old",
+                                StringComparison.Ordinal) >= 0
+                                && GhLink.VersionWarning == "";
+                        }),
+                        "error=" + GhLink.VersionError);
+                    server.ResetClient();
+                    Check("version_mismatch stops the worker",
+                        WaitFor(delegate { return !GhLink.Running; }),
+                        "running=" + GhLink.Running);
+                    GhLink.Start();
+                    Thread.Sleep(150);
+                    Check("terminal mismatch does not restart on Start",
+                        GhLink.Running == false
+                        && GhLink.VersionError.IndexOf("too old", StringComparison.Ordinal) >= 0,
+                        "a blocked link restarted");
+                    GhLink.Stop();
+                    Check("explicit Stop clears the version error",
+                        GhLink.VersionError == "", "error=" + GhLink.VersionError);
+                }
+                catch (Exception ex)
+                {
+                    _failures++;
+                    System.Console.WriteLine("FAIL version handshake mismatch: " + ex);
+                }
+                finally
+                {
+                    GhLink.Stop();
+                    server.Dispose();
+                }
             }
         }
 

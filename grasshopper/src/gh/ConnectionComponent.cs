@@ -98,6 +98,18 @@ namespace Stageloom
                 status = LinkStatus();
             }
 
+            string versionError = GhLink.VersionError;
+            string versionWarning = GhLink.VersionWarning;
+            if (!string.IsNullOrEmpty(versionError))
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, versionError);
+                status = "version mismatch";
+            }
+            else if (!string.IsNullOrEmpty(versionWarning))
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, versionWarning);
+            }
+
             da.SetData("Host", Endpoint.LoopbackHost);
             da.SetData("Endpoint", GhLink.Endpoint);
             da.SetData("Status", status);

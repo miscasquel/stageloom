@@ -5,8 +5,12 @@ without Blender or Grasshopper.
 """
 
 from .codec import PROTOCOL_VERSION as PROTOCOL_VERSION
+from .compat import APP_VERSION as APP_VERSION
 
 # Optional `caps` vocabulary (protocol §4.1/§4.3, §8). `blocks/2` means the peer
 # reads multi-part definition entries (`definitions[i].parts > 1`) and their
-# `idef.<i>.<part>.*` namespace. It is a negotiation flag, never hashed.
+# `idef.<i>.<part>.*` namespace. `handshake/1` means the peer sends `app` in
+# hello and understands `welcome` and the `version_mismatch` refusal. They are
+# negotiation flags, never hashed.
 CAP_BLOCKS_2 = "blocks/2"
+CAP_HANDSHAKE_1 = "handshake/1"

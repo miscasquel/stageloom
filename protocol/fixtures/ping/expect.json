@@ -1,10 +1,10 @@
 {
   "frame_bytes": 36,
-  "frame_sha256": "sha256:e93a281ef02417c61e046319aa4bac12802d7fd4c9c560ebacf5dc4aaafb640a",
+  "frame_sha256": "sha256:cb715058bd1e6498156dfbed98d8fa8528230c189bd2e6d065ac56a8b062e72c",
   "header": {
     "t": 1234.5,
     "type": "ping",
-    "v": 2
+    "v": 1
   },
   "sections": {}
 }

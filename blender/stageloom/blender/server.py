@@ -15,7 +15,7 @@ import threading
 
 import bpy
 
-from ..core import codec
+from ..core import codec, compat
 from . import bridge, prefs
 
 # How long the main thread waits for the loop to make the enqueue decision.
@@ -581,7 +581,12 @@ class GhServer(object):
                 try:
                     header, sections = codec.decode_frame(message)
                 except codec.CodecError as exc:
-                    self._set_error("bad frame: %s" % (exc,), gen)
+                    if exc.code == "proto_mismatch":
+                        message = "protocol version mismatch: %s" % (exc,)
+                        self._set_error(message, gen)
+                        bridge.set_version_error(message)
+                    else:
+                        self._set_error("bad frame: %s" % (exc,), gen)
                     # Answer with the protocol's own code (§4.6) instead of
                     # silence: a wrong version additionally ends the connection
                     # (returning from this handler closes it). The codec carries
@@ -591,6 +596,20 @@ class GhServer(object):
                         break
                     continue
                 if header.get("type") == "hello":
+                    check = bridge.hello_compat(header)
+                    if not check["accepted"]:
+                        message = check["message"]
+                        bridge.set_version_error(message)
+                        prefs.log(
+                            "[stageloom] version handshake refused: %s" % (message,),
+                            flush=True,
+                        )
+                        await _refuse(ws, check["code"], message)
+                        try:
+                            await ws.close()
+                        except Exception:
+                            pass
+                        break
                     accepted, conflict = bridge.session_hello(sid, header)
                     if not accepted:
                         if conflict is not None:
@@ -614,6 +633,24 @@ class GhServer(object):
                         except Exception:
                             pass
                         break
+                    if check["outcome"] != "legacy":
+                        # Only a peer that advertised handshake/1 receives the
+                        # welcome; legacy clients never see this new message
+                        # type. Send before queueing hello so no request can
+                        # race it on this connection.
+                        welcome = {
+                            "type": "welcome",
+                            "app": compat.APP_VERSION,
+                        }
+                        try:
+                            await ws.send(codec.encode_frame(welcome))
+                        except Exception as exc:
+                            prefs.log(
+                                "[stageloom] welcome send failed for session %r: %r"
+                                % (sid, exc),
+                                flush=True,
+                            )
+                            break
                 if not bridge.try_post_incoming(
                     header, sections, sid, size=len(message)
                 ):

@@ -2157,6 +2157,47 @@ namespace Stageloom.Tests.Console
                 Check("connection port is saved globally",
                     EndpointSettings.TryLoadPort(out stored, out error) && stored == server.Port,
                     "stored=" + stored + " " + (error ?? ""));
+
+                // A differing-but-compatible add-on version keeps the link
+                // connected and surfaces a persistent runtime warning.
+                var welcome = new Dictionary<string, object>();
+                welcome["type"] = "welcome";
+                welcome["app"] = "9.9.9";
+                server.Send(FrameCodec.Encode(welcome, null));
+                Check("connection records a newer add-on warning",
+                    WaitFor(delegate { return GhLink.VersionWarning.Length > 0; }), "");
+                da = new FakeDa(component);
+                da.Inputs["Port"] = server.Port;
+                component.ClearRuntimeMessages();
+                component.Run(da);
+                Check("version warning keeps the connected status",
+                    Output(da, "Status") == "connected",
+                    "status=" + Output(da, "Status"));
+                Check("connection raises the version warning",
+                    RuntimeText(component, GH_RuntimeMessageLevel.Warning).Contains("newer than plugin"),
+                    RuntimeText(component, GH_RuntimeMessageLevel.Warning));
+
+                // A terminal version_mismatch changes the status and error
+                // channel instead of looking like an ordinary disconnect.
+                var refusal = new Dictionary<string, object>();
+                refusal["type"] = "error";
+                refusal["code"] = "version_mismatch";
+                refusal["message"] = "add-on 0.6.0 is too old";
+                server.Send(FrameCodec.Encode(refusal, null));
+                Check("connection records a terminal version mismatch",
+                    WaitFor(delegate { return GhLink.VersionError.Length > 0; }), "");
+                server.ResetClient();
+                WaitFor(delegate { return !GhLink.Running; });
+                da = new FakeDa(component);
+                da.Inputs["Port"] = server.Port;
+                component.ClearRuntimeMessages();
+                component.Run(da);
+                Check("version mismatch status is explicit",
+                    Output(da, "Status") == "version mismatch",
+                    "status=" + Output(da, "Status"));
+                Check("connection raises the version mismatch as an error",
+                    RuntimeText(component, GH_RuntimeMessageLevel.Error).Contains("too old"),
+                    RuntimeText(component, GH_RuntimeMessageLevel.Error));
             }
             catch (Exception ex)
             {
@@ -2168,6 +2209,17 @@ namespace Stageloom.Tests.Console
                 GhLink.Unregister(component);
                 server.Dispose();
             }
+        }
+
+        private static bool WaitFor(Func<bool> condition)
+        {
+            DateTime end = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < end)
+            {
+                if (condition()) return true;
+                Thread.Sleep(20);
+            }
+            return condition();
         }
 
         private static string RuntimeText(GH_Component component, GH_RuntimeMessageLevel level)

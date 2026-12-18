@@ -140,7 +140,19 @@ def check_client_version(check: Checker, version: str) -> None:
             "grasshopper/src/gh/Publication.cs",
             r'hello\["client"\]\s*=\s*"Stageloom ([^"]+)"',
         ),
+        (
+            "grasshopper/src/core/Compatibility.cs",
+            r'public const string AppVersion\s*=\s*"([^"]+)"',
+        ),
         ("docs/protocol.md", r'"client":"Stageloom ([^"]+)"'),
+        (
+            "docs/protocol.md",
+            r'"client":"Stageloom [^"]+","app":"([^"]+)"',
+        ),
+        (
+            "docs/protocol.md",
+            r'"type":"welcome","v":1,"app":"([^"]+)"',
+        ),
     )
     for rel, pattern in sources:
         found = False

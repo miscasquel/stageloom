@@ -268,7 +268,7 @@ class TransportServerTests(unittest.TestCase):
             )
             bridge.clear_incoming()
 
-            head = b'{"pad":"' + b"x" * 600 + b'","stage":"s","type":"schema","v":2}'
+            head = b'{"pad":"' + b"x" * 600 + b'","stage":"s","type":"schema","v":1}'
             frame = struct.pack("<I", len(head)) + head
             self.assertLess(len(frame), self.MESSAGE_CAP)
             original = codec.MAX_HEADER_BYTES

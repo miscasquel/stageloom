@@ -19,7 +19,7 @@ import queue
 import threading
 import time
 
-from ..core import codec
+from ..core import codec, compat
 
 # Admission budgets for decoded frames waiting for the main thread. The steady
 # budget is modest (matching the C# outbox): a burst of frames cannot grow the
@@ -198,6 +198,12 @@ state = {
     # single-part definition per part rather than emitting a multi-part frame
     # an old peer cannot read.
     "caps": [],
+    # Version handshake state (protocol §8). `version_error` is a persistent
+    # refusal of an incompatible peer; `version_warning` is derived from the
+    # accepted sessions and warns that differing (or legacy) versions may
+    # change behavior.
+    "version_error": "",
+    "version_warning": "",
     "error": "",
     "notice": "",
 }
@@ -218,7 +224,17 @@ _PUBLISHED = {
 
 
 class _Session(object):
-    __slots__ = ("sid", "doc", "caps", "claims", "accepted", "connected_at", "open")
+    __slots__ = (
+        "sid",
+        "doc",
+        "caps",
+        "claims",
+        "accepted",
+        "connected_at",
+        "open",
+        "app",
+        "version_warning",
+    )
 
     def __init__(self, sid):
         self.sid = sid
@@ -228,6 +244,8 @@ class _Session(object):
         self.accepted = False
         self.connected_at = 0.0
         self.open = True
+        self.app = ""
+        self.version_warning = ""
 
 
 def _publish_locked():
@@ -256,15 +274,22 @@ def _refresh_state_locked():
         state["connected_at"] = max(
             session.connected_at for session in accepted
         )
+        warnings = []
+        for session in accepted:
+            warning = session.version_warning
+            if warning and warning not in warnings:
+                warnings.append(warning)
+        state["version_warning"] = "; ".join(warnings)
     else:
         state["connected"] = False
         state["doc"] = ""
         state["caps"] = []
+        state["version_warning"] = ""
     _publish_locked()
 
 
 def _hello_fields(header):
-    """``(doc, caps, claimed keys)`` from one hello, ignoring malformed parts."""
+    """``(doc, caps, claimed keys, app, handshake)`` from one hello."""
     if not isinstance(header, dict):
         header = {}
     doc = header.get("doc") or ""
@@ -274,6 +299,9 @@ def _hello_fields(header):
         if isinstance(raw_caps, list)
         else []
     )
+    raw_app = header.get("app")
+    app = raw_app if isinstance(raw_app, str) else ""
+    handshake = compat.HANDSHAKE_CAPABILITY in caps
     keys = []
     seen = set()
     for entry in header.get("stages") or []:
@@ -283,7 +311,83 @@ def _hello_fields(header):
         if isinstance(key, str) and key and key not in seen:
             seen.add(key)
             keys.append(key)
-    return doc, caps, keys
+    return doc, caps, keys, app, handshake
+
+
+def hello_compat(header):
+    """Classify one hello's version handshake without touching session state.
+
+    Returns a dict with ``accepted``, ``code``, ``message``, ``app``,
+    ``warning`` and ``outcome``. The policy lives in ``core.compat`` and is
+    shared with the Grasshopper plugin: newer peers are accepted
+    (forward-compatible), older peers are accepted down to two minor versions
+    back in the same major line, and every accepted pair whose versions differ
+    (or that is a legacy peer without ``handshake/1``) carries a warning that
+    behavior may differ. Only identical handshake versions connect silently.
+    """
+    if not isinstance(header, dict):
+        header = {}
+    _doc, _caps, _keys, app, handshake = _hello_fields(header)
+    local = compat.APP_VERSION
+    if handshake:
+        result = compat.evaluate(local, app)
+        if not result.compatible:
+            if result.outcome == "malformed":
+                message = (
+                    "plugin advertised handshake/1 with invalid app version %r; "
+                    "expected MAJOR.MINOR.PATCH" % (app,)
+                )
+            else:
+                message = (
+                    "plugin %s is too old for add-on %s; this add-on supports "
+                    "plugin %s and newer (protocol v1)"
+                    % (app, local, result.floor)
+                )
+            return {
+                "accepted": False,
+                "code": "version_mismatch",
+                "message": message,
+                "app": app,
+                "warning": "",
+                "outcome": result.outcome,
+            }
+        warning = ""
+        if result.outcome == "forward":
+            warning = (
+                "plugin %s is newer than add-on %s; connected "
+                "forward-compatibly, but behavior may differ" % (app, local)
+            )
+        elif result.outcome == "backward":
+            warning = (
+                "plugin %s is older than add-on %s (within 2 minor versions); "
+                "behavior may differ" % (app, local)
+            )
+        return {
+            "accepted": True,
+            "code": None,
+            "message": "",
+            "app": app,
+            "warning": warning,
+            "outcome": result.outcome,
+        }
+    client = header.get("client")
+    label = (
+        " (%s)" % client
+        if isinstance(client, str) and client
+        else ""
+    )
+    warning = (
+        "plugin did not advertise handshake/1%s; connected as a legacy peer, "
+        "but behavior may differ" % (label,)
+    )
+    return {
+        "accepted": True,
+        "code": None,
+        "message": "",
+        "app": "",
+        "warning": warning,
+        "outcome": "legacy",
+    }
 
 
 def try_post_incoming(header, sections, session_id=None, size=None):
@@ -362,10 +466,14 @@ def session_hello(session_id, header, touch=True):
     another live session, returns ``(False, key)`` and mutates nothing: the
     active owner, document, capabilities and timestamp stay as they were.
     """
-    doc, caps, keys = _hello_fields(header)
+    doc, caps, keys, app, _handshake = _hello_fields(header)
+    check = hello_compat(header)
     with _LOCK:
         session = _SESSIONS.get(session_id)
         if session is None or not session.open:
+            return False, None
+        if not check["accepted"]:
+            state["version_error"] = check["message"]
             return False, None
         new_claims = frozenset(keys)
         same = (
@@ -373,6 +481,8 @@ def session_hello(session_id, header, touch=True):
             and session.doc == doc
             and session.caps == caps
             and session.claims == new_claims
+            and session.app == check["app"]
+            and session.version_warning == check["warning"]
         )
         if same and not touch:
             return True, None
@@ -394,10 +504,13 @@ def session_hello(session_id, header, touch=True):
         session.doc = doc
         session.caps = list(caps)
         session.claims = new_claims
+        session.app = check["app"]
+        session.version_warning = check["warning"]
         session.accepted = True
         if touch or not same:
             session.connected_at = time.time()
         state["error"] = ""
+        state["version_error"] = ""
         _refresh_state_locked()
         return True, None
 
@@ -615,12 +728,19 @@ def stage_caps(stage_key):
 
 # ------------------------------------------------------------ legacy state API
 
+def set_version_error(message):
+    """Record a persistent incompatible-version refusal for the panel."""
+    with _LOCK:
+        state["version_error"] = message or ""
+
+
 def set_connected(doc):
     with _LOCK:
         state["connected"] = True
         state["doc"] = doc or ""
         state["connected_at"] = time.time()
         state["error"] = ""
+        state["version_error"] = ""
         _publish_locked()
 
 
@@ -631,6 +751,7 @@ def set_disconnected(reason=""):
         # The next peer negotiates its own capabilities; keeping this client's
         # would let a later send claim a capability nobody advertised.
         state["caps"] = []
+        state["version_warning"] = ""
         if reason:
             state["error"] = reason
         _publish_locked()
@@ -639,6 +760,9 @@ def set_disconnected(reason=""):
 def set_listening(listening):
     with _LOCK:
         state["listening"] = bool(listening)
+        if not state["listening"]:
+            state["version_error"] = ""
+            state["version_warning"] = ""
 
 
 def set_clients(count):

@@ -186,6 +186,12 @@ def _on_client_hello(header, session_id=None):
         was_open = bridge.session_is_open(session_id)
         if not bridge.session_open(session_id):
             return
+        check = bridge.hello_compat(header)
+        if not check["accepted"]:
+            bridge.set_version_error(check["message"])
+            if not was_open:
+                bridge.session_close(session_id)
+            return
         accepted, _conflict = bridge.session_hello(
             session_id, header, touch=False
         )
@@ -196,6 +202,10 @@ def _on_client_hello(header, session_id=None):
         _on_session_hello(header, session_id)
         return
 
+    check = bridge.hello_compat(header)
+    if not check["accepted"]:
+        bridge.set_version_error(check["message"])
+        return
     doc = (header or {}).get("doc") or ""
     caps = (header or {}).get("caps")
     bridge.state["caps"] = (
@@ -203,6 +213,8 @@ def _on_client_hello(header, session_id=None):
         if isinstance(caps, list)
         else []
     )
+    bridge.state["version_warning"] = check["warning"]
+    bridge.state["version_error"] = ""
     claims = {}
     for entry in (header or {}).get("stages") or []:
         if not isinstance(entry, dict):

@@ -1,4 +1,4 @@
-"""Protocol v2 frame codec: encode and decode the binary WebSocket frames.
+"""Protocol v1 frame codec: encode and decode the binary WebSocket frames.
 
 One frame is::
 
@@ -265,7 +265,7 @@ def check_version(header, expect=PROTOCOL_VERSION):
     """Validate the protocol version. Returns the version or raises CodecError.
 
     The version is an exact JSON integer: ``2.0`` and ``true`` are different
-    JSON values and a peer that sends them does not speak v2, even though
+    JSON values and a peer that sends them does not speak v1, even though
     Python's equality would accept ``2.0``.
     """
     v = header.get("v") if isinstance(header, dict) else None

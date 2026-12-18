@@ -375,7 +375,7 @@ grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
   round trip passing, and `scripts/check-deployed` reports the deployed plugin
   current. Release:
   [v0.8.2](https://github.com/miscasquel/stageloom/releases/tag/v0.8.2).
-- **Next: 0.9**, the release candidate: freeze protocol v2 and the file
+- **Next: 0.9**, the release candidate: freeze protocol v1 and the file
   formats, add GH component migration and the version handshake, and run the
   full acceptance matrix on the supported platforms.
 - **Then 1.0**, a stability and compatibility release. The plan, workstreams
@@ -404,7 +404,7 @@ benchmarks/         reference performance matrix and recorded baselines
 scripts/            test, benchmark and build entry points
 docs/
   plan.md           the project plan (authoritative, roadmap)
-  protocol.md       protocol v2 specification
+  protocol.md       protocol v1 specification
   decisions/        decision records
   listing/          icon, screenshots and listing copy for the extension platforms
 ```

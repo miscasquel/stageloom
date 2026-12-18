@@ -223,13 +223,13 @@ namespace Stageloom.Tests.Console
             // Valid non-canonical tables: a multi-dimensional shape, an omitted
             // shape, and an explicit empty list.
             frames.Add(FrameWithBody(
-                "{\"type\":\"response\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[2,2],\"bytes\":4}]}",
+                "{\"type\":\"response\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"u8\",\"shape\":[2,2],\"bytes\":4}]}",
                 new byte[] { 1, 2, 3, 4 }));
             frames.Add(FrameWithBody(
-                "{\"type\":\"response\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
+                "{\"type\":\"response\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
                 new byte[] { 0, 0, 0xC0, 0x3F }));
             frames.Add(FrameWithBody(
-                "{\"type\":\"response\",\"v\":2,\"sections\":[]}", new byte[0]));
+                "{\"type\":\"response\",\"v\":1,\"sections\":[]}", new byte[0]));
             return frames;
         }
 
@@ -321,7 +321,7 @@ namespace Stageloom.Tests.Console
             }
             string[] patterns = new string[]
             {
-                "\"f32\"", "\"dtype\":\"u32\"", "\"bytes\":4", "\"v\":2",
+                "\"f32\"", "\"dtype\":\"u32\"", "\"bytes\":4", "\"v\":1",
                 "\"type\":\"response\"", "\"name\":\"mesh.verts\"",
                 "\"name\":\"a\"", "\"shape\":[1]", ":", "\"sections\"",
             };
@@ -342,7 +342,7 @@ namespace Stageloom.Tests.Console
             else if (rng.NextInt(4) == 0)
                 changed = text.Substring(0, text.Length / 2);
             else if (rng.NextInt(4) == 0)
-                changed = text.Replace("\"v\":2", "\"v\":2,\"note\":\"\\ud800\"");
+                changed = text.Replace("\"v\":1", "\"v\":1,\"note\":\"\\ud800\"");
             else
                 changed = text + " ";
 
@@ -642,8 +642,8 @@ namespace Stageloom.Tests.Console
         {
             if (decoded == null) return "Decode returned null";
             object version = Json.Get(decoded.Header, "v");
-            if (!(version is long) || (long)version != 2L)
-                return "decoded v is not 2";
+            if (!(version is long) || (long)version != 1L)
+                return "decoded v is not 1";
             object type = Json.Get(decoded.Header, "type");
             if (!(type is string) || ((string)type).Length == 0)
                 return "decoded type is invalid";
@@ -731,8 +731,8 @@ namespace Stageloom.Tests.Console
         {
             string[] seeds = new string[]
             {
-                "{\"type\":\"ping\",\"v\":2}",
-                "{\"type\":\"response\",\"v\":2,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
+                "{\"type\":\"ping\",\"v\":1}",
+                "{\"type\":\"response\",\"v\":1,\"sections\":[{\"name\":\"a\",\"dtype\":\"f32\",\"bytes\":4}]}",
                 "[1,2,3]",
                 "\"text\"",
                 "null",
@@ -766,7 +766,7 @@ namespace Stageloom.Tests.Console
                 }
                 else if (change == 3)
                 {
-                    text = text.Replace("\"v\":2", "\"v\":2,\"a\":1,\"a\":2");
+                    text = text.Replace("\"v\":1", "\"v\":1,\"a\":1,\"a\":2");
                 }
                 else if (change == 4)
                 {
