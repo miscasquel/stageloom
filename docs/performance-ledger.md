@@ -1,13 +1,15 @@
 # Performance ledger
 
 **Status: T1–T10 accepted; T11 (0.8.0 release) and T11.1 (0.8.1 patch)
-complete 2026-11-19; T12 (instance/crease batch writes) complete 2026-11-22.**
+complete 2026-11-19; T12 (instance/crease batch writes) complete 2026-11-22;
+T11.2 (0.8.2 reliability patch release) complete 2026-12-18.**
 T9a/T9b have no performance change, and T10a/T10b/T10c/T10d add tests, tooling and recorded
 verification evidence; T10d also carries the one minimal cleanup fix the soak
 exposed. T11 moved the version literal to 0.8.0, rebuilt the release artifacts
 and reran the full gate; T11.1 moves the version to 0.8.1, carries the committed
-bake-token crash fix and reruns the gate; neither changes a benchmark baseline or
-hot path. The gate reference is
+bake-token crash fix and reruns the gate; T11.2 moves the version to 0.8.2,
+carries the cumulative post-0.8.1 fixes (including T12) and reruns the gate;
+none changes a benchmark baseline or threshold. The gate reference is
 the **2026-11-17 best-of-three baseline**: three clean solo runs, with the
 fastest per-run p50/p95 stored for each metric. It replaces the 2026-11-16
 median baseline after host CPU power/core-state drift was measured and confirmed
@@ -98,6 +100,7 @@ flaked on unrelated timer noise; its 2 ms hard budget remains in `bench.py`.
 | T11 | 0.8.0 release: version literal, docs/changelog and artifact rebuild | - | - | - | release-tree full gate **26/26 in 181.1 s** (post-T10d reference **181.7 s**), baseline enforced and not rebuilt; worst positive +0.49% p50 / +2.39% p95; 133 core + 472 Blender + 689 C# checks; zip and `.gha` rebuilt, installed/deployed and reproduced byte-for-byte; no hot-path or protocol change | accepted; hashes and step timings in the T11 verification |
 | T11.1 | 0.8.1 patch: version literal, docs/changelog, artifact rebuild; committed bake-token crash fix | - | - | - | release-tree full gate **26/26 in 184.6 s**, baseline enforced and not rebuilt; worst positive +3.31% p50 (`pipeline.100k.total_ms`) / +3.41% p95 (`pipeline.100k.apply_inplace_ms`), no >5% metric; 133 core + 472 Blender + 689 C# checks; zip `8cf1e570…` and `.gha` `f19aa183…` rebuilt, installed/deployed and reproduced byte-for-byte; no protocol, fixture or `out_hash` change | accepted; native acceptance deferred, no native-parity claim |
 | T12 | instance row batch write and crease edge lookup: single-threaded vectorization of the two remaining Python loops | 10k instance rows `apply_repeat_ms` 81.88 / 91.93; 10k rows `apply_first_ms` 84.30; crease write 42.94 ms (100k edges, 10k creased) | 8.40 / 16.94; 11.97; 5.38 | **-89.7% / -81.6%**; **-85.8%**; **-87.5%** | 4 production files (`engine/apply.py`, `geometry_io/mesh.py`, `geometry_io/instances.py`, `geometry_io/helpers.py` cleanup); 4 new headless equivalence tests; gated `instances.13x.apply_repeat_ms` +0.62% / -0.38% (noise); full gate **26/26 in 180.9 s**, worst positive +1.74% p50 / +1.80% p95, no >5% metric | accepted as **ungated diagnostics**: no `METRICS` entry, no baseline rebuild; the 13-row gate is deliberately not moved |
+| T11.2 | 0.8.2 reliability patch: version literal, docs/changelog, artifact rebuild; cumulative post-0.8.1 fixes including T12 | - | - | - | release-tree full gate **26/26 in 192.0 s**, baseline enforced and not rebuilt; all 26 gated deltas negative (smallest improvement -18.18% p50 on `roundtrip.full.settle_ms`, -18.80% p95), no >5% metric; 166 core + 566 Blender + 880 C# checks; coverage core 91.36% / engine 85.40%; zip `60fb8486…` and `.gha` `3f84af35…` rebuilt, installed/deployed and reproduced byte-for-byte; no protocol, fixture or `out_hash` change | accepted; native acceptance informal, no native-parity claim |
 
 `pipeline.100k.total_ms` is one timed read+hash+encode+decode+apply operation,
 not a sum of independently warmed phase timings. The idle pass is amortized over
@@ -717,6 +720,39 @@ One earlier full-gate attempt failed the bench step on the loaded host; its
 temporary log was removed with the gate directory, so the failing metric is not
 named here. `scripts/bench-baseline` alone then passed 26/26, and the next full
 gate passed 26/26. No threshold was widened and no metric was excluded.
+
+### T11.2 verification (0.8.2 patch release)
+
+**2026-12-18.** T11.2 changes the release version literal, release metadata and
+artifacts and carries the cumulative post-0.8.1 correctness work (including the
+already-recorded T12 batch writes); it does not edit a hot path, the benchmark
+matrix, a threshold or the stored baseline. The accepted full gate ran alone on
+the release tree and passed **26/26** with the 2026-11-17 best-of-three baseline
+enforced (not rebuilt): **192.0 s** total, with `bench` 26.1 s, the Blender suite
+104.9 s, extension round trip 3.0 s, zip reproducibility 2.0 s, C# 33.2 s and
+`.gha` reproducibility 10.0 s. It ran **166 core**, **566 Blender** and **880 C#**
+checks plus the fourteen fixtures, shared validation vectors and the two
+fixed-seed 10,000-case frame campaigns. Coverage measured **91.36%** core (90%
+floor) and **85.40%** engine/geometry (80% floor); C# coverage was not
+re-measured on this host (Mono was not on PATH).
+
+All 26 gated checks were improvements against the stored baseline; the smallest
+gain was **-18.18% p50 / -18.80% p95** on `roundtrip.full.settle_ms`, and the
+largest was **-98.88% p50** on `pipeline.100k.decode_ms`. No metric exceeded
++5%; the threshold was not widened and no metric was excluded.
+
+**Artifacts.** `dist/stageloom-0.8.2.zip` SHA-256
+`60fb848698ae5a79e0b640252b16dbe41aa2b35aa106afe840fdf1df079d2d3a`;
+`grasshopper/build/out/Stageloom.gha` SHA-256
+`3f84af35207ba48254e99dc66757f7341b48cb5562760d0067a06c2c34268c4f`.
+Two zip builds were byte-identical; the `.gha` was byte-identical across two
+in-tree builds and one copied-tree build. The zip was installed and enabled in
+Blender 5.3, the extension round trip passed, the plugin was deployed to the
+wine Grasshopper `Libraries` folder and `scripts/check-deployed` reports it
+current. The wire protocol, fourteen fixtures and `out_hash` are unchanged.
+
+Native Windows/Rhino acceptance remains informal; 0.8.2 makes no native or
+native-parity claim.
 
 ## C# parameter/schema baseline (ungated)
 

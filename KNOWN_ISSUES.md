@@ -1,10 +1,10 @@
 # Known issues
 
-**Status:** 0.8.1 plus the post-release fixes, verified 2026-12-17.
+**Status:** 0.8.2, verified 2026-12-18.
 The original audit was against HEAD `18d22c2` on 2026-12-16; every product
-issue in that list is fixed with regression coverage recorded below. Remaining
-entries are environment-only verification limits and a local build-artifact
-note, not open code defects.
+issue in that list is fixed with regression coverage recorded below and ships
+in 0.8.2. Remaining entries are environment-only verification limits and a local
+build-artifact note, not open code defects.
 
 This file lists known defects, reliability limits, and explicit scope
 limitations. It is not the roadmap; planned work is in [docs/plan.md](docs/plan.md).
@@ -74,8 +74,8 @@ These are environment or artifact limits, not open code fixes:
   managed assemblies, so those checks run from `scripts/test-gha` and
   `scripts/test-reproducible-gha` on a prepared machine.
 - **`dist/` is a local build artifact.** It is ignored by Git; the current
-  `stageloom-0.8.1.zip` is rebuilt from this tree and is not the published
-  v0.8.1 release asset.
+  `stageloom-0.8.2.zip` is rebuilt from this tree and is the published v0.8.2
+  release asset once the release is cut.
 
 ---
 

@@ -13,6 +13,173 @@ Notable changes to this project, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-12-18
+
+This is a reliability and correctness patch on top of 0.8.1. It fixes every
+open product issue from the post-0.8.1 audit: connection and session isolation,
+solve and playback ordering, atomic response application, strict validation of
+incoming geometry, point and attribute fidelity, and bake/playback gating across
+objects. There is no new feature, and the wire protocol, golden fixtures and
+`out_hash` are unchanged.
+
+**Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
+(Grasshopper scans `Libraries` only on load). The Blender add-on upgrades in
+place; existing `.blend` stages, parameters, keyframes, helpers and animation
+are preserved. Protocol v2, the fourteen golden fixtures and existing `.blend`
+files are unchanged: no re-bake, re-freeze or migration is needed. Generic
+`FLOAT_COLOR` attributes now carry raw numeric values with no implicit
+colour-space conversion; native `mesh.colors` and `pts.colors` keep their
+explicit sRGB u8 conversion. Native Windows/Rhino acceptance remains informal
+and 0.8.2 makes no formal native-parity claim.
+
+### Fixed
+
+**Connections and sessions**
+
+- **Grasshopper clients are isolated by connection session.** Each accepted
+  socket has its own document, capabilities and claimed stage keys. Requests
+  route only to the owning session, a conflicting `hello` is refused with
+  `duplicate_stage` without touching the active owner, closed-session frames
+  are dropped, and a late standalone error can no longer overwrite a settled
+  stage.
+- **Disabled Stage In and Stage Out report effective capabilities.** `hello`
+  now derives `has_stage_in` and `has_stage_out` from the components that are
+  actually enabled and republishes when **Enabled** changes. A disabled Stage
+  Out is treated as one-way (no wait and no apply) and a disabled Stage In as a
+  generator; older Grasshopper senders keep their saved two-way behavior until
+  the plugin is upgraded.
+- **Socket write failures close only the failed connection.** A failed send is
+  now terminal for that connection instead of dropping one frame: Grasshopper
+  closes its socket, lets the receive loop wake and reconnects with backoff,
+  while Blender closes only that socket so other sessions and the listener stay
+  up.
+- **The server reports bind failures instead of failing silently.** `start()`
+  waits for the bind acknowledgement and returns the exact
+  `cannot listen on <port>` cause; stop/restart transitions fence stale workers
+  so an old generation cannot publish into a newer server.
+- **Transport memory limits are enforced before buffering.** Blender passes the
+  512 MiB message cap to the WebSocket layer so oversized frames close with
+  code 1009 before payload buffering. Incoming and outgoing queues are bounded
+  at 32 items / 64 MiB with a single-frame allowance when empty; an over-budget
+  connection is answered with `too_large` and closed without disturbing other
+  sessions, and a full outgoing queue refuses the send so the stage retries.
+  Decoded sections use compact stdlib `array.array` buffers with the wire
+  format unchanged.
+- **Non-finite Param bounds no longer block schema publication.** Non-finite
+  `min`/`max` become `null` (the bound is omitted) and a non-finite `step`
+  falls back to the parameter's default, with a component warning. Publication
+  commits its markers only after the frame encodes, and an unexpected sender
+  failure is reported in LinkNotes without killing the sender thread.
+- **Resolving a loaded duplicate key preserves the surviving stage.** Cleaning
+  a resolved claimant's new-key namespace no longer deletes plumbing another
+  live claimant still owns, so the survivor keeps its helpers, definitions,
+  clouds and node group intact, including a frozen survivor's displayed output.
+
+**Solves, playback and bake**
+
+- **Each Grasshopper solve batch uses pinned, immutable inputs.** `rid`, params
+  and held geometry are snapshotted when a batch starts; Stage In, Stage Out
+  and Param read only that snapshot. A newer request updates accepted state and
+  queues at most the next batch (latest per key wins) without changing the
+  in-flight solve or starting a second one, and the answer carries the pinned
+  `rid`. Late status writes and stale answers are dropped.
+- **A refused `ref` invalidates held geometry.** Requests are validated before
+  replacing accepted state. An unheld `ref` keeps the last accepted
+  `rid`/params, still replies `unknown_ref`, invalidates the held geometry,
+  drops pending and active solves, and answers no stage solve under any `rid`
+  until Blender resends `full`; the full resend clears the invalidation.
+- **Play Every Frame awaits same-frame requests instead of skipping them.**
+  Delivered requests record an explicit wait identity, and the playback gate
+  adopts and awaits a matching same-session/frame/inputs request. A previous
+  frame, another session or changed inputs supersede it; abandoning a wait
+  clears its `rid` and advances the nonce so a late answer cannot match a later
+  request even with identical inputs.
+- **Cross-object playback is topologically ordered and bake failures are
+  scoped.** One topological stage order drives the per-frame gate across
+  objects (upstream before downstream, modifier order within a stack). A bake
+  scopes readiness and failures to the selected stage's dependency closure, so
+  an unrelated broken two-way stage stays a diagnostic and cannot roll back a
+  completed native bake, while a closure-stage failure still rolls back.
+
+**Geometry, attributes and application**
+
+- **Incoming frames are semantically validated before any Blender mutation.**
+  A shared validator checks every geometry group's dtype, shape, count and
+  completeness, rejects NumPy-coerced dtype mismatches, validates attribute
+  descriptors strictly (malformed fields are noted and skipped like C#;
+  malformed targets are a classified `bad_frame`), and makes instance row
+  pairs all-or-nothing without truncation. Shared valid/malformed vectors run
+  in both the Python and C# suites.
+- **Response application is atomic with rollback.** Every response is fully
+  planned and validated before Blender data is touched, and the commit phase
+  runs under a stage snapshot. If any geometry, colour, crease, curve, point,
+  attribute, definition, instance-row or node-group writer fails, the
+  previously visible helpers, definitions, clouds and node group are restored
+  without advancing `applied_out_hash`, `applied_topology` or the settled stage
+  state. A fast channel snapshot keeps repeat-apply within its performance
+  budget.
+- **Same-hash responses repair every channel they own.** A same-hash answer
+  reconciles geometry helpers and definition parts, native colour, creases,
+  generic attributes, and instance row clouds with their `rotation`, `scale`
+  and nested `child` channels from the same plan as a full apply. Missing or
+  structurally stale channels trigger a repair; an intact answer still skips
+  the apply.
+- **Large and noisy f32 attribute values round-trip stably.** Generic `f32`
+  attribute payloads now have one canonical wire representation at Blender's
+  read boundary: finite normals round to nearest even with four low mantissa
+  bits dropped, every NaN becomes one canonical quiet NaN, and infinities,
+  subnormals, signed zero and all non-attribute payloads stay exact. The prefix
+  memo compares the canonical geometry hash, descriptors and definitions
+  exactly with no float tolerance: last-bit evaluation noise stays quiet while
+  large edits and NaN-to-finite changes always move the hash and request id.
+- **Generic `FLOAT_COLOR` attributes carry raw numeric values.** `FLOAT_COLOR`
+  keeps Blender's raw `color` channels and maps directly to Grasshopper's
+  0–1 `GH_Colour` range with no implicit colour-space conversion, so 0.5
+  round-trips as 0.5. Native `mesh.colors` and `pts.colors` remain explicitly
+  sRGB u8 and keep their scene-linear conversion.
+- **Definition namespace tokens require canonical decimal indices.** `idef.`
+  definition and part indices now use one ASCII decimal grammar with no leading
+  zero except `0` and a signed 32-bit range. Non-canonical tokens such as
+  `idef.00.*` are rejected as `bad_frame` before any mutation, and the hash
+  order preserves distinct non-canonical names instead of collapsing them; C#
+  matches both the parser and hash order.
+- **Explicit point radii and native point-cloud colours survive the round trip.**
+  Current Blender and Grasshopper senders emit `pts.radii` for every non-empty
+  point cloud, including all-zero radii, and Grasshopper states its `0.01`
+  default explicitly because Rhino's point cloud has no radius channel;
+  Blender still defaults absent legacy radii to `0.01`. Grasshopper Stage Out
+  now emits a point cloud's native colours as `pts.colors` on base geometry and
+  block definitions instead of flattening it to bare points, while generic
+  `pts` attributes still travel through `attr.*` without duplication.
+
+### Changed
+
+- **Large instance and crease writes are batched.** The remaining
+  per-element Python loops in the Blender write path use single-threaded NumPy
+  batches: 10k instance rows repeated apply fell from **81.88/91.93 ms to
+  8.40/16.94 ms p50/p95** (first apply 84.30 → 11.97 ms), and a 100k-edge crease
+  write fell from **42.94 ms to 5.38 ms**, with no wire, hash, fixture or
+  file-format change.
+- **The CORNER colour folding limit is recorded explicitly.** The native wire
+  `mesh.colors` channel is per-vertex u8 sRGB, so an active CORNER colour
+  attribute folds to one value per vertex; per-corner variation belongs in a
+  named generic CORNER colour attribute, which travels intact.
+
+### Tests
+
+- **166 core** and **566 Blender headless** tests plus the offline gate,
+  fourteen golden fixtures, shared validation vectors and **880 C# checks**
+  across the codec fixture runner and console suites, including a fixed-seed
+  10,000-case frame fuzz campaign in each language.
+- **Coverage floors:** core **91.36%** (90% floor) and engine/geometry
+  **85.40%** (80% floor).
+- **Full gate:** `scripts/check-all` passed **26/26 in 192.0 s** alone with the
+  2026-11-17 baseline enforced (not rebuilt); all 26 gated deltas were
+  improvements (the smallest was -18.18% p50 on `roundtrip.full.settle_ms`),
+  and no metric exceeded +5%.
+- **CI** runs the quality gate on Blender **5.3.0 and 5.2.0** (the declared
+  floor), alongside core Python 3.13 and 3.14.
+
 ## [0.8.1] - 2026-11-19
 
 This is a patch release: the only user-facing change is a fix for **Clear

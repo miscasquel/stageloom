@@ -1,7 +1,8 @@
 # Stageloom - 1.0 plan
 
 **Status:** 1.0 planning, 2026-11-16; 0.8.0 released 2026-11-19; 0.8.1 patch
-released 2026-11-19. Baseline: **v0.7.0**.
+released 2026-11-19; 0.8.2 reliability patch released 2026-12-18. Baseline:
+**v0.7.0**.
 **Target:** Blender 5.3. **Compatibility floor:** Blender 5.2.
 **Goal:** ship a stable 1.0 for the declared v1 scope: Grasshopper definitions as
 stackable Blender modifiers, with geometry and parameters flowing both ways,
@@ -63,6 +64,33 @@ Windows 11 with Rhino 8 and Rhino 9, and an external user has also run it
 natively. The recorded acceptance matrix remains the Linux/wine one, so 0.8.1
 makes no formal native-parity claim; A11 in §7 is still the gate that closes
 this.
+
+**0.8.2 status (2026-12-18).** 0.8.2 is a reliability and correctness patch on
+the 0.8.1 tree, released at
+<https://github.com/miscasquel/stageloom/releases/tag/v0.8.2>. It fixes every
+product issue from the post-0.8.1 audit (`37df624`): connection-session
+isolation, effective stage capabilities, socket-write and bind lifecycle,
+transport memory limits, non-finite Param bounds, immutable solve snapshots,
+refusal invalidation, same-frame playback waits, topological gate and bake
+scope, semantic validation, atomic apply with rollback, same-hash channel
+repair, canonical f32 attributes and definition tokens, explicit point radii
+and native point-cloud colours, duplicate survivor plumbing, and batched
+instance/crease writes. CI on the fix head `2dc5989` is green; the release
+commit is verified by CI before tagging. The release tree passed
+`scripts/check-all` **26/26 in 192.0 s** with the 2026-11-17 baseline enforced
+(not rebuilt): all 26 gated deltas were improvements (the smallest was -18.18%
+p50 on `roundtrip.full.settle_ms`), and no metric exceeded +5%. It ran
+**166 core**, **566 Blender** and **880 C#** checks plus the fourteen golden
+fixtures, shared validation vectors and the fixed-seed 10,000-case frame fuzz
+in each language. Production is 31,103 physical / 25,198 code lines across 73
+files. The release assets are `dist/stageloom-0.8.2.zip` (SHA-256
+`60fb848698ae5a79e0b640252b16dbe41aa2b35aa106afe840fdf1df079d2d3a`) and
+`grasshopper/build/out/Stageloom.gha` (SHA-256
+`3f84af35207ba48254e99dc66757f7341b48cb5562760d0067a06c2c34268c4f`); both
+reproduced byte-for-byte, the extension was installed and enabled with the
+round trip passing, and `scripts/check-deployed` reports the deployed plugin
+current. Protocol v2, the fourteen fixtures and `out_hash` are unchanged; there
+is no `.blend` migration.
 
 **Authority:** this document is the roadmap for 1.0. The wire contract is
 [`protocol.md`](protocol.md); architecture decisions are in
@@ -128,7 +156,7 @@ target; preview off is within noise. See
 
 | Gap | Why it blocks 1.0 |
 |---|---|
-| No recorded native Windows Rhino acceptance matrix | Wine is the development environment, not the target user platform. The maintainer has run the plugin natively on Windows 11 with Rhino 8 and Rhino 9, and an external user has run it natively too, but the recorded matrix is still the Linux/wine one; neither 0.8.0 nor 0.8.1 makes a formal native-parity claim. |
+| No recorded native Windows Rhino acceptance matrix | Wine is the development environment, not the target user platform. The maintainer has run the plugin natively on Windows 11 with Rhino 8 and Rhino 9, and an external user has run it natively too, but the recorded matrix is still the Linux/wine one; neither 0.8.0, 0.8.1 nor 0.8.2 makes a formal native-parity claim. |
 | No GH component migration | Old documents keep old parameter/output lists and never gain newer capabilities. |
 | No chain-level Windows/Rhino playback/bake proof | Bake stage freezes the upstream chain and triggers plus freezes downstream dependents (ADR 0015); the 0.7.0 acceptance is headless, so a Windows/Rhino chain render is still missing. |
 | Release verification is manual and single-machine | The extension zip and `.gha` are reproducible for the same tree/toolchain and checked, but the C# suite, `.gha` check and full platform matrix remain a local/release gate rather than a stock-runner CI claim. |

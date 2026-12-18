@@ -22,7 +22,7 @@ Blender                                          Rhino 8/9 / Grasshopper
 └───────────────────────────┘                    └─────────────────────────────────┘
 ```
 
-**0.8.1 is the current release.** It carries the full v1 feature scope:
+**0.8.2 is the current release.** It carries the full v1 feature scope:
 meshes, curves, point clouds, SubD cages and Brep outputs (meshed, warned)
 driven by a real Grasshopper definition; named attributes and Grasshopper
 blocks (instances, including nested and multi-part definitions) travelling
@@ -30,9 +30,12 @@ both ways; parameters you can edit and keyframe in Blender; packaged as a
 Blender extension plus a Grasshopper plugin. 0.8.0 was the architecture, speed
 and truth release: the modules behind the feature set have one owner each, the
 performance gate is measured against a stored p50/p95 baseline, and the
-extension zip and `.gha` are reproducible from one version source. 0.8.1 is a
-patch on top of it: it fixes a **Clear Bake** crash after a stack object was
-deleted, with no protocol, fixture or `.blend` change.
+extension zip and `.gha` are reproducible from one version source. 0.8.2 is a
+reliability and correctness patch on top of 0.8.1: it fixes every product issue
+from the post-release audit - connection-session isolation, effective stage
+capabilities, transport limits, immutable solve snapshots, topological
+playback/bake gates, atomic apply with rollback, strict semantic validation,
+and point/attribute fidelity - with no protocol, fixture or `.blend` change.
 [DEMO.md](DEMO.md) walks through the loop.
 
 ## What works today
@@ -119,11 +122,11 @@ deleted, with no protocol, fixture or `.blend` change.
 ## Install
 
 Download both artifacts from the
-[v0.8.1 release](https://github.com/miscasquel/stageloom/releases/tag/v0.8.1).
+[v0.8.2 release](https://github.com/miscasquel/stageloom/releases/tag/v0.8.2).
 
 **1. Blender 5.2 or newer**
 
-1. Download `stageloom-0.8.1.zip`.
+1. Download `stageloom-0.8.2.zip`.
 2. In Blender, open Preferences > Add-ons and press **Install from Disk**
    (the arrow at the top right), then pick the zip and enable **Stageloom**.
 3. Turn **Online Access** on in Preferences > System. The add-on listens on
@@ -177,7 +180,7 @@ The add-on's logs live in its per-user extension data directory by default; the
   been used natively on Windows 11 with Rhino 8 and Rhino 9 by the maintainer,
   and an external user has also run it natively; the project's own build and
   test environment runs Rhino under wine on Linux, so the recorded acceptance
-  matrix remains the Linux/wine one and 0.8.1 makes no formal native-parity
+  matrix remains the Linux/wine one and 0.8.2 makes no formal native-parity
   claim. macOS needs testing.
 - The Grasshopper half is built from this same repository (`grasshopper/`,
   GPL-3.0-or-later), so no closed component is required.
@@ -362,15 +365,16 @@ grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
 
 ## Status and roadmap
 
-- **0.8.1 (2026-11-19) is the current release.** The release tree passed
-  `scripts/check-all` **26/26 in 184.6 s** alone with the 2026-11-17 baseline
-  enforced (not rebuilt); the worst positive delta was +3.31% p50 and +3.41% p95,
-  with no metric above +5%. The artifacts are `dist/stageloom-0.8.1.zip`
-  (SHA-256 `8cf1e570…`) and `grasshopper/build/out/Stageloom.gha` (SHA-256
-  `f19aa183…`); both reproduce byte-for-byte, the extension was installed and
-  enabled with its round trip passing, and `scripts/check-deployed` reports the
-  deployed plugin current. Release:
-  [v0.8.1](https://github.com/miscasquel/stageloom/releases/tag/v0.8.1).
+- **0.8.2 (2026-12-18) is the current release.** The release tree passed
+  `scripts/check-all` **26/26 in 192.0 s** alone with the 2026-11-17
+  baseline enforced (not rebuilt); all 26 gated deltas were improvements (smallest
+  -18.18% p50 on `roundtrip.full.settle_ms`), with no metric above +5%. The artifacts are
+  `dist/stageloom-0.8.2.zip` (SHA-256 `60fb8486…`) and
+  `grasshopper/build/out/Stageloom.gha` (SHA-256 `3f84af35…`); both
+  reproduce byte-for-byte, the extension was installed and enabled with its
+  round trip passing, and `scripts/check-deployed` reports the deployed plugin
+  current. Release:
+  [v0.8.2](https://github.com/miscasquel/stageloom/releases/tag/v0.8.2).
 - **Next: 0.9**, the release candidate: freeze protocol v2 and the file
   formats, add GH component migration and the version handshake, and run the
   full acceptance matrix on the supported platforms.
