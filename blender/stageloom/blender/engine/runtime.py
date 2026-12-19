@@ -355,6 +355,16 @@ class Engine:
         self.dirty.add(obj.name)
         self.mark_hot()
 
+    def mark_stage_name_changed(self, stage):
+        # The edit is reconciled on the next index/pass: the committed key and
+        # its parameter/plumbing namespaces move together there, never inside
+        # the property write that is still in progress.
+        self.index_dirty = True
+        obj = getattr(stage, "id_data", None)
+        if obj is not None:
+            self.dirty.add(obj.name)
+        self.mark_hot()
+
     def repair_plumbing(self, obj, record, stage, modifier):
         from .lifecycle import _repair_plumbing
 
@@ -544,9 +554,9 @@ class Engine:
         self.hot_until = 0.0
         for counter in self._stats:
             self._stats[counter] = 0
-        # A UI-driven parameter write (the choice dropdown) must reach the
-        # engine.
+        # UI-driven parameter and stage-name writes must reach the engine.
         stack_mod.set_param_changed_hook(self.mark_object_dirty)
+        stack_mod.set_stage_name_changed_hook(self.mark_stage_name_changed)
         # Lifecycle handlers are persistent and always present: Blender clears
         # non-persistent handlers and timers on every file load, and a dormant
         # engine still has to notice a loaded file that contains stages. The

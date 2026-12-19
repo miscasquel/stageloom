@@ -78,7 +78,7 @@ namespace Stageloom
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddTextParameter("Key", "K", "Stage key this parameter belongs to", GH_ParamAccess.item);
+            p.AddTextParameter("Key", "K", "Stage name this parameter belongs to", GH_ParamAccess.item);
             p.AddTextParameter("Label", "L", "Display label", GH_ParamAccess.item);
             p.AddIntegerParameter("Type", "T", "Type index: 0 float, 1 int, 2 bool, 3 vector3, 4 color, 5 value list, 6 text", GH_ParamAccess.item);
             // The optional declaration fields are defined once, in

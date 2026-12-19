@@ -642,6 +642,20 @@ def remove_definition(stack_obj, stage_key, index):
             remove_cloud(cloud)
 
 
+def rename_stage_namespace(stack_obj, old_key, new_key):
+    """Rename one stage's owned plumbing in place, keeping every datablock.
+
+    Helper, definition and row-cloud names all derive from
+    ``SL <stack id>.<stage key>``; renaming that prefix preserves mesh data,
+    collection membership, node references and native bake data. The caller
+    guarantees the destination namespace is unclaimed.
+    """
+    old_base = helper_name(stack_obj, old_key, "mesh")
+    new_base = helper_name(stack_obj, new_key, "mesh")
+    if old_base != new_base:
+        _rename_prefix(old_base, new_base)
+
+
 def remove_helper(stack_obj, stage_key):
     """Remove one stage's entire plumbing: every helper kind, every definition
     part collection, and both row-cloud families.

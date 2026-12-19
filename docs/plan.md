@@ -83,8 +83,9 @@ bounds), geometry correctness for topology, colour, point radii, mixed groups
 and curves with visible conversion warnings, document-scoped Grasshopper
 ownership and UI-thread marshaling, a hardened WebSocket transport,
 supersession-aware playback and rid-scoped recovery, stable helper identity
-across rename/delete/load/multi-scene, editable stage labels, independent
-parameter ranges with real type migrations, and an explicit `conflict` state.
+across rename/delete/load/multi-scene, editable stage names that double as the
+Grasshopper key, independent parameter ranges with real type migrations, and an
+explicit `conflict` state.
 Meshes, curves, point clouds, SubD cages, Breps (meshed, warned), attributes,
 parameters with keyframes and drivers, mid-stack `GH → GN → GH` chains, Pull,
 Freeze, Clear Bake, Key all, Purge orphans, Play Every Frame, Frame Drop,

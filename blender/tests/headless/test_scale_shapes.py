@@ -180,7 +180,7 @@ class ScaleShapeTests(unittest.TestCase):
         record = stack_mod.stack_of(obj)
         self.assertIsNotNone(record)
         self.assertEqual(len(record.stages), count)
-        self.assertEqual([stage.label for stage in record.stages], labels)
+        self.assertEqual([stage.name for stage in record.stages], labels)
         keys = [stage.key for stage in record.stages]
         self.assertEqual(len(set(keys)), count, "stage keys are not unique")
         self.assertEqual(len(obj.modifiers), count)
@@ -207,9 +207,14 @@ class ScaleShapeTests(unittest.TestCase):
         PanelHarness(layout, ui.STAGELOOM_PT_panel).draw(
             types.SimpleNamespace(object=obj)
         )
+        shown_names = {
+            getattr(holder, "name", None)
+            for holder, attr, _text in layout.props
+            if attr == "name"
+        }
         self.assertTrue(
-            all(key in layout.labels for key in keys),
-            "the panel omitted a stage key",
+            all(key in shown_names for key in keys),
+            "the panel omitted a stage name editor",
         )
         self.assertNotIn(
             "panel failed to draw",

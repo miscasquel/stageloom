@@ -24,7 +24,7 @@ namespace Stageloom
     {
         public StageInComponent()
             : base("Stage In", "Stage In",
-                   "Receives geometry from Blender for one stage key.",
+                   "Receives geometry from Blender for one stage name.",
                    "Stageloom", "Stack")
         {
         }
@@ -41,7 +41,7 @@ namespace Stageloom
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddTextParameter("Key", "K", "Stage key, copied from the Stageloom panel in Blender", GH_ParamAccess.item);
+            p.AddTextParameter("Key", "K", "Stage name, copied from the Stageloom panel in Blender", GH_ParamAccess.item);
             p.AddBooleanParameter("Enabled", "On", "Report this stage to Blender", GH_ParamAccess.item);
             p[0].Optional = true;
             ((Grasshopper.Kernel.Parameters.Param_Boolean)p[1]).PersistentData.Append(new GH_Boolean(true));
@@ -85,7 +85,7 @@ namespace Stageloom
                 da.SetDataList("Geometry", new List<IGH_Goo>());
                 da.SetData("Request ID", "");
                 da.SetData("Status", "No key");
-                da.SetData("Message", "Connect the stage key from the Stageloom panel in Blender");
+                da.SetData("Message", "Connect the stage name from the Stageloom panel in Blender");
                 da.SetDataList("Attributes", new List<string>());
                 return;
             }
@@ -221,7 +221,7 @@ namespace Stageloom
     {
         public StageOutComponent()
             : base("Stage Out", "Stage Out",
-                   "Sends the graph's result back to Blender for one stage key.",
+                   "Sends the graph's result back to Blender for one stage name.",
                    "Stageloom", "Stack")
         {
         }
@@ -238,7 +238,7 @@ namespace Stageloom
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddTextParameter("Key", "K", "Stage key, copied from the Stageloom panel in Blender", GH_ParamAccess.item);
+            p.AddTextParameter("Key", "K", "Stage name, copied from the Stageloom panel in Blender", GH_ParamAccess.item);
             // One generic input: mesh, curves, points, SubD, or Brep. A Brep (or
             // surface) is meshed on the way out, with a warning.
             p.AddGenericParameter("Geometry", "G", "The graph's result: mesh, point cloud, curve, SubD, or Brep", GH_ParamAccess.list);

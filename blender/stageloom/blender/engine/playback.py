@@ -17,7 +17,7 @@ from .lifecycle import (
     _all_stack_objects,
     _drop_removed_stages,
     _ordered_stages,
-    _split_duplicate_stages,
+    _rebuild_index,
 )
 from .messages import _handle_incoming, _handle_message, _report_message_failure
 from . import request as request_mod
@@ -330,6 +330,7 @@ def _sync_playback_frame(scene, scope=None):
     _handle_incoming()
     _flush_playback_edits(scene)
     ENGINE.stats()["playback_frames"] += 1
+    _rebuild_index()
 
     # Prepare every object first so stack ids are assigned, removed stages are
     # dropped and runtime duplicates are split before the graph is ordered.
@@ -341,7 +342,6 @@ def _sync_playback_frame(scene, scope=None):
         if not record.stack_id:
             record.stack_id = stack_mod.ensure_stack(obj).stack_id
         _drop_removed_stages(obj, record)
-        _split_duplicate_stages(obj, record)
         if not record.stages:
             continue
         prepared.append((obj, record))

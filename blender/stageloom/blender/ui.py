@@ -49,7 +49,7 @@ _draw_failures = {}  # stage key -> set of error reprs already logged
 
 
 def _draw_failure_key(stage):
-    return stage.key or stage.label or "<unnamed>"
+    return stack_mod.stage_name(stage) or "<unnamed>"
 
 
 def _note_draw_failure(stage, exc):
@@ -133,7 +133,7 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
                 _note_draw_failure(stage, exc)
                 box = layout.box()
                 box.label(
-                    text="%s: panel failed to draw" % (stage.label or stage.key),
+                    text="%s: panel failed to draw" % stack_mod.stage_name(stage),
                     icon="ERROR",
                 )
                 box.label(text=str(exc), icon="INFO")
@@ -143,20 +143,24 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
     def draw_stage(self, layout, obj, record, stage, index):
         box = layout.box()
         row = box.row()
-        # Enable, disable, reorder and remove are the modifier's own controls:
-        # the row carries only what the modifiers panel cannot —
-        # Pull, Freeze, and the key to paste into Grasshopper.
-        row.label(text=stage.label or stage.key, icon=_STAGE_ICON)
-        row.label(text=stage.state, icon=_state_icon(stage))
+        # The leading glyph is the stage's own unless the stage is disconnected,
+        # in which case the connection state takes that position. Pull, Freeze
+        # and Copy are the actions the modifiers panel cannot offer.
+        row.label(text="", icon=_stage_icon(stage))
+        row.prop(stage, "name", text="")
         row.operator("stageloom.pull", text="", icon="IMPORT").index = index
         row.operator("stageloom.freeze", text="", icon="FREEZE", depress=stage.frozen).index = index
         row.operator("stageloom.copy_key", text="", icon="COPYDOWN").index = index
 
-        row = box.row()
-        # The label is the user-facing name (and what new modifier names derive
-        # from); the key is the immutable identity and is shown separately.
-        row.use_property_split = True
-        row.prop(stage, "label", text="Label")
+        if stage.state == stack_mod.STATE_CONFLICT:
+            # Keep a duplicate-name conflict visible right on the card; its
+            # full explanation and resolve action live in Diagnostics.
+            warning = box.row()
+            warning.alert = True
+            warning.label(
+                text="Duplicate stage name: %s" % stack_mod.stage_name(stage),
+                icon=_DUPLICATE_ICON,
+            )
 
         row = box.row()
         if stage.baked:
@@ -164,37 +168,6 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
             box.label(text=ops.CLEAR_BAKE_WARNING, icon="ERROR")
         else:
             row.operator("stageloom.bake", text="Bake stage", icon=_BAKE_ICON).index = index
-
-        if stack_mod.is_generator(stage) or not stage.has_stage_out:
-            row = box.row()
-        if stack_mod.is_generator(stage):
-            row.label(text="Generator (no Stage In)", icon=_GENERATOR_ICON)
-        if not stage.has_stage_out:
-            box.label(
-                text="No Stage Out in Grasshopper: output sync is ignored",
-                icon="INFO",
-            )
-
-        row = box.row()
-        row.label(text="Key")
-        row.label(text=stage.key)
-        if ENGINE.stage_key_conflicted(stage.key):
-            row = box.row()
-            row.operator(
-                "stageloom.resolve_duplicate_key",
-                text="Resolve duplicate key",
-                icon=_DUPLICATE_ICON,
-            ).index = index
-        if stage.error:
-            box.label(text=stage.error, icon="ERROR")
-        for line in (stage.warnings or "").split("\n"):
-            if line:
-                box.label(text=line, icon="INFO")
-        input_warnings = [line for line in (stage.input_warnings or "").split("\n") if line]
-        if input_warnings:
-            box.label(text="Input conversion notes", icon="INFO")
-            for line in input_warnings:
-                box.label(text=line, icon="INFO")
 
         if stage.params:
             params_box = box.box()
@@ -288,9 +261,40 @@ class STAGELOOM_PT_diagnostics(bpy.types.Panel):
         if record is None or not record.stages:
             layout.label(text="no stage on this object")
             return
-        for stage in ENGINE.ordered_stages(obj, record):
+        for index, stage in enumerate(ENGINE.ordered_stages(obj, record)):
             box = layout.box()
-            box.label(text="%s (%s)" % (stage.key, stage.state))
+            box.label(
+                text="%s (%s)" % (stack_mod.stage_name(stage), stage.state)
+            )
+            if stack_mod.is_generator(stage):
+                box.label(text="Generator (no Stage In)", icon=_GENERATOR_ICON)
+            if not stage.has_stage_out:
+                box.label(
+                    text="No Stage Out in Grasshopper: output sync is ignored",
+                    icon="INFO",
+                )
+            if stage.key and stage.key != stack_mod.stage_name(stage):
+                box.label(text="committed key: %s" % stage.key)
+            if stage.label and stage.label != stack_mod.stage_name(stage):
+                box.label(text="legacy label: %s" % stage.label)
+            if stage.error:
+                box.label(text=stage.error, icon="ERROR")
+            if stage.state == stack_mod.STATE_CONFLICT:
+                box.operator(
+                    "stageloom.resolve_duplicate_key",
+                    text="Resolve duplicate name",
+                    icon=_DUPLICATE_ICON,
+                ).index = index
+            for line in (stage.warnings or "").split("\n"):
+                if line:
+                    box.label(text=line, icon="INFO")
+            input_warnings = [
+                line for line in (stage.input_warnings or "").split("\n") if line
+            ]
+            if input_warnings:
+                box.label(text="Input conversion notes", icon="INFO")
+                for line in input_warnings:
+                    box.label(text=line, icon="INFO")
             box.label(text="rid: %s" % (stage.rid[-16:] or "-"))
             # The last pass's latencies, so a slow round trip names its slowest
             # part instead of being a black box.
@@ -302,8 +306,6 @@ class STAGELOOM_PT_diagnostics(bpy.types.Panel):
             age = ENGINE.waiting_seconds(record.stack_id, stage.key)
             if stage.state == stack_mod.STATE_WAITING and age >= 1.0:
                 box.label(text="waiting %.1f s" % age, icon="TIME")
-            if stage.error:
-                box.label(text=stage.error, icon="ERROR")
             for entry in stage.params:
                 detail = entry.type
                 if entry.type == "value_list":
@@ -349,6 +351,13 @@ def _timing_text(timings):
 
 def _state_icon(stage):
     return _STATE_ICONS.get(stage.state, "DOT")
+
+
+def _stage_icon(stage):
+    """The card's leading glyph: the disconnected icon takes the stage's slot."""
+    if stage.state == stack_mod.STATE_DISCONNECTED:
+        return _state_icon(stage)
+    return _STAGE_ICON
 
 
 def _port():

@@ -63,6 +63,21 @@ detected.
   operator, no sends/applies for a conflicted key, and a normal save/reload with
   distinct keys.
 
+## Amendment (2026-12-19)
+
+The stage name is now the Grasshopper key; the separate immutable key and
+display label are collapsed into one user-editable field. New stages default to
+the first free `stage.NNN` across the loaded file. Adding, duplicating or
+renaming onto an occupied name keeps the name and enters the strict conflict
+state (the conflict message now names the stage name); the main card shows an
+alert and **Resolve duplicate name** lives in Diagnostics and assigns the next
+free default. Renaming to a free name migrates parameter properties, animation,
+helpers, definitions, clouds, node group and modifier in place, clearing old
+request state so answers under the obsolete key cannot apply. Runtime
+duplication no longer auto-splits: the copy starts conflicted like any other
+duplicate. Existing files retain their old key as the stage name, with the old
+label kept only for Diagnostics.
+
 ## Amendment (2026-12-16)
 
 Destructive plumbing cleanup now follows namespace ownership: a

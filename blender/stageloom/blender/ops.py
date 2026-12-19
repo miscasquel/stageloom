@@ -113,7 +113,7 @@ class STAGELOOM_OT_add_stage(bpy.types.Operator):
     bl_description = "Add a Grasshopper stage to the active object"
     bl_options = {"REGISTER", "UNDO"}
 
-    label: StringProperty(name="Label", default="")
+    label: StringProperty(name="Name", default="")
 
     @classmethod
     def poll(cls, context):
@@ -149,15 +149,16 @@ class STAGELOOM_OT_add_stage(bpy.types.Operator):
         if record is None:
             self.report({"ERROR"}, "this object cannot hold a stack")
             return {"CANCELLED"}
-        label = (self.label or "").strip() or stack_mod.unique_stage_label(obj)
+        name = (self.label or "").strip() or stack_mod.next_stage_name()
         stage = record.stages.add()
-        stage.key = stack_mod.new_stage_key(label)
-        stage.label = label
+        stage.key = name
+        stage.name = name
+        stage.label = ""
         helpers.ensure_helpers(obj, stage.key)
         nodes.ensure_modifier(obj, stage)
         obj.update_tag()
         ENGINE.request_again(obj, stage)
-        self.report({"INFO"}, "Added stage %s" % stage.key)
+        self.report({"INFO"}, "Added stage %s" % stage.name)
         return {"FINISHED"}
 
 
@@ -198,9 +199,9 @@ class STAGELOOM_OT_resolve_duplicate_key(
     EditableStageOperatorMixin, bpy.types.Operator
 ):
     bl_idname = "stageloom.resolve_duplicate_key"
-    bl_label = "Resolve duplicate key"
+    bl_label = "Resolve duplicate name"
     bl_description = (
-        "Give this stage a new key, leaving the other claimant on the old one. "
+        "Give this stage a fresh unique name, leaving the other claimant on the old one. "
         "Parameters and their animation move with the stage"
     )
     bl_options = {"REGISTER", "UNDO"}
@@ -214,7 +215,7 @@ class STAGELOOM_OT_resolve_duplicate_key(
         old_key = stage.key
         new_key = ENGINE.resolve_duplicate_key(obj, record, stage)
         if new_key is None:
-            self.report({"WARNING"}, "this stage key is not in conflict")
+            self.report({"WARNING"}, "this stage name is not in conflict")
             return {"CANCELLED"}
         self.report({"INFO"}, "Resolved %s as %s" % (old_key, new_key))
         return {"FINISHED"}
@@ -821,8 +822,8 @@ class STAGELOOM_OT_clear_bake(EditableStageOperatorMixin, bpy.types.Operator):
 
 class STAGELOOM_OT_copy_key(StageOperatorMixin, bpy.types.Operator):
     bl_idname = "stageloom.copy_key"
-    bl_label = "Copy stage key"
-    bl_description = "Copy this stage's key, to paste into the Grasshopper components"
+    bl_label = "Copy stage name"
+    bl_description = "Copy this stage's name, to paste into the Grasshopper components"
 
     index: IntProperty(name="Index", default=-1)
 
@@ -830,8 +831,9 @@ class STAGELOOM_OT_copy_key(StageOperatorMixin, bpy.types.Operator):
         _obj, _record, stage = _stage(context, self.index)
         if stage is None:
             return {"CANCELLED"}
-        context.window_manager.clipboard = stage.key
-        self.report({"INFO"}, "Copied %s" % stage.key)
+        name = stack_mod.stage_name(stage)
+        context.window_manager.clipboard = name
+        self.report({"INFO"}, "Copied stage name %s" % name)
         return {"FINISHED"}
 
 

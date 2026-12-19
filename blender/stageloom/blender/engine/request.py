@@ -350,13 +350,12 @@ def _process_stage(obj, record, stage):
     if ENGINE.stage_key_conflicted(stage.key):
         # A shared key has no proven owner: sending would make one claimant
         # speak for both. The pass leaves it visibly errored until resolved.
-        _no_send(record, stage, "duplicate stage key")
+        _no_send(record, stage, "duplicate stage name")
         return "idle"
     owner = ENGINE.stage_owners.get(stage.key)
     if owner is not None and owner is not obj:
-        # A runtime duplicate that has not been split yet must not send under
-        # its old key; its own pass splits it first.
-        _no_send(record, stage, "stage key owned by %s" % owner.name)
+        # A conflicting duplicate must not send under an unowned key.
+        _no_send(record, stage, "stage name owned by %s" % owner.name)
         return "idle"
     modifier = nodes.modifier_of(obj, stage)
     if modifier is None and not stage.modifier_uid:

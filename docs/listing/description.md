@@ -49,7 +49,7 @@ https://github.com/miscasquel/stageloom.
 |---|---|
 | `network` | The add-on listens on `127.0.0.1` for the Grasshopper connection; nothing outside the machine can connect. |
 | `files` | The add-on writes its logs under the extension's user data directory. |
-| `clipboard` | Copy stage key copies the stage key so it can be pasted into the Grasshopper components. |
+| `clipboard` | Copy stage name copies the stage name so it can be pasted into the Grasshopper components. |
 
 **Support:** https://github.com/miscasquel/stageloom/issues
 

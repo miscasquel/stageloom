@@ -1115,6 +1115,9 @@ class WhyNoSendTests(LiveSyncTestCase):
     def test_01_a_frozen_stage_explains_the_silence_once(self):
         engine = self.engine
         self.assertEqual(self.stage.state, "ok", self.stage.error)
+        # Predictable stage names are shared across isolated test classes, so
+        # old lines for a stage called "Live" may still be in the ring.
+        ENGINE.trace_lines.clear()
         self.stage.frozen = True
         try:
             ENGINE.mark_object_dirty(self.obj)
@@ -1158,6 +1161,7 @@ class WhyNoSendTests(LiveSyncTestCase):
 
         engine = self.engine
         self.settle()
+        ENGINE.trace_lines.clear()
         name = self.stack_mod.param_prop_name(self.stage.key, SCALE)
 
         # Swallow the request instead of sending it: the stage now believes an

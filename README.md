@@ -45,12 +45,15 @@ and point/attribute fidelity - with no protocol, fixture or `.blend` change.
   next tick; no buttons.
 - **Stacks.** Native modifiers and GH stages compose in either order: a stage
   sees everything before its own modifier in the stack, so `GH → GN → GH` chains
-  evaluate as a prefix, and a waiting stage pauses the ones after it. Duplicating
-  a stack object gives the copy its own stage key, stack identity, node group and
-  helpers, with its parameter values and animation, so the two cannot cross-talk.
-  Two stages never share a key: a file or undo that restores such a state shows
-  the `conflict` state on every affected stage and sends or applies nothing for
-  them; it is resolved per stage from the panel with **Resolve duplicate key**.
+  evaluate as a prefix, and a waiting stage pauses the ones after it. A stage's
+  name is its Grasshopper key: new stages default to `stage.000`, `stage.001`,
+  and so on, and the inline name field edits the key, modifier name, parameter
+  paths, keyframes and drivers together. Duplicating a stack object copies the
+  name; two stages with the same name are a visible `conflict` with an error
+  warning on the card, and neither sends or applies until one is renamed or
+  **Resolve duplicate name** gives it the next free default in Diagnostics.
+  Existing `.blend` stages keep their old key as the name so existing
+  Grasshopper definitions continue to match.
 - **Geometry kinds.** Meshes (n-gons and vertex colours), curves (poly, Bezier,
   NURBS, circles, ellipses, arcs), point clouds, SubD control cages with
   edge-crease tags, and Breps/surfaces (meshed on the way out, lossy). Stage In
@@ -147,7 +150,7 @@ The Blender server listens on `ws://127.0.0.1:59130/` by default (Stageloom
 preferences). In Grasshopper, a **Stageloom Connection** component saves the
 port for the whole installation, so Stage In and Stage Out find it on their
 own. Then follow [DEMO.md](DEMO.md): one Stage In, one Stage Out, one Param,
-and the stage key pasted into their Key inputs.
+and the stage name pasted into their Key inputs.
 
 ### Reviewer quick start (no Rhino)
 
@@ -158,10 +161,10 @@ add-on, add a stage, then answer the loop with the bundled stand-in.
 2. Enable **Online Access** in Preferences > System.
 3. Select an object, open the **Stageloom** sidebar tab and press **Add Stage**.
    The stage reports `disconnected` until something connects.
-4. Run the stand-in with the stage key from the panel:
+4. Run the stand-in with the stage name from the panel:
 
    ```
-   python3 tools/fake_gh/fake_gh.py --stage <stage key>
+   python3 tools/fake_gh/fake_gh.py --stage <stage name>
    ```
 
    It connects like the plugin, echoes the geometry back, and the stage reports

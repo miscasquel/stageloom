@@ -51,9 +51,13 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
   `test_geometry_io_edges.py::test_corner_colour_folds_to_one_value_per_vertex`
   and
   `test_attributes.py::test_generic_corner_colour_keeps_variation_while_active_native_folds`.
-- Multiple Grasshopper documents answering one stage key are out of scope; a
+- Multiple Grasshopper documents answering one stage name are out of scope; a
   conflicting `hello` is refused with `duplicate_stage` and the existing owner
-  is left untouched. Distinct stage keys are isolated by connection session.
+  is left untouched. Distinct stage names are isolated by connection session.
+- A stage name is also its Grasshopper key. Renaming a stage rekeys its Blender
+  data immediately, but Grasshopper components keep the old text until the
+  matching Key input is updated; an answer arriving under the old name is
+  ignored.
 - Returning curve attributes to Blender is out of scope because the legacy
   Curve helper cannot store them.
 - SubD semi-sharp and vertex creases are not carried.

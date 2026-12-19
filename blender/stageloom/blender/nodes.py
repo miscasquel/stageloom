@@ -9,6 +9,7 @@ node values inside the group.
 import bpy
 
 from . import helpers, prefs
+from . import stack as stack_mod
 
 GROUP_PREFIX = "SL "
 MODIFIER_PREFIX = "Stageloom · "
@@ -39,6 +40,27 @@ def hold_group_updates(hold):
 
 def group_name(stage_key):
     return "%s%s" % (GROUP_PREFIX, stage_key)
+
+
+def rename_stage_key(stack_obj, stage, old_key, new_key):
+    """Rename the stage's node group and modifier in place for a new key.
+
+    Renaming the group datablock preserves its graph, users and any native bake
+    data; the modifier keeps pointing at the same datablock and only its label
+    changes. Returns True when a group and/or modifier was renamed.
+    """
+    renamed = False
+    old_group = bpy.data.node_groups.get(group_name(old_key))
+    if old_group is not None:
+        target = group_name(new_key)
+        if old_group.name != target:
+            old_group.name = target
+        renamed = True
+    modifier = modifier_of(stack_obj, stage)
+    if modifier is not None:
+        modifier.name = MODIFIER_PREFIX + new_key
+        renamed = True
+    return renamed
 
 
 def migrate_names():
@@ -649,9 +671,12 @@ def ensure_modifier(stack_obj, stage):
     from then on the three toggles in the modifiers panel are the control (plan
     §11), and the engine reads them back instead of writing them."""
     group = ensure_group(stack_obj, stage.key)
-    modifier = modifier_for(stack_obj, stage.key)
-    if modifier is None:
-        modifier = stack_obj.modifiers.new(name=MODIFIER_PREFIX + (stage.label or stage.key), type="NODES")
+    # A new stage always gets its own modifier, even when its name duplicates
+    # another stage's name and therefore its node group. Reusing the existing
+    # modifier would leave one of the two conflicting records with no anchor.
+    modifier = stack_obj.modifiers.new(
+        name=MODIFIER_PREFIX + stack_mod.stage_name(stage), type="NODES"
+    )
     modifier.node_group = group
     modifier.show_viewport = stage.enabled
     modifier.show_render = stage.enabled
@@ -733,7 +758,7 @@ def modifier_name_candidates(stack_obj, stage):
     even then the stage must be kept: a name collision is not proof that the
     modifier was deleted.
     """
-    wanted = MODIFIER_PREFIX + (stage.label or stage.key)
+    wanted = MODIFIER_PREFIX + stack_mod.stage_name(stage)
     matches = []
     for mod in stack_obj.modifiers:
         if mod.type != "NODES" or mod.node_group is not None:

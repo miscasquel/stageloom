@@ -8,7 +8,6 @@ keyframed and driven.
 
 import hashlib
 import secrets
-import string
 
 import bpy
 from bpy.props import (
@@ -23,7 +22,6 @@ from bpy.props import (
 from .registration import register_classes, unregister_classes
 
 PARAM_PREFIX = "gh"
-STAGE_KEY_LENGTH = 6
 
 # What a stage consumes from Blender. A prefix stage reads the evaluated
 # geometry before its modifier (its Stage In); a generator stage has no Stage In
@@ -80,50 +78,40 @@ def rest_state(stage):
     return STATE_IDLE
 
 
-def _stage_slug(text):
-    slug = "".join(
-        c for c in text.lower().replace(" ", "-")
-        if c in string.ascii_lowercase + "-0123456789"
-    )
-    return (slug or "stage")[:12].strip("-") or "stage"
+def stage_name(stage):
+    """The stage's user-facing name, falling back to its committed key.
 
-
-def new_stage_key(label="stage"):
-    return "%s-%s" % (
-        _stage_slug(label),
-        "".join(secrets.choice("0123456789abcdef") for _ in range(STAGE_KEY_LENGTH)),
-    )
-
-
-def unique_stage_label(obj, base="Stage"):
-    """The first unused ``Stage N`` label on an object's stack.
-
-    New stages used to all be labelled "Stage", which made a multi-stage stack
-    unreadable and every modifier name identical. The label is the user-facing
-    name; the key (and everything derived from it) stays independent.
+    Older files carry only ``key`` until the name reconciler adopts it. Fake
+    records in unit tests may not define ``name`` at all.
     """
-    base = (base or "Stage").strip() or "Stage"
-    record = stack_of(obj)
-    used = {stage.label for stage in record.stages} if record is not None else set()
-    number = 1
-    while "%s %d" % (base, number) in used:
+    return (getattr(stage, "name", "") or "").strip() or (stage.key or "")
+
+
+def _used_stage_names():
+    used = set()
+    for obj in bpy.data.objects:
+        record = getattr(obj, "gh_stack", None)
+        if record is None:
+            continue
+        for stage in record.stages:
+            name = (getattr(stage, "name", "") or "").strip()
+            if name:
+                used.add(name)
+            if stage.key:
+                used.add(stage.key)
+    return used
+
+
+def next_stage_name(base="stage"):
+    """The first unused Blender-style name: ``stage.000``, ``stage.001``..."""
+    base = (base or "stage").strip() or "stage"
+    used = _used_stage_names()
+    number = 0
+    while True:
+        candidate = "%s.%03d" % (base, number)
+        if candidate not in used:
+            return candidate
         number += 1
-    return "%s %d" % (base, number)
-
-
-def duplicate_stage_key(stage_key, object_name):
-    """A deterministic key for a stage split out of a runtime duplicate.
-
-    Duplication copies the stage key verbatim, so both objects claim the same
-    node group and Grasshopper wiring. A runtime split gives the new claimant a
-    fresh key; deriving it from the source key and the object name keeps that
-    split stable for the same duplication. Ownership is never inferred from
-    this name: a load or undo that cannot prove the original is a strict
-    conflict, and the user's resolution uses a random key instead.
-    """
-    slug = _stage_slug(stage_key.rsplit("-", 1)[0] if "-" in stage_key else stage_key)
-    digest = hashlib.sha256(("%s|%s" % (stage_key, object_name)).encode("utf-8")).hexdigest()
-    return "%s-%s" % (slug, digest[:STAGE_KEY_LENGTH])
 
 
 def new_stack_id():
@@ -143,15 +131,20 @@ def _value_items(self, context):
     return [(str(i), label, "") for i, label in enumerate(labels)]
 
 
-# The engine registers a hook so a UI-driven write can mark the object dirty.
-# A raw ID-property write from Python does not tag the depsgraph, so without this
-# a dropdown pick would sit unnoticed until something else triggered a tick.
+# The engine registers hooks so UI-driven writes can mark the object dirty and,
+# for a stage name, ask for the identity reconciliation pass.
 _param_changed = None
+_stage_name_changed = None
 
 
 def set_param_changed_hook(hook):
     global _param_changed
     _param_changed = hook
+
+
+def set_stage_name_changed_hook(hook):
+    global _stage_name_changed
+    _stage_name_changed = hook
 
 
 def notify_param_changed(obj):
@@ -173,6 +166,14 @@ def _stage_changed(self, context):
     obj = getattr(self, "id_data", None)
     if obj is not None:
         notify_param_changed(obj)
+
+
+def _stage_name_edited(self, context):
+    """A stage name is also its Grasshopper key: re-reconcile identities."""
+    if _stage_name_changed is not None:
+        _stage_name_changed(self)
+    else:
+        _stage_changed(self, context)
 
 
 def _value_index_get(self):
@@ -238,8 +239,12 @@ class StageloomParam(bpy.types.PropertyGroup):
 class StageloomStage(bpy.types.PropertyGroup):
     """One GH stage on a stack object."""
 
+    # The single user-facing name. Settled state: key == name. A pending or
+    # conflicted rename keeps the last unique key as the storage namespace.
+    name: StringProperty(name="Name", default="", update=_stage_name_edited)
     key: StringProperty(name="Key", default="")
-    label: StringProperty(name="Label", default="")
+    # Previous pre-unification display label, kept for diagnostics only.
+    label: StringProperty(name="Legacy Label", default="")
     # Derived from the modifier's own visibility flags on every pass: a stage is
     # active while its modifier is visible in any context (viewport, render or
     # edit mode), and disabled only when all three are off. Kept as a field so
@@ -342,12 +347,29 @@ def is_generator(stage):
     return stage.input_mode == INPUT_GENERATOR
 
 
+# Blender caps IDProperty names at 63 characters. Parameter ids are normally
+# 36-character UUIDs; leave room for the separator and that UUID before falling
+# back to a short hash namespace for long user-chosen stage names.
+_PARAM_ID_BUDGET = 36
+_IDPROPERTY_NAME_LIMIT = 63
+
+
+def _param_namespace(stage_key):
+    readable = "%s/%s/" % (PARAM_PREFIX, stage_key)
+    # One byte of slack for a non-ASCII separator is unnecessary (both slashes
+    # are ASCII); compare UTF-8 bytes because Blender's limit is byte-based.
+    if len(readable.encode("utf-8")) + _PARAM_ID_BUDGET <= _IDPROPERTY_NAME_LIMIT:
+        return readable
+    digest = hashlib.sha256(stage_key.encode("utf-8")).hexdigest()[:16]
+    return "%s/~%s/" % (PARAM_PREFIX, digest)
+
+
 def param_prop_name(stage_key, param_id):
-    return "%s/%s/%s" % (PARAM_PREFIX, stage_key, param_id)
+    return "%s%s" % (_param_namespace(stage_key), param_id)
 
 
 def stage_prefix(stage_key):
-    return "%s/%s/" % (PARAM_PREFIX, stage_key)
+    return _param_namespace(stage_key)
 
 
 def clear_stage_params(obj, stage_key):

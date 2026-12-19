@@ -78,8 +78,10 @@ class PanelHarness:
         # raise AttributeError, which the per-stage guard hid as "panel failed
         # to draw": the tests must bind it too.
         self.draw = panel.draw.__get__(self)
-        self.draw_stage = panel.draw_stage.__get__(self)
-        self.draw_param = panel.draw_param.__get__(self)
+        if hasattr(panel, "draw_stage"):
+            self.draw_stage = panel.draw_stage.__get__(self)
+        if hasattr(panel, "draw_param"):
+            self.draw_param = panel.draw_param.__get__(self)
 
 
 class PanelIconTests(unittest.TestCase):
@@ -174,42 +176,71 @@ class PanelDrawTests(unittest.TestCase):
         )
         return layout
 
+    def _draw_diagnostics(self):
+        layout = FakeLayout()
+        PanelHarness(layout, self.ui.STAGELOOM_PT_diagnostics).draw(
+            types.SimpleNamespace(object=self.obj)
+        )
+        return layout
+
+    def _name_editors(self, layout):
+        return {
+            id(holder)
+            for holder, attr, _text in layout.props
+            if attr == "name" and hasattr(holder, "key")
+        }
+
     def test_01_a_generator_stage_draws_with_the_build_icons(self):
         layout = self._draw()
-        self.assertIn(
+        self.assertNotIn(
             "Generator (no Stage In)",
             layout.labels,
-            "the generator stage did not draw its label",
+            "secondary generator detail stayed on the main stage card",
         )
         for stage in (self.generator, self.prefix):
-            self.assertIn(stage.label, layout.labels)
-            self.assertIn(stage.key, layout.labels)
+            self.assertTrue(
+                any(
+                    getattr(holder, "key", None) == stage.key and attr == "name"
+                    for holder, attr, _text in layout.props
+                ),
+                "the inline stage-name editor for %s was not drawn" % stage.name,
+            )
+        self.assertNotIn("Label", layout.labels)
+        self.assertNotIn("Key", layout.labels)
+        self.assertIn(
+            "stageloom.copy_key",
+            [idname for idname, _text in layout.operators],
+        )
+
+        diagnostics = self._draw_diagnostics()
+        self.assertIn("Generator (no Stage In)", diagnostics.labels)
 
     def test_02_a_failing_stage_does_not_hide_the_next(self):
-        original = self.ui._state_icon
+        original = self.ui._stage_icon
 
         def failing(stage):
             if stage.key == self.generator.key:
                 raise RuntimeError("deliberate draw failure")
             return original(stage)
 
-        self.ui._state_icon = failing
+        self.ui._stage_icon = failing
         try:
             layout = self._draw()
         finally:
-            self.ui._state_icon = original
+            self.ui._stage_icon = original
             self.ui._draw_failures.clear()
 
         self.assertTrue(
             any("panel failed to draw" in text for text in layout.labels),
             "the failed stage did not render an error row: %r" % (layout.labels,),
         )
-        self.assertIn(
-            "Prefix",
-            layout.labels,
+        self.assertTrue(
+            any(
+                getattr(holder, "key", None) == self.prefix.key and attr == "name"
+                for holder, attr, _text in layout.props
+            ),
             "a failing stage hid the stages after it",
         )
-        self.assertIn(self.prefix.key, layout.labels)
 
     def test_03_response_and_input_warnings_draw_distinctly(self):
         original_warnings = self.prefix.warnings
@@ -217,7 +248,7 @@ class PanelDrawTests(unittest.TestCase):
         self.prefix.warnings = "Grasshopper warning"
         self.prefix.input_warnings = "2 Catmull-Rom curves were skipped"
         try:
-            layout = self._draw()
+            layout = self._draw_diagnostics()
             self.assertNotEqual(self.prefix.warnings, self.prefix.input_warnings)
         finally:
             self.prefix.warnings = original_warnings
@@ -246,14 +277,14 @@ class PanelDrawTests(unittest.TestCase):
 
         ui = self.ui
         ui._draw_failures.clear()
-        original = ui._state_icon
+        original = ui._stage_icon
 
         def failing(stage):
             if stage.key == self.generator.key:
                 raise RuntimeError("deliberate draw failure")
             return original(stage)
 
-        ui._state_icon = failing
+        ui._stage_icon = failing
         try:
             with mock.patch.object(ui.prefs, "log") as log:
                 self._draw()
@@ -266,14 +297,14 @@ class PanelDrawTests(unittest.TestCase):
                 )
                 # Recovery clears the throttle: the same failure after a
                 # successful draw is a new event and is logged again.
-                ui._state_icon = original
+                ui._stage_icon = original
                 self._draw()
                 self.assertNotIn(self.generator.key, ui._draw_failures)
-                ui._state_icon = failing
+                ui._stage_icon = failing
                 self._draw()
                 self.assertEqual(log.call_count, 2)
         finally:
-            ui._state_icon = original
+            ui._stage_icon = original
             ui._draw_failures.clear()
 
     def test_06_start_server_is_reachable_while_offline(self):
@@ -386,13 +417,13 @@ class PanelParameterTests(unittest.TestCase):
             any("panel failed to draw" in text for text in layout.labels),
             "drawing the parameters failed: %r" % (layout.labels,),
         )
-        # The label editor is part of every stage row.
+        # The name editor is part of every stage row.
         self.assertTrue(
             any(
-                getattr(holder, "key", None) == self.stage.key and attr == "label"
+                getattr(holder, "key", None) == self.stage.key and attr == "name"
                 for holder, attr, _text in layout.props
             ),
-            "the stage label editor was not drawn",
+            "the inline stage name editor was not drawn",
         )
 
     def test_02_draw_reads_the_value_list_but_never_writes_or_tags(self):
@@ -423,8 +454,8 @@ class PanelParameterTests(unittest.TestCase):
         self.obj[name] = 0
 
 
-class StageLabelTests(unittest.TestCase):
-    """Labels are editable and unique by default; keys/helpers/requests are not."""
+class StageNameTests(unittest.TestCase):
+    """The stage name is the Grasshopper key; defaults are Blender-style."""
 
     @classmethod
     def setUpClass(cls):
@@ -442,55 +473,205 @@ class StageLabelTests(unittest.TestCase):
     def setUp(self):
         bpy.ops.mesh.primitive_cube_add(size=2.0)
         self.obj = bpy.context.object
-        self.obj.name = "Labels_%s" % self._testMethodName
+        self.obj.name = "Names_%s" % self._testMethodName
         bpy.context.view_layer.objects.active = self.obj
         self.obj.select_set(True)
 
-    def test_01_new_stages_get_unique_numbered_labels(self):
+    def test_01_new_stages_get_predictable_blender_style_names(self):
         bpy.ops.stageloom.add_stage()
         bpy.ops.stageloom.add_stage()
-        labels = [stage.label for stage in self.obj.gh_stack.stages]
-        self.assertEqual(labels, ["Stage 1", "Stage 2"])
+        names = [stage.name for stage in self.obj.gh_stack.stages]
+        self.assertEqual(names, ["stage.000", "stage.001"])
         keys = [stage.key for stage in self.obj.gh_stack.stages]
-        self.assertEqual(len(set(keys)), 2, "the default stages share a key")
+        self.assertEqual(keys, names, "the committed keys diverged from the names")
 
-    def test_02_an_explicit_label_is_kept(self):
+    def test_02_an_explicit_name_is_kept_as_the_key(self):
         bpy.ops.stageloom.add_stage(label="Explicit")
-        self.assertEqual(self.obj.gh_stack.stages[0].label, "Explicit")
+        stage = self.obj.gh_stack.stages[0]
+        self.assertEqual(stage.name, "Explicit")
+        self.assertEqual(stage.key, "Explicit")
 
-    def test_03_editing_the_label_keeps_key_helper_and_request(self):
+    def test_03_editing_the_name_rekeys_data_and_plumbing_in_place(self):
         import stageloom.blender.helpers as helpers
+        from stageloom.blender.engine import lifecycle
 
         bpy.ops.stageloom.add_stage()
         stage = self.obj.gh_stack.stages[0]
-        key = stage.key
-        stage.rid = "rid-unchanged"
-        helper = helpers.ensure_helper(self.obj, key)
-        helper_name = helper.name
+        old_key = stage.key
+        stage.rid = "rid-old"
+        helper = helpers.ensure_helper(self.obj, old_key)
+        old_helper_name = helper.name
 
-        stage.label = "Renamed"
+        stage.name = "Renamed"
+        lifecycle._rebuild_index()
 
-        self.assertEqual(stage.key, key, "editing the label changed the key")
-        self.assertEqual(stage.rid, "rid-unchanged", "editing the label changed the request id")
+        self.assertEqual(stage.key, "Renamed")
+        self.assertEqual(stage.rid, "", "the old request id survived the rename")
         self.assertIs(
-            helpers.helper_for(self.obj, key, "mesh"),
+            helpers.helper_for(self.obj, "Renamed", "mesh"),
             helper,
-            "editing the label lost the helper",
+            "renaming recreated the helper instead of renaming it",
         )
-        self.assertIn(helper_name, bpy.data.objects, "editing the label renamed the helper")
+        self.assertNotEqual(helper.name, old_helper_name)
+        self.assertIsNone(bpy.data.objects.get(old_helper_name))
 
         layout = FakeLayout()
         PanelHarness(layout, self.ui.STAGELOOM_PT_panel).draw(
             types.SimpleNamespace(object=self.obj)
         )
-        self.assertIn("Renamed", layout.labels, "the panel did not draw the new label")
-        self.assertIn(key, layout.labels, "the panel did not keep the key visible")
         self.assertTrue(
             any(
-                getattr(holder, "key", None) == key and attr == "label"
+                getattr(holder, "key", None) == stage.key and attr == "name"
                 for holder, attr, _text in layout.props
             ),
-            "the stage label editor was not drawn",
+            "the inline stage name editor was not drawn",
+        )
+
+    def test_04_disconnected_replaces_the_stage_icon(self):
+        from stageloom.blender import stack as stack_mod
+
+        bpy.ops.stageloom.add_stage()
+        stage = self.obj.gh_stack.stages[0]
+        stage.state = stack_mod.STATE_DISCONNECTED
+        layout = FakeLayout()
+        PanelHarness(layout, self.ui.STAGELOOM_PT_panel).draw(
+            types.SimpleNamespace(object=self.obj)
+        )
+        self.assertIn("UNLINKED", layout.icons)
+        self.assertNotIn(self.ui._STAGE_ICON, layout.icons)
+
+    def test_06_defaults_are_global_and_reuse_the_first_free_number(self):
+        from stageloom.blender import stack as stack_mod
+        from stageloom.blender.engine import lifecycle
+
+        for old in list(bpy.data.objects):
+            if old is not self.obj and stack_mod.stack_of(old) is not None:
+                bpy.data.objects.remove(old, do_unlink=True)
+        lifecycle._rebuild_index()
+
+        bpy.ops.mesh.primitive_cube_add(size=2.0)
+        other = bpy.context.object
+        other.name = "NamesOther"
+        bpy.ops.stageloom.add_stage()
+        self.assertEqual(other.gh_stack.stages[0].name, "stage.000")
+
+        bpy.context.view_layer.objects.active = self.obj
+        self.obj.select_set(True)
+        bpy.ops.stageloom.add_stage()
+        self.assertEqual(self.obj.gh_stack.stages[0].name, "stage.001")
+
+        stage = self.obj.gh_stack.stages[0]
+        stage.name = "Custom"
+        other.gh_stack.stages[0].name = "OtherCustom"
+        lifecycle._rebuild_index()
+        bpy.ops.stageloom.add_stage()
+        self.assertEqual(
+            [item.name for item in self.obj.gh_stack.stages],
+            ["Custom", "stage.000"],
+        )
+
+    def test_07_old_file_without_a_name_keeps_its_key_and_legacy_label(self):
+        from stageloom.blender.engine import lifecycle
+
+        bpy.ops.stageloom.add_stage(label="stage-81c35a")
+        stage = self.obj.gh_stack.stages[0]
+        stage.name = ""
+        stage.label = "Old display label"
+        lifecycle._rebuild_index()
+
+        self.assertEqual(stage.name, "stage-81c35a")
+        self.assertEqual(stage.key, "stage-81c35a")
+        self.assertEqual(stage.label, "Old display label")
+
+    def test_08_a_late_answer_for_the_old_name_is_ignored(self):
+        from stageloom.blender.engine import lifecycle, messages
+
+        bpy.ops.stageloom.add_stage()
+        stage = self.obj.gh_stack.stages[0]
+        old_key = stage.key
+        stage.rid = "rid-old"
+        stage.applied_out_hash = "sha256:" + "a" * 64
+        stage.name = "Renamed"
+        lifecycle._rebuild_index()
+
+        stage.applied_out_hash = ""
+        messages._handle_response(
+            {
+                "type": "response",
+                "stage": old_key,
+                "rid": "rid-old",
+                "status": "ok",
+                "out_hash": "sha256:" + "b" * 64,
+            },
+            {},
+        )
+        self.assertEqual(stage.applied_out_hash, "")
+
+    def test_09_a_long_stage_name_uses_a_safe_parameter_namespace(self):
+        from stageloom.blender import props as props_mod
+        from stageloom.blender.engine import lifecycle
+        import stageloom.blender.stack as stack_mod
+
+        bpy.ops.stageloom.add_stage()
+        stage = self.obj.gh_stack.stages[0]
+        props_mod.apply_schema(
+            self.obj,
+            stage,
+            [
+                {
+                    "id": "00000000-0000-4000-8000-0000000000aa",
+                    "label": "Scale",
+                    "type": "float",
+                    "default": 1.0,
+                    "min": 0.0,
+                    "max": 10.0,
+                    "step": 0.1,
+                }
+            ],
+        )
+        old_prop = stack_mod.param_prop_name(stage.key, "00000000-0000-4000-8000-0000000000aa")
+        self.obj[old_prop] = 4.0
+        long_name = "a deliberately long user-chosen stage name"
+        stage.name = long_name
+        lifecycle._rebuild_index()
+
+        new_prop = stack_mod.param_prop_name(long_name, "00000000-0000-4000-8000-0000000000aa")
+        self.assertLessEqual(len(new_prop), 63)
+        self.assertNotIn(old_prop, self.obj)
+        self.assertIn(new_prop, self.obj)
+        self.assertAlmostEqual(float(self.obj[new_prop]), 4.0, places=5)
+
+    def test_05_conflict_is_flagged_on_the_card_and_resolved_in_diagnostics(self):
+        from stageloom.blender.engine import lifecycle
+
+        bpy.ops.stageloom.add_stage(label="Same")
+        bpy.ops.stageloom.add_stage(label="Same")
+        lifecycle._rebuild_index()
+        for stage in self.obj.gh_stack.stages:
+            self.assertEqual(stage.state, "conflict")
+
+        layout = FakeLayout()
+        PanelHarness(layout, self.ui.STAGELOOM_PT_panel).draw(
+            types.SimpleNamespace(object=self.obj)
+        )
+        self.assertTrue(
+            any(text.startswith("Duplicate stage name:") for text in layout.labels),
+            "the conflict warning was not visible on the stage card: %r"
+            % (layout.labels,),
+        )
+        self.assertNotIn(
+            "stageloom.resolve_duplicate_key",
+            [idname for idname, _text in layout.operators],
+            "the resolve action stayed on the main card instead of Diagnostics",
+        )
+
+        diagnostics = FakeLayout()
+        PanelHarness(diagnostics, self.ui.STAGELOOM_PT_diagnostics).draw(
+            types.SimpleNamespace(object=self.obj)
+        )
+        self.assertIn(
+            "stageloom.resolve_duplicate_key",
+            [idname for idname, _text in diagnostics.operators],
         )
 
 

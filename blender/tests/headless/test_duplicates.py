@@ -1,4 +1,4 @@
-"""Layer B: duplicated stacks get independent stage keys, or a strict conflict."""
+"""Layer B: a stage name is its key; duplicate names are strict conflicts."""
 
 import os
 import shutil
@@ -94,158 +94,36 @@ def _group_objects(group):
 
 
 class DuplicateStageTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.engine, cls.helpers, cls.nodes, cls.props, cls.stack_mod, cls.bridge = enable(cls)
+    """A duplicated object keeps the name and conflicts until resolved."""
 
-        bpy.ops.mesh.primitive_cube_add(size=2.0)
-        cls.obj = bpy.context.object
-        cls.obj.name = "Original"
-        bpy.ops.stageloom.add_stage(label="Original")
-        cls.stage = cls.obj.gh_stack.stages[0]
-        cls.original_key = cls.stage.key
-        cls.props.apply_schema(cls.obj, cls.stage, PARAMS)
+    def setUp(self):
+        self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
+        self.obj, self.stage = make_stack("Original", "Original")
+        self.original_key = self.stage.key
+        self.dup = duplicate_object(self.obj, "Original.001")
+        self.dup_stage = self.dup.gh_stack.stages[0]
+        engine_lifecycle._rebuild_index()
 
-        cls.scale = cls.stack_mod.param_prop_name(cls.stage.key, PARAMS[0]["id"])
-        cls.driven = cls.stack_mod.param_prop_name(cls.stage.key, PARAMS[1]["id"])
-        cls.obj[cls.scale] = 2.5
-        cls.obj.keyframe_insert(data_path='["%s"]' % cls.scale, frame=1)
-        cls.obj.keyframe_insert(data_path='["%s"]' % cls.scale, frame=10)
-        cls.obj[cls.driven] = 0.25
-        driver = cls.obj.driver_add('["%s"]' % cls.driven)
-        driver.driver.type = "SCRIPTED"
-        driver.driver.expression = "0.25"
-
-        cls.stage.applied_topology = "sha256:" + "a" * 64
-        cls.dup = cls.obj.copy()
-        bpy.context.scene.collection.objects.link(cls.dup)
-        cls.dup.name = "Original.001"
-        # Simulate the copy having been the last to rebuild the shared group.
-        cls.nodes.ensure_group(cls.dup, cls.stage.key)
-        engine_lifecycle._process_object(cls.dup)
-
-    @classmethod
-    def tearDownClass(cls):
+    def tearDown(self):
         bpy.ops.preferences.addon_disable(module="stageloom")
 
-    def _paths(self, obj):
-        return [fcurve.data_path for _bag, fcurve in self.props._fcurve_slots(obj)]
-
-    def _drivers(self, obj):
-        return [driver.data_path for driver in obj.animation_data.drivers]
-
-    def test_01_the_copy_gets_its_own_stage(self):
-        dup_stage = self.dup.gh_stack.stages[0]
-        self.assertNotEqual(dup_stage.key, self.stage.key, "the copy kept the stage key")
-        self.assertNotEqual(
-            self.dup.gh_stack.stack_id,
-            self.obj.gh_stack.stack_id,
-            "the copy kept the stack session identity",
-        )
-        self.assertEqual(
-            dup_stage.key,
-            self.stack_mod.duplicate_stage_key(self.stage.key, self.dup.name),
-            "the split key is not deterministic",
-        )
-        self.assertEqual(dup_stage.state, "unbound")
-        self.assertEqual(dup_stage.applied_out_hash, "", "the copy inherited an applied output")
-        self.assertEqual(
-            dup_stage.applied_topology, "", "the copy inherited an applied topology"
-        )
-        self.assertEqual(dup_stage.params[0].stage_key, dup_stage.key)
-
-        orig_group = self.nodes.modifier_of(self.obj, self.stage).node_group
-        dup_group = self.nodes.modifier_of(self.dup, dup_stage).node_group
-        self.assertEqual(orig_group.name, self.nodes.group_name(self.stage.key))
-        self.assertEqual(dup_group.name, self.nodes.group_name(dup_stage.key))
-        self.assertNotEqual(orig_group.name, dup_group.name)
-        self.assertEqual(
-            _group_objects(orig_group),
-            {self.helpers.helper_name(self.obj, self.stage.key, kind) for kind in self.helpers.KINDS},
-            "the original group points at the copy's helpers",
-        )
-        self.assertEqual(
-            _group_objects(dup_group),
-            {self.helpers.helper_name(self.dup, dup_stage.key, kind) for kind in self.helpers.KINDS},
-        )
-
-    def test_02_parameters_move_with_the_stage(self):
-        dup_stage = self.dup.gh_stack.stages[0]
-        new_scale = self.stack_mod.param_prop_name(dup_stage.key, PARAMS[0]["id"])
-        new_driven = self.stack_mod.param_prop_name(dup_stage.key, PARAMS[1]["id"])
-
-        self.assertNotIn(self.scale, self.dup, "the copy kept the old parameter property")
-        self.assertNotIn(self.driven, self.dup)
-        self.assertIn(new_scale, self.dup)
-        self.assertIn(new_driven, self.dup)
-        self.assertAlmostEqual(float(self.dup[new_scale]), 2.5, places=5)
-        self.assertAlmostEqual(float(self.dup[new_driven]), 0.25, places=5)
-        # UI settings survive with the value.
-        ui = self.dup.id_properties_ui(new_scale).as_dict()
-        self.assertAlmostEqual(ui["min"], 0.1, places=5)
-        self.assertAlmostEqual(ui["max"], 10.0, places=5)
-
-        # The original still owns its properties and its animation.
-        self.assertIn(self.scale, self.obj)
-        self.assertIn(self.driven, self.obj)
-        self.assertEqual(self.obj.animation_data.action.users, 1)
-        self.assertEqual(self.dup.animation_data.action.users, 1)
-        self.assertIn('["%s"]' % self.scale, self._paths(self.obj))
-        self.assertNotIn('["%s"]' % new_scale, self._paths(self.obj))
-        self.assertIn('["%s"]' % new_scale, self._paths(self.dup))
-        self.assertIn('["%s"]' % self.driven, self._drivers(self.obj))
-        self.assertIn('["%s"]' % new_driven, self._drivers(self.dup))
-
-        fcurve = next(
-            fcurve
-            for _bag, fcurve in self.props._fcurve_slots(self.dup)
-            if fcurve.data_path == '["%s"]' % new_scale
-        )
-        self.assertEqual(len(fcurve.keyframe_points), 2, "the copy lost keyframes")
-
-    def test_03_one_object_cannot_take_the_other_group_back(self):
-        dup_stage = self.dup.gh_stack.stages[0]
-        engine_lifecycle._process_object(self.obj)
-        engine_lifecycle._process_object(self.dup)
-
-        self.assertEqual(self.stage.key, self.original_key, "the original was renamed")
-        orig_group = self.nodes.modifier_of(self.obj, self.stage).node_group
-        dup_group = self.nodes.modifier_of(self.dup, dup_stage).node_group
-        self.assertEqual(
-            _group_objects(orig_group),
-            {self.helpers.helper_name(self.obj, self.stage.key, kind) for kind in self.helpers.KINDS},
-        )
-        self.assertEqual(
-            _group_objects(dup_group),
-            {self.helpers.helper_name(self.dup, dup_stage.key, kind) for kind in self.helpers.KINDS},
-        )
-
-    def test_04_a_loaded_file_reports_a_stale_duplicate(self):
-        # A save taken after duplication but before a pass carries the shared
-        # key. A load cannot prove which claimant is the original, so both are
-        # conflicted and neither is silently split or sent.
-        copy = self.obj.copy()
-        bpy.context.scene.collection.objects.link(copy)
-        copy.name = "Original.002"
-        engine_triggers._on_load()
-
-        copy_stage = copy.gh_stack.stages[0]
-        self.assertEqual(copy_stage.key, self.original_key, "the load split by name")
-        self.assertEqual(self.stage.key, self.original_key)
-        for stage in (self.stage, copy_stage):
+    def test_01_the_copy_keeps_the_name_and_both_conflict(self):
+        self.assertEqual(self.dup_stage.name, self.original_key)
+        self.assertEqual(self.dup_stage.key, self.original_key)
+        for obj, stage in ((self.obj, self.stage), (self.dup, self.dup_stage)):
             self.assertEqual(stage.state, self.stack_mod.STATE_CONFLICT)
             self.assertIn(self.original_key, stage.error)
             self.assertIn("Original", stage.error)
-            self.assertIn("Original.002", stage.error)
-        self.assertIn(self.original_key, ENGINE.stage_conflicts)
-        self.assertNotIn(self.original_key, ENGINE.stage_owners)
+            self.assertIn("Original.001", stage.error)
+            self.assertIsNone(ENGINE.stage_owners.get(self.original_key))
+            self.assertIn(self.original_key, ENGINE.stage_conflicts)
         self.assertEqual(list(engine_lifecycle._stage_views(self.original_key)), [])
 
         sends = ENGINE.stats()["sends"]
         applies = ENGINE.stats()["applies"]
         ENGINE.dirty.clear()
         engine_lifecycle._process_object(self.obj)
-        engine_lifecycle._process_object(copy)
+        engine_lifecycle._process_object(self.dup)
         engine_messages._handle_response(
             {
                 "type": "response",
@@ -259,318 +137,48 @@ class DuplicateStageTests(unittest.TestCase):
         self.assertEqual(ENGINE.stats()["sends"], sends)
         self.assertEqual(ENGINE.stats()["applies"], applies)
 
-        bpy.data.objects.remove(copy, do_unlink=True)
+    def test_02_removing_the_copy_leaves_the_survivor_clean(self):
+        bpy.data.objects.remove(self.dup, do_unlink=True)
         engine_lifecycle._rebuild_index()
-        self.assertEqual(self.stage.state, "idle", "the survivor did not leave the conflict")
+        self.assertEqual(self.stage.state, self.stack_mod.STATE_IDLE)
+        self.assertEqual(self.stage.error, "")
         self.assertNotIn(self.original_key, ENGINE.stage_conflicts)
         self.assertIs(ENGINE.stage_owners[self.original_key], self.obj)
 
-
-class RuntimeDuplicateIdentityTests(unittest.TestCase):
-    """Ownership comes from the previous index's object pointers, not names."""
-
-    def setUp(self):
-        self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
-
-    def tearDown(self):
-        bpy.ops.preferences.addon_disable(module="stageloom")
-
-    def test_01_a_renamed_copy_is_split_and_the_original_keeps_its_key(self):
-        original, stage = make_stack("Chair", "Chair")
-        key = stage.key
-        copy = duplicate_object(original, "AChair")
-        # Both names now sort on the wrong side for the old name rule.
-        original.name = "ZOriginal"
-        engine_lifecycle._process_object(copy)
-
-        copy_stage = copy.gh_stack.stages[0]
-        self.assertEqual(stage.key, key, "the original lost its key to the rename")
-        self.assertNotEqual(copy_stage.key, key, "the copy kept the stage key")
-        self.assertEqual(
-            copy_stage.key,
-            self.stack_mod.duplicate_stage_key(key, copy.name),
-        )
-        self.assertNotEqual(copy.gh_stack.stack_id, original.gh_stack.stack_id)
-        self.assertIs(ENGINE.stage_owners[key], original)
-        self.assertIs(ENGINE.stage_owners[copy_stage.key], copy)
-        self.assertNotIn(key, ENGINE.stage_conflicts)
-
-        group = self.nodes.modifier_of(original, stage).node_group
-        self.assertEqual(
-            _group_objects(group),
-            {
-                self.helpers.helper_name(original, key, kind)
-                for kind in self.helpers.KINDS
-            },
-            "the original group points at the copy's helpers",
-        )
-
-    def test_02_a_gone_original_leaves_the_remaining_claimant_on_the_key(self):
-        original, stage = make_stack("Solo", "Solo")
-        key = stage.key
-        copy = duplicate_object(original, "SoloCopy")
-        bpy.data.objects.remove(original, do_unlink=True)
-
-        engine_lifecycle._process_object(copy)
-        copy_stage = copy.gh_stack.stages[0]
-        self.assertEqual(copy_stage.key, key, "the only claimant was split")
-        self.assertNotIn(
-            copy_stage.state,
-            (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
-        )
-        self.assertIs(ENGINE.stage_owners[key], copy)
-        self.assertNotIn(key, ENGINE.stage_conflicts)
-
-    def test_03_a_script_copy_is_a_new_claimant(self):
-        original, stage = make_stack("Scripted", "Scripted")
-        key = stage.key
-        copy = original.copy()
+    def test_03_a_script_copy_is_not_silently_split(self):
+        copy = self.obj.copy()
         bpy.context.scene.collection.objects.link(copy)
         copy.name = "Scripted Copy"
-
-        engine_lifecycle._process_object(copy)
-        self.assertEqual(stage.key, key)
-        self.assertNotEqual(copy.gh_stack.stages[0].key, key)
-        self.assertNotIn(key, ENGINE.stage_conflicts)
-
-    def test_04_undo_restoring_a_shared_key_is_a_conflict(self):
-        original, stage = make_stack("Undone", "Undone")
-        key = stage.key
-        copy = duplicate_object(original, "UndoneCopy")
-        engine_lifecycle._process_object(copy)
+        engine_lifecycle._rebuild_index()
         copy_stage = copy.gh_stack.stages[0]
-        self.assertNotEqual(copy_stage.key, key)
+        self.assertEqual(copy_stage.name, self.original_key)
+        self.assertEqual(copy_stage.key, self.original_key)
+        self.assertEqual(copy_stage.state, self.stack_mod.STATE_CONFLICT)
 
-        # Undo restores the pre-split record: the shared key is ambiguous, so
-        # the history hook must conflict instead of splitting by name again.
-        copy_stage.key = key
+    def test_04_undo_restoring_a_shared_name_is_a_conflict(self):
+        # Resolve the copy, then undo restoring the shared name.
+        bpy.context.view_layer.objects.active = self.dup
+        self.dup.select_set(True)
+        self.assertEqual(
+            bpy.ops.stageloom.resolve_duplicate_key(index=0), {"FINISHED"}
+        )
+        new_key = self.dup_stage.key
+        self.assertNotEqual(new_key, self.original_key)
+
+        self.dup_stage.name = self.original_key
         engine_triggers._after_history_step()
 
-        self.assertEqual(stage.key, key)
-        self.assertEqual(copy_stage.key, key, "undo silently split the key")
-        for item in (stage, copy_stage):
+        self.assertEqual(self.stage.key, self.original_key)
+        self.assertEqual(self.dup_stage.name, self.original_key)
+        for item in (self.stage, self.dup_stage):
             self.assertEqual(item.state, self.stack_mod.STATE_CONFLICT)
-            self.assertIn(key, item.error)
-        self.assertIn(key, ENGINE.stage_conflicts)
-        self.assertNotIn(key, ENGINE.stage_owners)
+            self.assertIn(self.original_key, item.error)
+        self.assertIn(self.original_key, ENGINE.stage_conflicts)
+        self.assertNotIn(self.original_key, ENGINE.stage_owners)
 
 
-class StrictConflictTests(unittest.TestCase):
-    """A load cannot prove an owner: a shared key is a conflict, not a split."""
-
-    def setUp(self):
-        self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
-        self.chair, self.chair_stage = make_stack("Chair", "Chair")
-        self.scale = self.stack_mod.param_prop_name(
-            self.chair_stage.key, PARAMS[0]["id"]
-        )
-        self.chair[self.scale] = 2.5
-        self.copy = duplicate_object(self.chair, "AChair")
-        engine_triggers._on_load()
-        self.copy_stage = self.copy.gh_stack.stages[0]
-        self.key = self.chair_stage.key
-
-    def tearDown(self):
-        bpy.ops.preferences.addon_disable(module="stageloom")
-
-    def test_01_a_legacy_duplicate_errors_both_stages_and_never_splits(self):
-        self.assertEqual(self.copy_stage.key, self.key, "the load split by name")
-        self.assertEqual(self.chair_stage.key, self.key)
-        self.assertEqual(self.chair.gh_stack.stack_id, self.copy.gh_stack.stack_id)
-        for stage in (self.chair_stage, self.copy_stage):
-            self.assertEqual(stage.state, self.stack_mod.STATE_CONFLICT)
-            self.assertIn(self.key, stage.error)
-            self.assertIn("Chair", stage.error)
-            self.assertIn("AChair", stage.error)
-        self.assertEqual(ENGINE.stage_claims[self.key], 2)
-        self.assertIn(self.key, ENGINE.stage_conflicts)
-        self.assertNotIn(self.key, ENGINE.stage_owners)
-        self.assertEqual(list(engine_lifecycle._stage_views(self.key)), [])
-
-        sends = ENGINE.stats()["sends"]
-        applies = ENGINE.stats()["applies"]
-        before = (self.chair_stage.applied_out_hash, self.copy_stage.applied_out_hash)
-        ENGINE.dirty.clear()
-        engine_lifecycle._process_object(self.chair)
-        engine_lifecycle._process_object(self.copy)
-        engine_messages._handle_response(
-            {
-                "type": "response",
-                "stage": self.key,
-                "rid": "sha256:" + "0" * 64,
-                "status": "ok",
-                "out_hash": "sha256:" + "1" * 64,
-            },
-            {},
-        )
-        self.assertEqual(ENGINE.stats()["sends"], sends)
-        self.assertEqual(ENGINE.stats()["applies"], applies)
-        self.assertEqual(
-            (self.chair_stage.applied_out_hash, self.copy_stage.applied_out_hash),
-            before,
-        )
-        for obj in (self.chair, self.copy):
-            stack_id = obj.gh_stack.stack_id
-            self.assertFalse(ENGINE.is_pending(stack_id, self.key))
-            self.assertIsNone(
-                getattr(ENGINE.peek_runtime(stack_id, self.key), "sent", None)
-            )
-
-    def test_02_a_saved_conflict_error_clears_when_the_key_becomes_unique(self):
-        # A file saved while conflicted can carry the derived error after the
-        # duplicate was deleted. Loading it again must not leave a unique stage
-        # looking broken.
-        bpy.data.objects.remove(self.copy, do_unlink=True)
-        engine_triggers._on_load()
-        self.assertEqual(self.chair_stage.key, self.key)
-        self.assertEqual(self.chair_stage.error, "")
-        self.assertNotIn(
-            self.chair_stage.state,
-            (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
-        )
-        self.assertNotIn(self.key, ENGINE.stage_conflicts)
-
-    def test_03_conflicted_keys_never_reach_process_or_response(self):
-        def unexpected(*args, **kwargs):
-            raise AssertionError("a conflicted key reached the send/apply path")
-
-        real_process = engine_request._process_stage
-        real_views = engine_lifecycle._stage_views
-        real_apply = engine_apply._apply
-        engine_request._process_stage = unexpected
-        engine_lifecycle._stage_views = unexpected
-        engine_apply._apply = unexpected
-        try:
-            engine_lifecycle._process_object(self.chair)
-            engine_lifecycle._process_object(self.copy)
-            engine_messages._handle_response(
-                {
-                    "type": "response",
-                    "stage": self.key,
-                    "rid": "sha256:" + "0" * 64,
-                    "status": "ok",
-                    "out_hash": "sha256:" + "1" * 64,
-                },
-                {},
-            )
-        finally:
-            engine_request._process_stage = real_process
-            engine_lifecycle._stage_views = real_views
-            engine_apply._apply = real_apply
-
-    def test_04_the_panel_operator_resolves_one_stage_per_key(self):
-        old_key = self.key
-        # Shared plumbing exists under the old key; resolution must leave it
-        # with the survivor rather than deleting the namespace.
-        self.helpers.ensure_helpers(self.copy, old_key)
-        self.nodes.ensure_group(self.copy, old_key)
-
-        bpy.context.view_layer.objects.active = self.copy
-        self.copy.select_set(True)
-        result = bpy.ops.stageloom.resolve_duplicate_key(index=0)
-        self.assertEqual(result, {"FINISHED"})
-
-        new_key = self.copy_stage.key
-        self.assertNotEqual(new_key, old_key)
-        self.assertNotEqual(
-            new_key,
-            self.stack_mod.duplicate_stage_key(old_key, self.copy.name),
-            "the resolution reused the name-based split key",
-        )
-        self.assertEqual(self.chair_stage.key, old_key)
-        self.assertIs(ENGINE.stage_owners[old_key], self.chair)
-        self.assertIs(ENGINE.stage_owners[new_key], self.copy)
-        self.assertNotIn(old_key, ENGINE.stage_conflicts)
-        self.assertNotIn(new_key, ENGINE.stage_conflicts)
-        self.assertEqual(self.chair_stage.error, "")
-        self.assertEqual(self.copy_stage.error, "")
-        self.assertEqual(ENGINE.stage_claims[old_key], 1)
-
-        new_scale = self.stack_mod.param_prop_name(new_key, PARAMS[0]["id"])
-        self.assertNotIn(self.scale, self.copy)
-        self.assertIn(new_scale, self.copy)
-        self.assertAlmostEqual(float(self.copy[new_scale]), 2.5, places=5)
-        self.assertEqual(self.copy_stage.params[0].stage_key, new_key)
-
-        # The old key is shared by both loaded-duplicate claimants: the chair
-        # keeps its helpers and only the fresh new-key namespace is empty.
-        survivor_helpers = {}
-        for kind in self.helpers.KINDS:
-            helper = self.helpers.helper_for(self.chair, old_key, kind)
-            self.assertIsNotNone(helper)
-            self.assertIs(
-                self.helpers.helper_for(self.copy, old_key, kind),
-                helper,
-                "resolution removed the survivor's shared %s helper" % kind,
-            )
-            survivor_helpers[kind] = helper
-            self.assertIsNone(self.helpers.helper_for(self.copy, new_key, kind))
-        self.assertEqual(self.helpers.definition_collections(self.chair, old_key), {})
-        self.assertEqual(self.helpers.definition_collections(self.copy, new_key), {})
-        self.assertEqual(
-            self.nodes.modifier_of(self.chair, self.chair_stage).node_group.name,
-            self.nodes.group_name(old_key),
-        )
-
-        # The next pass repairs the group under the new key without touching the
-        # survivor's plumbing.
-        ENGINE.dirty.clear()
-        engine_lifecycle._process_object(self.copy)
-        modifier = self.nodes.modifier_of(self.copy, self.copy_stage)
-        self.assertIsNotNone(modifier.node_group)
-        self.assertEqual(modifier.node_group.name, self.nodes.group_name(new_key))
-        self.assertNotIn(
-            self.copy_stage.state,
-            (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
-        )
-        self.assertIs(
-            self.helpers.helper_for(self.chair, old_key, "mesh"),
-            survivor_helpers["mesh"],
-        )
-        self.assertIs(
-            self.nodes.modifier_of(self.chair, self.chair_stage).node_group,
-            bpy.data.node_groups.get(self.nodes.group_name(old_key)),
-        )
-
-    def test_05_removing_one_claimants_modifier_keeps_the_shared_namespace(self):
-        mesh_helper = self.helpers.helper_for(self.chair, self.key, "mesh")
-        add_triangle(mesh_helper.data)
-        _collection, parts = self.helpers.ensure_definition_parts(
-            self.chair, self.key, 0, 1
-        )
-        add_triangle(parts[0]["mesh"].data)
-        instance = self.helpers.ensure_instance_cloud(self.chair, self.key, 0)
-        instance.data.resize(1)
-        nested = self.helpers.ensure_nested_cloud(self.chair, self.key, 0)
-        nested.data.resize(1)
-        group = self.nodes.ensure_group(self.chair, self.key)
-        modifier = self.nodes.modifier_of(self.copy, self.copy_stage)
-        self.assertIsNotNone(modifier)
-        self.copy.modifiers.remove(modifier)
-
-        removed = engine_lifecycle._drop_removed_stages(
-            self.copy, self.copy.gh_stack
-        )
-
-        self.assertTrue(removed)
-        self.assertEqual(len(self.copy.gh_stack.stages), 0)
-        self.assertEqual(self.chair_stage.key, self.key)
-        self.assertNotIn(self.key, ENGINE.stage_conflicts)
-        self.assertIs(ENGINE.stage_owners[self.key], self.chair)
-        self.assertIs(self.helpers.helper_for(self.chair, self.key, "mesh"), mesh_helper)
-        self.assertEqual(len(mesh_helper.data.vertices), 3)
-        self.assertIn(0, self.helpers.definition_collections(self.chair, self.key))
-        self.assertEqual(len(parts[0]["mesh"].data.vertices), 3)
-        self.assertIs(self.helpers.instance_clouds(self.chair, self.key)[0], instance)
-        self.assertEqual(len(instance.data.points), 1)
-        self.assertIs(self.helpers.nested_clouds(self.chair, self.key)[0], nested)
-        self.assertEqual(len(nested.data.points), 1)
-        self.assertIs(bpy.data.node_groups.get(self.nodes.group_name(self.key)), group)
-        self.assertIn(mesh_helper.name, _group_objects(group))
-
-
-class LoadedDuplicateResolutionTests(unittest.TestCase):
-    """Resolving a loaded duplicate must not destroy the survivor's plumbing."""
+class ResolveDuplicateKeyTests(unittest.TestCase):
+    """Resolution gives one claimant the next default name and keeps the other."""
 
     def setUp(self):
         self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
@@ -676,6 +284,8 @@ class LoadedDuplicateResolutionTests(unittest.TestCase):
 
         self.assertEqual(result, {"FINISHED"})
         new_key = self.copy_stage.key
+        self.assertEqual(self.copy_stage.name, new_key)
+        self.assertEqual(new_key, "stage.000")
         self.assertNotEqual(new_key, old_key)
         self.assertEqual(self.chair_stage.key, old_key)
         self.assertNotIn(old_key, ENGINE.stage_conflicts)
@@ -723,9 +333,48 @@ class LoadedDuplicateResolutionTests(unittest.TestCase):
         )
         self._assert_plumbing_intact(old_key)
 
+    def test_02_saved_conflict_error_clears_when_the_duplicate_is_deleted(self):
+        bpy.data.objects.remove(self.copy, do_unlink=True)
+        engine_triggers._on_load()
+        self.assertEqual(self.chair_stage.key, self.old_key)
+        self.assertEqual(self.chair_stage.error, "")
+        self.assertNotIn(
+            self.chair_stage.state,
+            (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
+        )
+        self.assertNotIn(self.old_key, ENGINE.stage_conflicts)
+
+    def test_03_conflicted_keys_never_reach_process_or_response(self):
+        def unexpected(*args, **kwargs):
+            raise AssertionError("a conflicted key reached the send/apply path")
+
+        real_process = engine_request._process_stage
+        real_views = engine_lifecycle._stage_views
+        real_apply = engine_apply._apply
+        engine_request._process_stage = unexpected
+        engine_lifecycle._stage_views = unexpected
+        engine_apply._apply = unexpected
+        try:
+            engine_lifecycle._process_object(self.chair)
+            engine_lifecycle._process_object(self.copy)
+            engine_messages._handle_response(
+                {
+                    "type": "response",
+                    "stage": self.old_key,
+                    "rid": "sha256:" + "0" * 64,
+                    "status": "ok",
+                    "out_hash": "sha256:" + "1" * 64,
+                },
+                {},
+            )
+        finally:
+            engine_request._process_stage = real_process
+            engine_lifecycle._stage_views = real_views
+            engine_apply._apply = real_apply
+
 
 class SameObjectConflictTests(unittest.TestCase):
-    """Two stage records on one object sharing a key are ambiguous too."""
+    """Two stage records on one object cannot share one name."""
 
     def setUp(self):
         self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
@@ -735,20 +384,18 @@ class SameObjectConflictTests(unittest.TestCase):
         bpy.ops.stageloom.add_stage(label="B")
         self.stage_b = self.obj.gh_stack.stages[-1]
         self.key = self.stage_a.key
-        self.stage_b.key = self.key
+        self.stage_b.name = self.key
         engine_lifecycle._reindex_object(self.obj)
 
     def tearDown(self):
         bpy.ops.preferences.addon_disable(module="stageloom")
 
     def test_01_same_object_claims_are_a_conflict(self):
-        self.assertEqual(ENGINE.stage_claims[self.key], 2)
-        self.assertIn(self.key, ENGINE.stage_conflicts)
-        self.assertNotIn(self.key, ENGINE.stage_owners)
         for stage in (self.stage_a, self.stage_b):
             self.assertEqual(stage.state, self.stack_mod.STATE_CONFLICT)
             self.assertIn(self.key, stage.error)
             self.assertIn("2 stages", stage.error)
+            self.assertIn(stage.key, ENGINE.stage_conflicts)
         self.assertEqual(list(engine_lifecycle._stage_views(self.key)), [])
 
         sends = ENGINE.stats()["sends"]
@@ -756,7 +403,7 @@ class SameObjectConflictTests(unittest.TestCase):
         engine_lifecycle._process_object(self.obj)
         self.assertEqual(ENGINE.stats()["sends"], sends)
 
-    def test_02_resolving_one_stage_leaves_the_other_on_the_old_key(self):
+    def test_02_resolving_one_stage_leaves_the_other_on_the_old_name(self):
         bpy.context.view_layer.objects.active = self.obj
         self.obj.select_set(True)
         self.assertEqual(
@@ -764,17 +411,21 @@ class SameObjectConflictTests(unittest.TestCase):
         )
         new_key = self.stage_a.key
         self.assertNotEqual(new_key, self.key)
+        self.assertEqual(self.stage_a.name, new_key)
+        self.assertEqual(self.stage_b.name, self.key)
         self.assertEqual(self.stage_b.key, self.key)
         self.assertIs(ENGINE.stage_owners[self.key], self.obj)
         self.assertIs(ENGINE.stage_owners[new_key], self.obj)
         self.assertNotIn(self.key, ENGINE.stage_conflicts)
         self.assertNotIn(new_key, ENGINE.stage_conflicts)
-        self.assertEqual(ENGINE.stage_claims[self.key], 1)
-        self.assertEqual(ENGINE.stage_claims[new_key], 1)
         self.assertEqual(self.stage_a.error, "")
         self.assertEqual(self.stage_b.error, "")
 
     def test_03_same_object_resolution_keeps_the_survivors_plumbing_and_params(self):
+        # Make both records actually share the namespace, like a duplicated
+        # stack saved before a pass.
+        self.stage_b.key = self.key
+        engine_lifecycle._rebuild_index()
         mesh_helper = self.helpers.helper_for(self.obj, self.key, "mesh")
         add_triangle(mesh_helper.data)
         _collection, parts = self.helpers.ensure_definition_parts(
@@ -809,7 +460,7 @@ class SameObjectConflictTests(unittest.TestCase):
         self.assertIs(bpy.data.node_groups.get(self.nodes.group_name(self.key)), group)
         self.assertIn(mesh_helper.name, _group_objects(group))
         # The survivor still owns the old parameter namespace; the resolved
-        # stage copied its value to the fresh key instead of moving it away.
+        # stage copied its value to the fresh name instead of moving it away.
         self.assertIn(old_scale, self.obj)
         self.assertAlmostEqual(float(self.obj[old_scale]), 3.0, places=5)
         self.assertIn(new_scale, self.obj)
@@ -818,6 +469,8 @@ class SameObjectConflictTests(unittest.TestCase):
         self.assertIsNone(self.helpers.helper_for(self.obj, new_key, "mesh"))
 
     def test_04_removing_one_same_object_claimant_keeps_the_shared_namespace(self):
+        self.stage_b.key = self.key
+        engine_lifecycle._rebuild_index()
         mesh_helper = self.helpers.helper_for(self.obj, self.key, "mesh")
         add_triangle(mesh_helper.data)
         _collection, parts = self.helpers.ensure_definition_parts(
@@ -837,7 +490,7 @@ class SameObjectConflictTests(unittest.TestCase):
 
         self.assertTrue(removed)
         self.assertEqual([stage.key for stage in self.obj.gh_stack.stages], [self.key])
-        self.assertEqual(self.obj.gh_stack.stages[0].label, "B")
+        self.assertEqual(self.obj.gh_stack.stages[0].name, self.key)
         self.assertNotIn(self.key, ENGINE.stage_conflicts)
         self.assertIs(ENGINE.stage_owners[self.key], self.obj)
         self.assertIs(
@@ -852,8 +505,88 @@ class SameObjectConflictTests(unittest.TestCase):
         self.assertAlmostEqual(float(self.obj[old_scale]), 3.0, places=5)
 
 
+class RenameCollisionTests(unittest.TestCase):
+    """Renaming to an occupied name conflicts without stealing its data."""
+
+    def setUp(self):
+        self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
+        self.obj, self.stage_a = make_stack("RenameConflict", "A")
+        bpy.context.view_layer.objects.active = self.obj
+        self.obj.select_set(True)
+        bpy.ops.stageloom.add_stage(label="B")
+        self.stage_b = self.obj.gh_stack.stages[-1]
+        self.a_value = self.stack_mod.param_prop_name(self.stage_a.key, PARAMS[0]["id"])
+        self.b_value = self.stack_mod.param_prop_name(self.stage_b.key, PARAMS[0]["id"])
+        self.obj[self.a_value] = 1.5
+        self.obj[self.b_value] = 7.5
+
+    def tearDown(self):
+        bpy.ops.preferences.addon_disable(module="stageloom")
+
+    def test_01_rename_to_occupied_name_conflicts_and_keeps_both_values(self):
+        self.stage_a.name = "B"
+        engine_lifecycle._rebuild_index()
+
+        self.assertEqual(self.stage_a.name, "B")
+        self.assertEqual(self.stage_a.key, "A", "conflicted storage moved onto B's key")
+        self.assertEqual(self.stage_b.name, "B")
+        self.assertEqual(self.stage_b.key, "B")
+        for stage in (self.stage_a, self.stage_b):
+            self.assertEqual(stage.state, self.stack_mod.STATE_CONFLICT)
+            self.assertIn("'B'", stage.error)
+            self.assertIn(stage.key, ENGINE.stage_conflicts)
+        self.assertEqual(float(self.obj[self.a_value]), 1.5)
+        self.assertEqual(float(self.obj[self.b_value]), 7.5)
+
+    def test_02_renaming_to_a_free_name_resolves_and_migrates_data(self):
+        self.stage_a.name = "B"
+        engine_lifecycle._rebuild_index()
+        self.stage_a.name = "C"
+        engine_lifecycle._rebuild_index()
+
+        self.assertEqual(self.stage_a.key, "C")
+        self.assertEqual(self.stage_b.key, "B")
+        self.assertNotIn("A", ENGINE.stage_conflicts)
+        self.assertNotIn("B", ENGINE.stage_conflicts)
+        self.assertNotIn("C", ENGINE.stage_conflicts)
+        self.assertEqual(self.stage_a.state, self.stack_mod.STATE_IDLE)
+        self.assertEqual(self.stage_b.state, self.stack_mod.STATE_IDLE)
+        new_value = self.stack_mod.param_prop_name("C", PARAMS[0]["id"])
+        self.assertNotIn(self.a_value, self.obj)
+        self.assertIn(new_value, self.obj)
+        self.assertEqual(float(self.obj[new_value]), 1.5)
+        self.assertEqual(float(self.obj[self.b_value]), 7.5)
+
+    def test_04_adding_a_duplicate_name_creates_its_own_modifier_and_conflicts(self):
+        bpy.context.view_layer.objects.active = self.obj
+        self.obj.select_set(True)
+        bpy.ops.stageloom.add_stage(label="B")
+        engine_lifecycle._rebuild_index()
+        stages = list(self.obj.gh_stack.stages)
+        self.assertEqual([stage.name for stage in stages], ["A", "B", "B"])
+        self.assertEqual(len(self.obj.modifiers), 3)
+        for stage in (self.stage_b, stages[-1]):
+            self.assertEqual(stage.state, self.stack_mod.STATE_CONFLICT)
+            self.assertIn("'B'", stage.error)
+        self.assertEqual(self.stage_a.state, self.stack_mod.STATE_IDLE)
+
+    def test_03_swap_rename_cycle_keeps_both_datasets(self):
+        self.stage_a.name = "B"
+        self.stage_b.name = "A"
+        engine_lifecycle._rebuild_index()
+
+        self.assertEqual((self.stage_a.name, self.stage_a.key), ("B", "B"))
+        self.assertEqual((self.stage_b.name, self.stage_b.key), ("A", "A"))
+        new_a = self.stack_mod.param_prop_name("B", PARAMS[0]["id"])
+        new_b = self.stack_mod.param_prop_name("A", PARAMS[0]["id"])
+        self.assertEqual(float(self.obj[new_a]), 1.5)
+        self.assertEqual(float(self.obj[new_b]), 7.5)
+        self.assertNotIn("A", ENGINE.stage_conflicts)
+        self.assertNotIn("B", ENGINE.stage_conflicts)
+
+
 class NormalReloadTests(unittest.TestCase):
-    """Distinct keys keep their owner across a real save and reopen."""
+    """Distinct names keep their owner across a real save and reopen."""
 
     @classmethod
     def setUpClass(cls):
@@ -871,11 +604,12 @@ class NormalReloadTests(unittest.TestCase):
     def tearDownClass(cls):
         bpy.ops.preferences.addon_disable(module="stageloom")
 
-    def test_01_distinct_keys_survive_the_reload(self):
+    def test_01_distinct_names_survive_the_reload(self):
         obj_a = bpy.data.objects["NormalA"]
         obj_b = bpy.data.objects["NormalB"]
         stage_a = obj_a.gh_stack.stages[0]
         stage_b = obj_b.gh_stack.stages[0]
+        self.assertEqual((stage_a.name, stage_b.name), self.keys)
         self.assertEqual((stage_a.key, stage_b.key), self.keys)
         self.assertNotEqual(stage_a.key, stage_b.key)
         for obj, stage in ((obj_a, stage_a), (obj_b, stage_b)):
@@ -888,29 +622,26 @@ class NormalReloadTests(unittest.TestCase):
 
 
 class DuplicateLifecycleTests(unittest.TestCase):
-    """A runtime duplicate owns a separate helper identity, so renaming one or
-    deleting it never reaches the other's plumbing."""
+    """Resolved duplicates own separate plumbing and delete independently."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.engine, cls.helpers, cls.nodes, cls.props, cls.stack_mod, cls.bridge = enable(cls)
-        cls.obj, cls.stage = make_stack("DupLifeRoot", "DupLifeRoot", params=None)
-        cls.dup = duplicate_object(cls.obj, "DupLifeCopy")
-        engine_lifecycle._process_object(cls.dup)
-        while cls.dup.gh_stack.stages[0].key == cls.stage.key:
-            # The split is deterministic for a given name; a rerun of the same
-            # name can collide with a previous class state. Nudge the name.
-            cls.dup.name += "x"
-            engine_lifecycle._process_object(cls.dup)
-        cls.dup_stage = cls.dup.gh_stack.stages[0]
+    def setUp(self):
+        self.engine, self.helpers, self.nodes, self.props, self.stack_mod, self.bridge = enable(self)
+        self.obj, self.stage = make_stack("DupLifeRoot", "DupLifeRoot", params=None)
+        self.dup = duplicate_object(self.obj, "DupLifeCopy")
+        bpy.context.view_layer.objects.active = self.dup
+        self.dup.select_set(True)
+        self.assertEqual(
+            bpy.ops.stageloom.resolve_duplicate_key(index=0), {"FINISHED"}
+        )
+        engine_lifecycle._rebuild_index()
+        self.dup_stage = self.dup.gh_stack.stages[0]
         # A definition and a row cloud on each side: delete/rename must address
         # every namespace, not only the three base helpers.
-        for obj, stage in ((cls.obj, cls.stage), (cls.dup, cls.dup_stage)):
-            cls.helpers.ensure_definition_parts(obj, stage.key, 0, 2)
-            cls.helpers.ensure_instance_cloud(obj, stage.key, 0)
+        for obj, stage in ((self.obj, self.stage), (self.dup, self.dup_stage)):
+            self.helpers.ensure_definition_parts(obj, stage.key, 0, 2)
+            self.helpers.ensure_instance_cloud(obj, stage.key, 0)
 
-    @classmethod
-    def tearDownClass(cls):
+    def tearDown(self):
         bpy.ops.preferences.addon_disable(module="stageloom")
 
     def _prefix(self, obj, stage):

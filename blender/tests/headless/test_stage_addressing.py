@@ -337,6 +337,7 @@ class _FakeObject(object):
 class _FakeStage(object):
     def __init__(self, key, label, uid):
         self.key = key
+        self.name = label
         self.label = label
         self.modifier_uid = uid
 
@@ -431,5 +432,8 @@ class LegacyNameAmbiguityTests(unittest.TestCase):
             "the ambiguous stage records were not preserved",
         )
         for stage in self.record.stages:
-            self.assertEqual(stage.state, self.stack_mod.STATE_ERROR)
+            self.assertIn(
+                stage.state,
+                (self.stack_mod.STATE_ERROR, self.stack_mod.STATE_CONFLICT),
+            )
             self.assertIn("ambiguous modifier name", stage.error)

@@ -343,7 +343,7 @@ def _handle_schema(header):
     key = header.get("stage")
     if ENGINE.stage_key_conflicted(key):
         prefs.log(
-            "[stageloom] schema for duplicate stage key %r ignored" % (key,),
+            "[stageloom] schema for duplicate stage name %r ignored" % (key,),
             flush=True,
         )
         return
@@ -455,11 +455,11 @@ def _handle_response(header, sections):
     rid = header.get("rid")
     status = header.get("status")
     if not isinstance(key, str) or not key:
-        prefs.log("[stageloom] response without a stage key ignored", flush=True)
+        prefs.log("[stageloom] response without a stage name ignored", flush=True)
         return
     if ENGINE.stage_key_conflicted(key):
         prefs.log(
-            "[stageloom] response for duplicate stage key %r ignored" % (key,),
+            "[stageloom] response for duplicate stage name %r ignored" % (key,),
             flush=True,
         )
         return
@@ -637,7 +637,7 @@ def _handle_error(header):
     rid = header.get("rid")
     if ENGINE.stage_key_conflicted(header.get("stage")):
         prefs.log(
-            "[stageloom] error for duplicate stage key %r ignored"
+            "[stageloom] error for duplicate stage name %r ignored"
             % (header.get("stage"),),
             flush=True,
         )

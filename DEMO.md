@@ -83,10 +83,12 @@ in Blender's Preferences > Add-ons. The panel is in the 3D viewport sidebar
 ## The loop
 
 1. **Blender.** Select the default cube. In the Stageloom panel press **Add Stage**.
-   A stage appears with a key like `stage-3f9a2c`, hidden helper objects (one per
+   A stage appears named `stage.000` (the next free number is used elsewhere),
+   hidden helper objects (one per
    geometry kind, in the dedicated **Stageloom Stage** scene's `Stageloom Stage Data`
    collection, so your own scene stays clean) and a Geometry Nodes modifier named
-   `Stageloom · Stage`.
+   `Stageloom · stage.000`. The name field in the stage card is editable; it is
+   also the Grasshopper key.
 
 2. **Grasshopper.** In Rhino, open Grasshopper. From the **Stageloom** tab place:
    - one **Stage In**
@@ -98,7 +100,7 @@ in Blender's Preferences > Add-ons. The panel is in the 3D viewport sidebar
    - `Scale.Geometry` → `Stage Out.Geometry`
    - `Param.Value` → `Scale.Factor`
 
-   Put a **Panel** on the canvas containing the stage key text, and connect that
+   Put a **Panel** on the canvas containing the stage name text, and connect that
    Panel to `Stage In.Key`, `Stage Out.Key` and `Param.Key`. The Param defaults
    are fine as they are: label `parameter`, type 0 (float), and Default left
    hidden (it falls back to 1.0), with no min/max until you give one.
@@ -112,7 +114,7 @@ in Blender's Preferences > Add-ons. The panel is in the 3D viewport sidebar
 
 ## What to watch for (the point of the demo)
 
-- Does the panel tell you what you need? (state, key, where to copy it, errors)
+- Does the panel tell you what you need? (state, name, where to copy it, errors)
 - Is the parameter slider where you expect it, and does dragging feel immediate?
 - Does the stage behave like a modifier (enable/disable, order, delete)?
 - What is confusing or missing for a real workflow?

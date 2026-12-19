@@ -1,5 +1,6 @@
 """Stage/stack lookup, lifecycle entry points and register hooks."""
 
+import secrets
 import time
 
 import bpy
@@ -12,7 +13,7 @@ from .runtime import ENGINE
 from .state import _set_state
 
 
-CONFLICT_PREFIX = "duplicate stage key"
+CONFLICT_PREFIX = "duplicate stage name"
 
 
 def _claims_for_key(key):
@@ -34,50 +35,8 @@ def _claims_for_key(key):
                 yield obj, record, stage
 
 
-def _runtime_split_owner(key, previous_owners):
-    """The previous owner when a key has exactly one old and some new claimants.
-
-    Ownership is pointer identity, never a name: the original may have been
-    renamed, and a duplicate may get any name. A same-object duplicate, or a
-    key with no previous owner, is ambiguous and returns None.
-    """
-    owner = previous_owners.get(key)
-    if owner is None:
-        return None
-    claims = list(_claims_for_key(key))
-    if sum(1 for obj, _record, _stage in claims if obj is owner) != 1:
-        return None
-    others = []
-    for obj, _record, _stage in claims:
-        if obj is owner:
-            continue
-        if not any(obj is seen for seen in others):
-            others.append(obj)
-    if not others:
-        return None
-    if any(sum(1 for obj, _record, _stage in claims if obj is seen) != 1 for seen in others):
-        return None
-    return owner
-
-
-def _owner_claims_key(owner, key):
-    """Whether a recorded owner is still a live claimant of ``key``.
-
-    A removed datablock can leave the last index stale when the scene's object
-    count happens to end where it started (duplicate and delete in one edit).
-    Reading the owner names that case: it raises, the index is rebuilt, and the
-    surviving claimant keeps the key without a split.
-    """
-    try:
-        record = stack_mod.stack_of(owner)
-    except ReferenceError:
-        ENGINE.index_dirty = True
-        return False
-    return record is not None and any(stage.key == key for stage in record.stages)
-
-
-def _conflict_message(key, claims):
-    """One message naming the key and every object/stage claiming it."""
+def _conflict_message(label, claims):
+    """One message naming the conflicting name/key and every claimant."""
     sources = []
     for obj, _record, _stage in claims:
         for source in sources:
@@ -90,33 +49,40 @@ def _conflict_message(key, claims):
         "%s (%d stages)" % (obj.name, count) if count > 1 else obj.name
         for obj, count in sources
     ]
-    return "%s %r: claimed by %s; resolve it from the Stageloom panel" % (
+    return "%s %r: claimed by %s; rename a stage or resolve it from Diagnostics" % (
         CONFLICT_PREFIX,
-        key,
+        label,
         ", ".join(names),
     )
 
 
-def _mark_key_conflict(key):
-    """Put every stage claiming a conflicted key in the visible safe state.
+def _enter_conflict(claims, message):
+    """Put every stage in one ambiguous group in the visible safe state.
 
-    The state is ``conflict``; the error text names the claimants as detail.
-    Nothing may be sent or applied for the key while it is ambiguous, so the
-    transient per-stage state is cleared with it. The stage records stay
-    untouched otherwise: resolving one claimant is what gives the others a
-    proven owner again.
+    Nothing may be sent or applied while a name/key is shared, so transient
+    state is cleared. The records and their local plumbing stay untouched:
+    renaming one claimant is what proves the others again.
     """
-    claims = list(_claims_for_key(key))
-    if not claims:
-        return
-    message = _conflict_message(key, claims)
     for obj, record, stage in claims:
         stack_id = record.stack_id
-        ENGINE.discard_runtime(stack_id, key)
-        ENGINE.verify.discard((stack_id, key))
-        _forget_prefix(obj, key)
+        ENGINE.discard_runtime(stack_id, stage.key)
+        ENGINE.verify.discard((stack_id, stage.key))
+        _forget_prefix(obj, stage.key)
         _set(stage, "rid", "")
         _set_state(stage, stack_mod.STATE_CONFLICT, error=message)
+
+
+def _mark_key_conflict(key):
+    """Put every stage claiming a conflicted key in the visible safe state."""
+    claims = list(_claims_for_key(key))
+    if claims:
+        _enter_conflict(claims, _conflict_message(key, claims))
+
+
+def _mark_name_conflict(name, claims):
+    """Mark every stage whose desired public name is shared."""
+    if claims:
+        _enter_conflict(claims, _conflict_message(name, claims))
 
 
 def _clear_conflict_error(stage):
@@ -145,20 +111,216 @@ def _clear_key_conflict(key):
         ENGINE.dirty.add(obj.name)
 
 
-def _rebuild_index():
-    """One full-scene scan: every object with stages, and every stage key.
+def _all_live_stages():
+    """Yield ``(object, record, stage)`` for every saved stack record."""
+    for obj in list(bpy.data.objects):
+        record = stack_mod.stack_of(obj)
+        if record is None:
+            continue
+        for stage in record.stages:
+            yield obj, record, stage
 
-    Lifecycle paths (register, load, undo, a stage being added) invalidate the
-    index; message paths call :func:`_ensure_index` and then search only the
-    matching stages. A key is owned either by its single claimant, or by the
-    claimant the previous index already owned when every other claimant is new:
-    that is a runtime duplication and the new one is split on its next pass.
-    Any other shared key is a strict conflict.
+
+def _fresh_temporary_key(occupied):
+    """A collision-free short key used only to break rename cycles.
+
+    It must stay short: parameter property names are capped at 63 characters by
+    Blender and already contain ``gh/``, the stage key and a UUID parameter id.
     """
+    while True:
+        candidate = "~%s" % secrets.token_hex(3)
+        if candidate not in occupied:
+            return candidate
+
+
+def _rekey_stage_data(obj, record, stage, new_key, drop_bake_markers=False):
+    """Move one stage's identity and local data from its old key to ``new_key``.
+
+    A sole owner's helpers, definitions, clouds, node group and modifier are
+    renamed in place, so geometry, references and native bake data survive.
+    When a same-object record or a duplicated stack still owns the old
+    namespace, parameter values are copied instead and the fresh namespace is
+    rebuilt by the normal pass. Runtime state under the old key is discarded so
+    a late Grasshopper answer can never land on the new identity.
+    """
+    old_key = stage.key
+    if not old_key or old_key == new_key:
+        return False
+    record_id = record.stack_id
+    shared_params = _key_shared_on_object(obj, old_key, exclude=stage)
+    shared_namespace = shared_params or helpers.namespace_claimed_elsewhere(
+        obj, old_key, exclude=stage
+    )
+    stack_id_shared = any(
+        other is not obj
+        and getattr(other, "gh_stack", None) is not None
+        and other.gh_stack.stack_id == record_id
+        for other in bpy.data.objects
+    )
+    if shared_namespace and stack_id_shared and not shared_params:
+        # A duplicated stack carries the original's stack id. Once one object
+        # resolves its conflicting stage it owns a fresh stack identity, so a
+        # later delete can sweep its new-key plumbing without touching the
+        # survivor's namespace.
+        record.stack_id = stack_mod.new_stack_id()
+        record_id = record.stack_id
+
+    # The destination is free by construction; drop stale orphan plumbing and
+    # an unused node group that may have survived an earlier deleted stage.
+    _remove_stage_plumbing(obj, (new_key,), exclude=stage)
+    nodes.remove_orphan_group(new_key)
+    if shared_params:
+        props.copy_stage_params(obj, old_key, new_key)
+    else:
+        props.detach_animation(obj)
+        props.move_stage_params(obj, old_key, new_key)
+    for entry in stage.params:
+        entry.stage_key = new_key
+
+    ENGINE.discard_runtime(record_id, old_key)
+    ENGINE.discard_runtime(record_id, new_key)
+    ENGINE.verify.discard((record_id, old_key))
+    ENGINE.verify.discard((record_id, new_key))
+    ENGINE.playback_reports.pop(old_key, None)
+    _forget_prefix(obj, old_key)
+    _forget_prefix(obj, new_key)
+
+    if shared_namespace:
+        # The old plumbing belongs to the other claimant. This stage starts a
+        # fresh namespace on the next pass and must not inherit applied hashes.
+        _set(stage, "applied_out_hash", "")
+        _set(stage, "applied_topology", "")
+        _set(stage, "geom_hash", "")
+    else:
+        helpers.rename_stage_namespace(obj, old_key, new_key)
+        nodes.rename_stage_key(obj, stage, old_key, new_key)
+
+    stage.key = new_key
+    _set(stage, "rid", "")
+    _set(stage, "nonce", 0)
+    _set(stage, "error", "")
+    _set(stage, "warnings", "")
+    _set(stage, "input_warnings", "")
+    if drop_bake_markers or shared_namespace:
+        _set(stage, "bake_token", "")
+        _set(stage, "frozen_by_bake", "")
+    _set_state(stage, stack_mod.rest_state(stage))
+    obj.update_tag()
+    return True
+
+
+def _reconcile_stage_names():
+    """Make each uniquely named stage's committed key equal its name.
+
+    Names are the Grasshopper keys. A renamed stage keeps its last unique key as
+    its storage namespace while the new name is pending or shared; once the name
+    is unique, its data and plumbing move to it. Chains and swaps are ordered so
+    no migration overwrites a key another stage still occupies; a cycle breaks
+    through a temporary key.
+    """
+    entries = list(_all_live_stages())
+    by_name = {}
+    for item in entries:
+        obj, _record, stage = item
+        current = (getattr(stage, "name", "") or "").strip()
+        if not current:
+            current = stage.key
+            if current:
+                stage.name = current
+        elif current != stage.name:
+            stage.name = current
+        if not stage.key or not current:
+            continue
+        by_name.setdefault(current, []).append(item)
+
+    pending = []
+    for name, claims in by_name.items():
+        if len(claims) != 1:
+            continue
+        obj, record, stage = claims[0]
+        if stage.key != name:
+            pending.append([obj, record, stage, name])
+
+    while pending:
+        all_entries = list(_all_live_stages())
+        occupied = {stage.key for _obj, _record, stage in all_entries if stage.key}
+        desired = set(by_name)
+        ready = next(
+            (item for item in pending if item[3] not in occupied),
+            None,
+        )
+        if ready is not None:
+            pending.remove(ready)
+            obj, record, stage, target = ready
+            _rekey_stage_data(obj, record, stage, target)
+            continue
+
+        # The target is held by a stage that is not itself waiting to move: a
+        # conflicted record still named elsewhere. Move that storage aside so
+        # this unique name can take its rightful key.
+        target = pending[0][3]
+        blocker = next(
+            (
+                (obj, record, stage)
+                for obj, record, stage in all_entries
+                if stage.key == target
+            ),
+            None,
+        )
+        blocker_pending = blocker is not None and any(
+            blocker[2] is item[2] for item in pending
+        )
+        if (
+            blocker is not None
+            and not blocker_pending
+            and blocker[2].key != stack_mod.stage_name(blocker[2])
+        ):
+            temp = _fresh_temporary_key(occupied | desired)
+            _rekey_stage_data(blocker[0], blocker[1], blocker[2], temp)
+            continue
+
+        # A rename cycle (A->B, B->A): park one stage on a temporary key.
+        obj, record, stage, _target = pending[0]
+        temp = _fresh_temporary_key(occupied | desired)
+        _rekey_stage_data(obj, record, stage, temp)
+
+
+_rebuilding_index = False
+
+
+def _rebuild_index():
+    """Run one non-reentrant full index rebuild.
+
+    Reconciliation calls state helpers which ask whether a key is conflicted;
+    without this guard those lookups would recursively rebuild the index while
+    the identity migration is still half-way through.
+    """
+    global _rebuilding_index
+    if _rebuilding_index:
+        return
+    _rebuilding_index = True
+    try:
+        ENGINE.index_dirty = False
+        ENGINE.index_object_count = len(bpy.data.objects)
+        _rebuild_index_locked()
+    finally:
+        _rebuilding_index = False
+
+
+def _rebuild_index_locked():
+    """One full-scene scan: reconcile names, then index every stage key.
+
+    Names are the public Grasshopper keys, so two live stages with one name are
+    a strict conflict, as are two records sharing an internal key. Ownership is
+    pointer identity, never an object name. A conflict stops sends and applies
+    for every claimant until a rename gives each stage a unique name.
+    """
+    _reconcile_stage_names()
     ENGINE.stage_index.clear()
     del ENGINE.stack_objects[:]
     ENGINE.index_object_count = len(bpy.data.objects)
     claims = {}
+    name_claims = {}
     all_claims = []
     for obj in bpy.data.objects:
         record = stack_mod.stack_of(obj)
@@ -172,26 +334,30 @@ def _rebuild_index():
             if not any(other is obj for other in objects):
                 objects.append(obj)
             claims[stage.key] = claims.get(stage.key, 0) + 1
-            all_claims.append((obj, record, stage))
-    previous_owners = dict(ENGINE.stage_owners)
+            entry = (obj, record, stage)
+            all_claims.append(entry)
+            name_claims.setdefault(stack_mod.stage_name(stage), []).append(entry)
+
     old_conflicts = set(ENGINE.stage_conflicts)
+    name_conflicts = {
+        name: entries for name, entries in name_claims.items() if len(entries) > 1
+    }
+    conflict_keys = set()
+    for entries in name_conflicts.values():
+        conflict_keys.update(stage.key for _obj, _record, stage in entries)
+    owners = {}
+    for key, count in claims.items():
+        if count == 1 and key not in conflict_keys:
+            owners[key] = ENGINE.stage_index[key][0]
+        elif count > 1:
+            conflict_keys.add(key)
+
     ENGINE.stage_claims.clear()
     ENGINE.stage_claims.update(claims)
-    owners = {}
-    conflicts = set()
-    for key, count in claims.items():
-        if count == 1:
-            owners[key] = ENGINE.stage_index[key][0]
-            continue
-        owner = _runtime_split_owner(key, previous_owners)
-        if owner is not None:
-            owners[key] = owner
-        else:
-            conflicts.add(key)
     ENGINE.stage_owners.clear()
     ENGINE.stage_owners.update(owners)
     ENGINE.stage_conflicts.clear()
-    ENGINE.stage_conflicts.update(conflicts)
+    ENGINE.stage_conflicts.update(conflict_keys)
     ENGINE.index_dirty = False
     ENGINE.stats()["index_rebuilds"] += 1
     # A stack object cannot run the cleanup its stage records would: the
@@ -210,15 +376,19 @@ def _rebuild_index():
             if stage.key
         },
     )
-    for key in old_conflicts - conflicts:
+    for key in old_conflicts - conflict_keys:
         _clear_key_conflict(key)
-    for key in conflicts:
+    covered = set()
+    for name, entries in name_conflicts.items():
+        _mark_name_conflict(name, entries)
+        covered.update(stage.key for _obj, _record, stage in entries)
+    for key in conflict_keys - covered:
         _mark_key_conflict(key)
     # A file saved while conflicted can carry the derived error after the
     # duplicate was deleted. The conflict set is authoritative: clear stale
     # text on any key that now has a single owner.
     for obj, _record, stage in all_claims:
-        if stage.key in conflicts:
+        if stage.key in conflict_keys:
             continue
         if _clear_conflict_error(stage):
             obj.update_tag()
@@ -244,6 +414,8 @@ def _index_has_stale_object():
 
 
 def _ensure_index():
+    if _rebuilding_index:
+        return
     if (
         ENGINE.index_dirty
         or len(bpy.data.objects) != ENGINE.index_object_count
@@ -252,77 +424,15 @@ def _ensure_index():
         _rebuild_index()
 
 
-def _refresh_key(key):
-    """Recompute one key's claims, owner and conflict after an object change."""
-    try:
-        _ensure_index()
-    except ReferenceError:
-        ENGINE.index_dirty = True
-        return
-    claims = list(_claims_for_key(key))
-    was_conflict = key in ENGINE.stage_conflicts
-    if not claims:
-        ENGINE.stage_claims.pop(key, None)
-        ENGINE.stage_owners.pop(key, None)
-        ENGINE.stage_conflicts.discard(key)
-        ENGINE.stage_index.pop(key, None)
-        return
-    ENGINE.stage_claims[key] = len(claims)
-    if len(claims) == 1:
-        ENGINE.stage_owners[key] = claims[0][0]
-        ENGINE.stage_conflicts.discard(key)
-        if was_conflict:
-            _clear_key_conflict(key)
-        return
-    owner = _runtime_split_owner(key, ENGINE.stage_owners)
-    if owner is not None:
-        ENGINE.stage_owners[key] = owner
-        ENGINE.stage_conflicts.discard(key)
-        if was_conflict:
-            _clear_key_conflict(key)
-        return
-    ENGINE.stage_owners.pop(key, None)
-    ENGINE.stage_conflicts.add(key)
-    _mark_key_conflict(key)
-
-
 def _reindex_object(obj):
-    """Patch one object after its stage list or one of its keys changed.
+    """Recompute identities/conflicts after a stage list or key changed.
 
-    The index is first brought up to date, then this object's entries are
-    replaced. Each touched key gets a real claim recount, including duplicate
-    stages on this object that a per-object index entry cannot show.
+    Full rebuild is deliberate: a rename can change claim counts for two names
+    at once (including a chain or a conflict group elsewhere), and the scene
+    scan owns the one reconciliation and conflict policy.
     """
-    try:
-        record = stack_mod.stack_of(obj)
-    except ReferenceError:
-        ENGINE.index_dirty = True
-        return
-    _ensure_index()
-    touched = set()
-    if obj in ENGINE.stack_objects:
-        del ENGINE.stack_objects[ENGINE.stack_objects.index(obj)]
-    for key in list(ENGINE.stage_index):
-        objects = ENGINE.stage_index[key]
-        if not any(other is obj for other in objects):
-            continue
-        touched.add(key)
-        objects[:] = [other for other in objects if other is not obj]
-        if not objects:
-            del ENGINE.stage_index[key]
-    if record is not None and len(record.stages):
-        ENGINE.stack_objects.append(obj)
-        seen = set()
-        for stage in record.stages:
-            if not stage.key:
-                continue
-            touched.add(stage.key)
-            if stage.key in seen:
-                continue
-            seen.add(stage.key)
-            ENGINE.stage_index.setdefault(stage.key, []).append(obj)
-    for key in touched:
-        _refresh_key(key)
+    ENGINE.index_dirty = True
+    _rebuild_index()
 
 
 def _stage_key_conflicted(key):
@@ -422,68 +532,6 @@ def _key_shared_on_object(obj, stage_key, exclude=None):
     return False
 
 
-def _split_stage(obj, stage, new_key=None):
-    """Give one stage its own key and parameter namespace.
-
-    The caller has already given a duplicated object a fresh ``stack_id``. The
-    node group, helpers and Grasshopper wiring are rebuilt by the normal repair
-    path on this same pass; here the stage record and its parameter properties
-    are moved together, so values and animation survive the split.
-
-    A runtime split keeps the deterministic key generator (stable across a redo
-    of the same duplication); a user resolution passes a fresh random key
-    instead. Either way the candidate is checked against the live claims.
-    """
-    old_key = stage.key
-    if not new_key:
-        new_key = stack_mod.duplicate_stage_key(old_key, obj.name)
-        if new_key == old_key or ENGINE.stage_claims.get(new_key, 0):
-            new_key = None
-    while not new_key or new_key == old_key or ENGINE.stage_claims.get(new_key, 0):
-        new_key = stack_mod.new_stage_key(stage.label or old_key)
-    _forget_prefix(obj, old_key)
-    _forget_prefix(obj, new_key)
-    if _key_shared_on_object(obj, old_key, exclude=stage):
-        # A same-object duplicate survivor still owns the old parameter
-        # namespace; copy the values instead of renaming them away from it.
-        props.copy_stage_params(obj, old_key, new_key)
-    else:
-        props.move_stage_params(obj, old_key, new_key)
-    stage.key = new_key
-    for entry in stage.params:
-        entry.stage_key = new_key
-    # A new key has no document that has answered it yet.
-    _set_state(stage, stack_mod.STATE_UNBOUND)
-    _set(stage, "rid", "")
-    _set(stage, "geom_hash", "")
-    _set(stage, "applied_out_hash", "")
-    _set(stage, "applied_topology", "")
-    _set(stage, "error", "")
-    _set(stage, "warnings", "")
-    _set(stage, "input_warnings", "")
-    _set(stage, "nonce", 0)
-    # The duplicate is a new claimant: the original's Clear Bake must not
-    # unfreeze it, and its own stale token owns no upstream stages.
-    _set(stage, "bake_token", "")
-    _set(stage, "frozen_by_bake", "")
-    return new_key
-
-
-def _ensure_survivor_group(obj, stage_key):
-    """Keep a survivor's existing group intact; rebuild only when needed.
-
-    The group normally already reads this object's helper datablocks, including
-    any definition parts and nested placement clouds. Rebuilding it just because
-    a claimant was split or resolved would drop that wiring, so call
-    :func:`nodes.ensure_group` only when the group is missing or no longer
-    references the survivor's base helpers.
-    """
-    group = bpy.data.node_groups.get(nodes.group_name(stage_key))
-    if nodes.group_reads_stage_helpers(group, obj, stage_key):
-        return group
-    return nodes.ensure_group(obj, stage_key)
-
-
 def _remove_stage_plumbing(obj, keys, exclude=None):
     """Remove this object's helpers and definitions under owned ``keys``.
 
@@ -499,103 +547,43 @@ def _remove_stage_plumbing(obj, keys, exclude=None):
             helpers.remove_definition(obj, key, index)
 
 
-def _split_duplicate_stages(obj, record):
-    """Split this object's stages off every key a proven owner already holds.
+def _split_stage(obj, stage, new_key=None):
+    """Give one stage a fresh unique name/key and parameter namespace.
 
-    Runs on each pass before the stages are processed (and from playback). A
-    key with a proven owner and a new claimant is a runtime duplication: the
-    new claimant gets a new key here, before it can send. A conflicted or
-    unproven key is never split; it waits for the user's resolution. The shared
-    group is kept wired for its owner before the copy's old helpers are removed:
-    the last pass may have pointed it at this object's helpers.
-    Returns True when something split.
+    Used by duplicate resolution and tests. A sole-owned namespace is renamed
+    in place; a shared duplicate namespace is copied and rebuilt on the next
+    pass. Bake ownership markers are dropped because the split stage is a new
+    claimant. Returns the new key.
     """
-    _ensure_index()
-    keys = [stage.key for stage in record.stages if stage.key]
-    if len(keys) != len(set(keys)):
-        # Two stages on this object claim one key. `_stage_index` names the
-        # object once, so refresh from the records: this is a real conflict,
-        # not something to split by position.
-        _reindex_object(obj)
-        return False
-    splits = []
-    for stage in record.stages:
-        if not stage.key or not _stage_has_modifier(obj, stage):
-            continue
-        if stage.key in ENGINE.stage_conflicts:
-            continue
-        owner = ENGINE.stage_owners.get(stage.key)
-        if owner is None or owner is obj:
-            continue
-        if not _owner_claims_key(owner, stage.key):
-            # The snapshot outlived its claimant and the object count hid the
-            # change. Rebuild from the scene; the survivor owns the key now.
-            _reindex_object(obj)
-            return False
-        splits.append((stage, owner))
-    if not splits:
-        return False
-    record.stack_id = stack_mod.new_stack_id()
-    if any(
-        name.startswith(stack_mod.stage_prefix(stage.key))
-        for stage, _owner in splits
-        for name in obj.keys()
-    ):
-        # Only pay for (and decouple) the action when parameter paths move.
-        props.detach_animation(obj)
-    for stage, owner in splits:
-        old_key = stage.key
-        _split_stage(obj, stage)
-        _ensure_survivor_group(owner, old_key)
-        # A reused object name can find helpers left behind by an earlier
-        # incarnation of the copy; an unbound stage must start empty, not show
-        # that output until Grasshopper answers. The ownership guard leaves the
-        # owner's namespace alone even if the stack id was shared.
-        _remove_stage_plumbing(obj, (old_key, stage.key), exclude=stage)
-        ENGINE.trace("%s: split stage %s -> %s" % (obj.name, old_key, stage.key))
-    _reindex_object(obj)
-    obj.update_tag()
-    return True
+    record = stack_mod.ensure_stack(obj)
+    if record is None:
+        return stage.key
+    if not new_key:
+        new_key = stack_mod.next_stage_name()
+    _rekey_stage_data(obj, record, stage, new_key, drop_bake_markers=True)
+    stage.name = new_key
+    return stage.key
 
 
 def resolve_duplicate_key(obj, record, stage):
-    """Give one conflicted stage of ``obj`` a fresh key, at the user's request.
+    """Give one conflicted stage a fresh default name, at the user's request.
 
-    The other claimant keeps the old key. The parameter namespace moves with
-    the stage, its request/apply state is reset, and helpers/definitions left
-    under either key for this object are removed; the next pass repairs the
-    group and asks as usual. Returns the new key, or None when ``stage`` is not
-    part of a conflict.
+    The other claimant keeps the shared name. Parameter values and animation
+    move or copy with the stage as ownership allows; a fresh namespace is built
+    on the next pass and the stage asks again under its new name. Returns the
+    new name, or None when ``stage`` is not conflicted.
     """
     _ensure_index()
     old_key = stage.key
     if not old_key or old_key not in ENGINE.stage_conflicts:
         return None
-    others = []
-    for other, _other_record, _other_stage in _claims_for_key(old_key):
-        if other is obj or any(other is seen for seen in others):
-            continue
-        others.append(other)
-    # The old key stays with its other claimant(s); keep their group wired to
-    # the shared plumbing, rebuilding only if it is missing or broken.
-    for other in others:
-        _ensure_survivor_group(other, old_key)
-    if any(
-        name.startswith(stack_mod.stage_prefix(old_key)) for name in obj.keys()
-    ):
-        props.detach_animation(obj)
-    new_key = stack_mod.new_stage_key(stage.label or old_key)
-    while new_key == old_key or ENGINE.stage_claims.get(new_key, 0):
-        new_key = stack_mod.new_stage_key(stage.label or old_key)
-    _split_stage(obj, stage, new_key)
-    # The old key belongs to the survivors; only the fresh new-key namespace
-    # is this stage's to clear. A reused object name can find helpers left
-    # behind by an earlier incarnation; the resolved stage must start empty,
-    # not show that output until Grasshopper answers.
-    _remove_stage_plumbing(obj, (new_key,), exclude=stage)
+    new_key = stack_mod.next_stage_name()
+    _rekey_stage_data(obj, record, stage, new_key, drop_bake_markers=True)
+    stage.name = new_key
     _reindex_object(obj)
     ENGINE.trace(
-        "%s: resolved duplicate stage key %s -> %s" % (obj.name, old_key, new_key)
+        "%s: resolved duplicate stage name %s -> %s"
+        % (obj.name, old_key, new_key)
     )
     obj.update_tag()
     request_again(obj, stage)
@@ -635,8 +623,6 @@ def _process_object(obj):
     if not record.stack_id:
         record.stack_id = stack_mod.ensure_stack(obj).stack_id
     busy = _drop_removed_stages(obj, record)
-    if _split_duplicate_stages(obj, record):
-        busy = True
     ENGINE.prefix_batch.clear()
     ENGINE.prefix_batch_built = False
     ENGINE.prefix_batching = True
@@ -658,13 +644,6 @@ def _process_object(obj):
         ENGINE.prefix_batch.clear()
         ENGINE.prefix_batch_built = False
     return busy
-
-
-def _stage_has_modifier(obj, stage):
-    """Whether a stage record still has its modifier (the stage is live)."""
-    return nodes.modifier_of(obj, stage) is not None or (
-        not stage.modifier_uid and nodes.modifier_by_name(obj, stage) is not None
-    )
 
 
 def _drop_removed_stages(obj, record):
@@ -702,7 +681,7 @@ def _drop_removed_stages(obj, record):
                         stage,
                         stack_mod.STATE_ERROR,
                         error="ambiguous modifier name: %d unattached modifiers match %r"
-                        % (len(candidates), stage.label or stage.key),
+                        % (len(candidates), stack_mod.stage_name(stage)),
                     )
                     _no_send(record, stage, "ambiguous modifier name")
                 continue

@@ -19,18 +19,43 @@ This is a reliability and correctness patch on top of 0.8.1. It fixes every
 open product issue from the post-0.8.1 audit: connection and session isolation,
 solve and playback ordering, atomic response application, strict validation of
 incoming geometry, point and attribute fidelity, and bake/playback gating across
-objects. There is no new feature, and the wire protocol, golden fixtures and
-`out_hash` are unchanged.
+objects. The wire protocol, golden fixtures and `out_hash` are unchanged.
 
 **Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
 (Grasshopper scans `Libraries` only on load). The Blender add-on upgrades in
 place; existing `.blend` stages, parameters, keyframes, helpers and animation
 are preserved. Protocol v1, the fourteen golden fixtures and existing `.blend`
-files are unchanged: no re-bake, re-freeze or migration is needed. Generic
+files are unchanged: existing stages keep their old key as the new stage name, so
+existing Grasshopper definitions keep matching with no re-bake, re-freeze or
+migration needed. Generic
 `FLOAT_COLOR` attributes now carry raw numeric values with no implicit
 colour-space conversion; native `mesh.colors` and `pts.colors` keep their
 explicit sRGB u8 conversion. Native Windows/Rhino acceptance remains informal
 and 0.8.2 makes no formal native-parity claim.
+
+### Changed
+
+- **The stage card follows the compact layout.** The top row is the stage icon,
+  inline name field, Pull, Freeze and Copy, followed by Bake stage and the
+  Parameters box. A disconnected stage swaps its leading icon for the
+  disconnected icon instead of spending a row on state text.
+- **The stage name is the Grasshopper key.** New stages get predictable
+  Blender-style names (`stage.000`, `stage.001`, ...), globally across the file.
+  Editing the inline name rekeys the stage's parameters, animation, helpers,
+  node group and modifier in place; the separate Label and Key rows are gone.
+  The Copy button copies the name. Existing `.blend` stages keep their old key
+  as the name so existing Grasshopper definitions continue to match, with the
+  old display label retained in Diagnostics.
+- **Secondary detail moved to Diagnostics.** Generator/no Stage In, one-way/no
+  Stage Out, legacy labels, warnings, input-conversion notes and duplicate-name
+  resolution now live in the collapsed Diagnostics panel. A duplicate-name
+  conflict stays visible on the main stage card as an alert.
+- **Duplicate names are flagged, not auto-suffixed.** Adding or duplicating a
+  stage with an existing name (or renaming onto one) keeps the typed name and
+  flags every claimant in `conflict` with an error warning; nothing sends or
+  applies for them. Renaming to a free name or **Resolve duplicate name** in
+  Diagnostics (which takes the next default name) clears it, with parameter
+  data preserved.
 
 ### Fixed
 
