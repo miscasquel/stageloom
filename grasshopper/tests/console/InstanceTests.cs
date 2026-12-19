@@ -193,7 +193,7 @@ namespace Stageloom.Tests.Console
 
             notes = new List<string>();
             builder = Builder(Frame(new List<object> {
-                DefParts("huge", (long)Instances.MaxDefinitionParts + 1) }, null), notes);
+                DefParts("huge", (long)DefinitionTable.MaxParts + 1) }, null), notes);
             Check("table: parts over the defensive cap is rejected",
                 builder.Plan(0) == null && HasNote(notes, "over the 4096-part cap"), Notes(notes));
 

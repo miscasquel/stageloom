@@ -201,9 +201,19 @@ def _csharp_types(text: str):
         close = _matching_brace(stripped, brace)
         if close < 0:
             continue
-        line_start = stripped.rfind("\n", 0, match.start()) + 1
-        prefix = stripped[max(0, line_start - 240):match.start()]
+        segment_start = max(
+            stripped.rfind(";", 0, match.start()),
+            stripped.rfind("{", 0, match.start()),
+            stripped.rfind("}", 0, match.start()),
+        ) + 1
+        prefix = stripped[segment_start:match.start()]
         public = re.search(r"\bpublic\b", prefix) is not None
+        header = stripped[match.end():stripped.find("{", match.end())]
+        framework = bool(re.search(
+            r":\s*(?:GH_Component|GH_AssemblyPriority|StageloomComponentBase|"
+            r"MigratingComponentBase|GH_Component\.GH_\w+)\b",
+            header,
+        ))
         found.append(
             {
                 "kind": match.group(1),
@@ -212,6 +222,7 @@ def _csharp_types(text: str):
                 "end": _line_of(stripped, close),
                 "lines": _line_of(stripped, close) - _line_of(stripped, match.start()) + 1,
                 "public": public,
+                "framework": framework,
             }
         )
     return found
@@ -273,7 +284,13 @@ def _python_exports(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             found.append(("function", node.name))
         elif isinstance(node, ast.ClassDef):
-            found.append(("class", node.name))
+            # Blender registers these classes by base type, never by a Python
+            # reference; counting them as dead surface is pure noise.
+            blender_base = any(
+                "bpy.types." in ast.dump(base) for base in node.bases
+            )
+            if not blender_base:
+                found.append(("class", node.name))
         elif isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name):
@@ -359,12 +376,24 @@ def _category_for(path: Path, root: Path):
 def _reference_counts(name, defining: Path, texts, root):
     counts = Counter()
     for path, text in texts.items():
-        if path == defining:
-            continue
         hits = _word_count(text, name)
-        if hits:
-            counts[_category_for(path, root)] += hits
+        if not hits:
+            continue
+        if path == defining:
+            # One hit is the declaration itself; the rest are same-file uses.
+            if hits > 1:
+                counts["same_file"] += hits - 1
+            continue
+        counts[_category_for(path, root)] += hits
     return counts
+
+
+def _export_verdict(counts):
+    if counts.get("tests", 0) or counts.get("other", 0):
+        return "non-production consumers"
+    if counts.get("same_file", 0):
+        return "same-file only"
+    return "unreferenced"
 
 
 def _markdown_table(headers, rows):
@@ -631,16 +660,16 @@ def generate(root: Path) -> str:
                     _relative(path, root),
                     name,
                     kind,
+                    counts.get("same_file", 0),
                     production_refs,
                     counts.get("tests", 0),
                     counts.get("other", 0),
-                    "unreferenced" if not (counts.get("tests", 0) + counts.get("other", 0))
-                    else "non-production consumers",
+                    _export_verdict(counts),
                 )
             )
     for path in csharp_files:
         for item in csharp_types_by_file[path]:
-            if not item["public"]:
+            if not item["public"] or item["framework"]:
                 continue
             counts = _reference_counts(item["name"], path, texts, root)
             production_refs = counts.get("production", 0)
@@ -652,11 +681,11 @@ def generate(root: Path) -> str:
                     _relative(path, root),
                     item["name"],
                     "public " + item["kind"],
+                    counts.get("same_file", 0),
                     production_refs,
                     counts.get("tests", 0),
                     counts.get("other", 0),
-                    "unreferenced" if not (counts.get("tests", 0) + counts.get("other", 0))
-                    else "non-production consumers",
+                    _export_verdict(counts),
                 )
             )
     export_rows.sort(key=lambda row: (row[0], row[1], row[2]))
@@ -664,17 +693,20 @@ def generate(root: Path) -> str:
     lines.append("")
     lines.append(
         "Top-level public Python names and public C# type declarations with no "
-        "reference in another production file. `tests` and `other` count references "
-        "in `blender/tests`/`grasshopper/tests` and in benchmarks/scripts/tools; a "
-        "name used only there is a test-only or tooling-only surface, not proof of "
-        "dead code. C# public methods are omitted because interface/override calls "
-        "cannot be classified reliably by a word scan."
+        "reference in another production file. `same file` counts uses in the "
+        "declaring file (the declaration itself is excluded), `tests` and `other` "
+        "count references in `blender/tests`/`grasshopper/tests` and in "
+        "benchmarks/scripts/tools. Only `unreferenced` is a dead-code candidate; "
+        "`same-file only` is alive but not an external export. Blender classes "
+        "registered by base type and C# component/framework classes are omitted. "
+        "C# public methods are omitted because interface/override calls cannot be "
+        "classified reliably by a word scan."
     )
     lines.append("")
     if export_rows:
         lines.append(
             _markdown_table(
-                ("language", "file", "name", "kind", "prod refs", "test refs", "other refs", "verdict"),
+                ("language", "file", "name", "kind", "same file", "prod refs", "test refs", "other refs", "verdict"),
                 export_rows,
             )
         )
@@ -761,6 +793,8 @@ def generate(root: Path) -> str:
             )
             test_rows.append(("Blender headless" if "/headless/" in path.as_posix() else "core", _relative(path, root), count, "test_* functions"))
     for path in _iter_source(root, ("grasshopper/tests/console",), suffixes=(".cs",)):
+        if path.name.endswith("TestHooks.cs"):
+            continue
         text = _read(path)
         count = len(re.findall(r"\bCheck\s*\(", text))
         if re.search(r"\bvoid\s+Check\s*\(", text):

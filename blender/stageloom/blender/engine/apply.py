@@ -29,22 +29,6 @@ def _warnings_text(header):
     return "\n".join(lines)
 
 
-def _element_count(values, components=1):
-    """Element count of a section value array or decoded tuple, by component."""
-    size = getattr(values, "size", None)
-    if size is None:
-        shape = getattr(values, "shape", None)
-        if shape is not None:
-            size = 1
-            for dim in shape:
-                size *= int(dim)
-        elif values and isinstance(values[0], (list, tuple)):
-            size = int(np.asarray(values).size)
-        else:
-            size = len(values)
-    return int(size) // components
-
-
 def _definition_helper(obj, stage, index, kind, part=None):
     return bpy.data.objects.get(
         helpers.definition_name(obj, stage.key, index, kind, part=part)
@@ -325,9 +309,9 @@ def _mesh_group_counts(by_name):
     prefix = group + "."
     try:
         counts = (
-            _element_count(by_name[prefix + "verts"], 3),
-            _element_count(by_name[prefix + "face_counts"]),
-            _element_count(by_name[prefix + "face_indices"]),
+            validation.element_count(by_name[prefix + "verts"]) // 3,
+            validation.element_count(by_name[prefix + "face_counts"]),
+            validation.element_count(by_name[prefix + "face_indices"]),
         )
     except KeyError:
         return None
@@ -343,7 +327,7 @@ def _color_channel_ok(data, colors):
         color is not None
         and color.domain == "POINT"
         and color.data_type == "BYTE_COLOR"
-        and len(color.data) == _element_count(colors, 4)
+        and len(color.data) == validation.element_count(colors) // 4
     )
 
 
@@ -377,7 +361,7 @@ def _points_helper_missing(helper, entries):
     if positions is None:
         return True
     data = helper.data
-    if len(data.points) != _element_count(positions, 3):
+    if len(data.points) != validation.element_count(positions) // 3:
         return True
     return not _color_channel_ok(data, by_name.get("pts.colors"))
 
@@ -387,7 +371,7 @@ def _curves_helper_missing(helper, entries):
     counts = by_name.get("crv.counts")
     if counts is None:
         return True
-    return len(helper.data.splines) != _element_count(counts)
+    return len(helper.data.splines) != validation.element_count(counts)
 
 
 def _geometry_missing(helper, kind, entries):

@@ -156,6 +156,7 @@ if [ -f "$GH_DLL" ] && [ -f "$GHIO_DLL" ] && [ -f "$RC_DLL" ]; then
     "$(win_path "$REPO/grasshopper/src/gh/InstanceEmit.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/DefinitionTableWriter.cs")" \
     "$(win_path "$REPO/grasshopper/tests/console/FakeServer.cs")" \
+    "$(win_path "$REPO/grasshopper/tests/console/TestHooks.cs")" \
     "$(win_path "$REPO/grasshopper/tests/console/LinkTests.cs")"
   [ -f "$LINK_OUT" ] || { echo "build failed: $LINK_OUT not produced" >&2; exit 1; }
   echo "built $LINK_OUT ($(stat -c%s "$LINK_OUT") bytes)"
@@ -181,6 +182,8 @@ if [ -f "$GH_DLL" ] && [ -f "$GHIO_DLL" ] && [ -f "$RC_DLL" ]; then
     /r:System.Drawing.dll /r:System.Numerics.dll \
     "${COMP_SOURCES[@]}" \
     "$(win_path "$REPO/grasshopper/tests/console/FakeServer.cs")" \
+    "$(win_path "$REPO/grasshopper/tests/console/TestHooks.cs")" \
+    "$(win_path "$REPO/grasshopper/tests/console/ParamTestHooks.cs")" \
     "$(win_path "$REPO/grasshopper/tests/console/ComponentTests.cs")"
   [ -f "$COMP_OUT" ] || { echo "build failed: $COMP_OUT not produced" >&2; exit 1; }
   echo "built $COMP_OUT ($(stat -c%s "$COMP_OUT") bytes)"

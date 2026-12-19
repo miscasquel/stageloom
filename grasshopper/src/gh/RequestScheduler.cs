@@ -10,7 +10,7 @@ using Grasshopper.Kernel;
 
 namespace Stageloom
 {
-    internal static class RequestScheduler
+    internal static partial class RequestScheduler
     {
         private const double SolveWatchdogSeconds = 30.0;
 
@@ -285,24 +285,6 @@ namespace Stageloom
                 }
                 return StageRegistry.StageComponentsLocked(active.Keys, documentId);
             }
-        }
-
-        internal static bool BeginRequestSolveForTest()
-        {
-            Guid documentId;
-            lock (LinkSync.State) { documentId = FirstPendingDocumentLocked(); }
-            return BeginRequestSolve(documentId, null) != null;
-        }
-
-        internal static bool BeginRequestSolveForTest(out Guid documentId)
-        {
-            lock (LinkSync.State) { documentId = FirstPendingDocumentLocked(); }
-            return BeginRequestSolve(documentId, null) != null;
-        }
-
-        internal static void EndRequestSolveForTest()
-        {
-            lock (LinkSync.State) { FinishRequestSolveLocked(); }
         }
 
         private static bool FinishRequestSolveLocked()

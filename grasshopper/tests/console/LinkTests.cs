@@ -541,7 +541,7 @@ namespace Stageloom.Tests.Console
                 // A forced/request solve is active for both stages when the ref
                 // is refused. Only this key's solve is dropped.
                 Check("a request batch pins both stages",
-                    GhLink.BeginRequestSolveForTest(), "no request context started");
+                    RequestScheduler.BeginRequestSolveForTest(), "no request context started");
                 Check("the refused stage is pinned before the refusal",
                     slot.SolveRid == fullRid && GhLink.IsRequestDriven(key),
                     "solve rid=" + slot.SolveRid);
@@ -590,9 +590,9 @@ namespace Stageloom.Tests.Console
                 // A forced queue attempt for the refused rid must not schedule
                 // a solve from the invalidated slot.
                 GhLink.RequestStage(key, refusedRid);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 Check("an invalidated stage queues no forced solve",
-                    !GhLink.BeginRequestSolveForTest(),
+                    !RequestScheduler.BeginRequestSolveForTest(),
                     "a solve was queued for the invalidated stage");
                 Check("the unchanged old geometry still has no answer",
                     GhLink.AnswerRid(slot) == "" && !GhLink.ShouldAnswer(key),
@@ -619,10 +619,10 @@ namespace Stageloom.Tests.Console
                     "status=" + slot.Status + " rid=" + slot.Rid
                     + " answer=" + GhLink.AnswerRid(slot));
                 Check("the full resend queues a fresh solve",
-                    GhLink.BeginRequestSolveForTest() && slot.SolveRid == refusedRid
+                    RequestScheduler.BeginRequestSolveForTest() && slot.SolveRid == refusedRid
                     && GhLink.IsRequestDriven(key),
                     "solve rid=" + slot.SolveRid);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
             }
             catch (Exception ex)
             {
@@ -909,7 +909,7 @@ namespace Stageloom.Tests.Console
             try
             {
                 GhLink.Configure("127.0.0.1", server.Port, false);
-                GhLink.SetUnitsSnapshotForTest("Meters", 1.0);
+                Publication.SetUnitsSnapshotForTest("Meters", 1.0);
                 GhLink.Start();
                 server.Accept();
                 ReadUntil(server, "hello");
@@ -925,7 +925,7 @@ namespace Stageloom.Tests.Console
                 // A hello encode failure (a lone surrogate in the doc name) is
                 // thrown to the caller but leaves the previous unit marker
                 // and dirty generation pending, so the next publish retries.
-                GhLink.SetUnitsSnapshotForTest("Millimeters", 1000.0);
+                Publication.SetUnitsSnapshotForTest("Millimeters", 1000.0);
                 SetPublicationField("_lastDocName", "\ud800");
                 bool helloFailed = false;
                 try { GhLink.Publish(null); }
@@ -1320,7 +1320,7 @@ namespace Stageloom.Tests.Console
                 worker.Join();
                 Check("a socket-like thread is not the UI thread", !workerIsUi, "");
 
-                GhLink.SetUnitsSnapshotForTest("Millimeters", 1000.0);
+                Publication.SetUnitsSnapshotForTest("Millimeters", 1000.0);
                 GhLink.Publish(null);
                 Dictionary<string, object> hello = ReadUntil(server, "hello");
                 Check("hello publishes the cached unit name",
@@ -1330,7 +1330,7 @@ namespace Stageloom.Tests.Console
                     GhLink.DocumentScale() == 1000.0,
                     "scale=" + GhLink.DocumentScale());
 
-                GhLink.SetUnitsSnapshotForTest("Meters", 1.0);
+                Publication.SetUnitsSnapshotForTest("Meters", 1.0);
                 GhLink.Publish(null);
                 hello = ReadUntil(server, "hello");
                 Check("a unit change republishes hello",
@@ -1499,12 +1499,12 @@ namespace Stageloom.Tests.Console
             // The retry path queues the waiting (key, rid) pair; the next
             // scheduled delegate consumes it as the active request context.
             Check("a retried request is queued",
-                GhLink.BeginRequestSolveForTest(), "no request context started");
+                RequestScheduler.BeginRequestSolveForTest(), "no request context started");
             Check("the retried rid is pinned",
                 slot.SolveRid == "sha256:retry-test", "solve rid=" + slot.SolveRid);
             Check("the retried stage is request-driven",
                 GhLink.ShouldAnswer("retry-test"), "");
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
         }
 
         /// <summary>The scheduled delegate's pending-to-active handoff without
@@ -1540,9 +1540,9 @@ namespace Stageloom.Tests.Console
             GhLink.RequestStage("context-a", "sha256:context-a2");
             first.Rid = "sha256:context-a2";
 
-            Check("a request batch starts", GhLink.BeginRequestSolveForTest(), "");
+            Check("a request batch starts", RequestScheduler.BeginRequestSolveForTest(), "");
             Check("a second delegate finds no batch",
-                !GhLink.BeginRequestSolveForTest(), "");
+                !RequestScheduler.BeginRequestSolveForTest(), "");
             Check("the requested key is pinned", first.SolveRid == "sha256:context-a2",
                 "solve rid=" + first.SolveRid);
             Check("the other requested key is pinned", second.SolveRid == "sha256:context-b1",
@@ -1577,7 +1577,7 @@ namespace Stageloom.Tests.Console
 
             bystander.SolveInFlight = true;
             bystander.SolveStartedAt = DateTime.UtcNow;
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
             Check("finishing clears the first requested key",
                 string.IsNullOrEmpty(first.SolveRid) && !first.SolveInFlight, "");
             Check("finishing clears the second requested key",
@@ -1594,12 +1594,12 @@ namespace Stageloom.Tests.Console
             // The queued request is the next batch: there it is requested and
             // pins its own rid, so its answer is not mislabeled.
             Check("the queued request starts the next batch",
-                GhLink.BeginRequestSolveForTest(), "");
+                RequestScheduler.BeginRequestSolveForTest(), "");
             Check("the queued key answers in its own batch",
                 GhLink.ShouldAnswer("context-queued")
                 && GhLink.AnswerRid(queued) == "sha256:context-queued",
                 "rid=" + GhLink.AnswerRid(queued));
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
         }
 
         /// <summary>A solve batch reads one immutable input snapshot per key.
@@ -1646,7 +1646,7 @@ namespace Stageloom.Tests.Console
                     }), "slot not filled");
                 StageSlot slot = GhLink.FindSlot(key);
 
-                Check("snapshot batch A starts", GhLink.BeginRequestSolveForTest(), "");
+                Check("snapshot batch A starts", RequestScheduler.BeginRequestSolveForTest(), "");
                 Check("snapshot batch A pins its full input",
                     slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA
                     && SnapshotInputIs(slot, ridA, 1.0, "sha256:hash-a"),
@@ -1668,7 +1668,7 @@ namespace Stageloom.Tests.Console
                     && SnapshotInputIs(slot, ridA, 1.0, "sha256:hash-a"),
                     "input changed");
                 Check("mid-solve request B queues but starts no second solve",
-                    !GhLink.BeginRequestSolveForTest(), "a second batch started");
+                    !RequestScheduler.BeginRequestSolveForTest(), "a second batch started");
 
                 // Request C supersedes B for the next batch (latest wins). The
                 // active solve still reads A.
@@ -1683,24 +1683,24 @@ namespace Stageloom.Tests.Console
                     slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA
                     && SnapshotInputIs(slot, ridA, 1.0, "sha256:hash-a")
                     && GhLink.ShouldAnswer(key) && GhLink.IsRequestDriven(key)
-                    && !GhLink.BeginRequestSolveForTest(),
+                    && !RequestScheduler.BeginRequestSolveForTest(),
                     "batch A changed");
 
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 Check("finishing batch A releases its snapshot",
                     string.IsNullOrEmpty(slot.SolveRid)
                     && !GhLink.IsRequestDriven(key)
                     && SnapshotAcceptedIs(slot, ridC, 3.0, "sha256:hash-c"),
                     "rid=" + slot.SolveRid);
                 Check("the next batch starts only after A finishes",
-                    GhLink.BeginRequestSolveForTest(), "batch C did not start");
+                    RequestScheduler.BeginRequestSolveForTest(), "batch C did not start");
                 Check("next batch C pins C's full input, not B",
                     slot.SolveRid == ridC && GhLink.AnswerRid(slot) == ridC
                     && SnapshotInputIs(slot, ridC, 3.0, "sha256:hash-c"),
                     "rid=" + slot.SolveRid);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 Check("one solve per queued request",
-                    !GhLink.BeginRequestSolveForTest(), "an extra solve was queued");
+                    !RequestScheduler.BeginRequestSolveForTest(), "an extra solve was queued");
 
                 // A refused ref drops the active solve. A full resend before
                 // the old batch ends must not leak the new frame into it; the
@@ -1713,7 +1713,7 @@ namespace Stageloom.Tests.Console
                             && SnapshotParam(slot, 4.0);
                     }), "D not accepted");
                 Check("refusal setup starts batch D",
-                    GhLink.BeginRequestSolveForTest(), "");
+                    RequestScheduler.BeginRequestSolveForTest(), "");
                 SendSnapshotRef(server, key, ridE, "sha256:not-held", 9.0);
                 Dictionary<string, object> refusal = ReadUntil(server, "error");
                 Check("refused ref still answers unknown_ref",
@@ -1745,20 +1745,20 @@ namespace Stageloom.Tests.Console
                     && !GhLink.ShouldAnswer(key)
                     && GhLink.AnswerRid(slot) == ridF
                     && !GhLink.IsRequestDriven(key)
-                    && !GhLink.BeginRequestSolveForTest(),
+                    && !RequestScheduler.BeginRequestSolveForTest(),
                     "frame=" + (GhLink.HasFrame(cancelledFrame) ? "held" : "empty")
                     + " answer=" + GhLink.AnswerRid(slot));
 
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 Check("finishing cancelled batch clears its marker",
                     SnapshotAcceptedIs(slot, ridF, 5.0, "sha256:hash-f")
-                    && GhLink.BeginRequestSolveForTest(),
+                    && RequestScheduler.BeginRequestSolveForTest(),
                     "F batch did not start");
                 Check("recovered batch F pins F's full input",
                     slot.SolveRid == ridF && GhLink.AnswerRid(slot) == ridF
                     && SnapshotInputIs(slot, ridF, 5.0, "sha256:hash-f"),
                     "rid=" + slot.SolveRid);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
             }
             catch (Exception ex)
             {

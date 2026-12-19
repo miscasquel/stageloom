@@ -14,9 +14,6 @@ namespace Stageloom
         /// <summary>The name given to definitions Blender did not name.</summary>
         public const string DefinitionPrefix = DefinitionIdentity.Prefix;
 
-        /// <summary>The protocol's definition-part cap (4096).</summary>
-        internal const int MaxDefinitionParts = DefinitionTable.MaxParts;
-
         /// <summary>Definition rows and transforms, decoded (protocol §5.2).</summary>
         public static bool ReadRows(DecodedFrame frame, string prefix, double scale,
                                     out long[] refDef, out List<Transform> transforms,

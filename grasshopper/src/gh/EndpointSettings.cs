@@ -13,7 +13,7 @@ using Stageloom.Core;
 
 namespace Stageloom
 {
-    internal static class EndpointSettings
+    internal static partial class EndpointSettings
     {
         internal const string DefaultDatabaseName = "Stageloom";
         internal const string PortKey = "endpoint.port";
@@ -66,25 +66,6 @@ namespace Stageloom
             catch (Exception ex)
             {
                 error = "cannot save the Stageloom endpoint setting: " + ErrorText.FirstLine(ex);
-                return false;
-            }
-        }
-
-        /// <summary>Test/repair helper: forget the saved endpoint. The next
-        /// start then uses STAGELOOM_PORT or the default.</summary>
-        internal static bool ClearPort(out string error)
-        {
-            error = null;
-            try
-            {
-                var settings = new GH_SettingsServer(DatabaseName, true);
-                settings.DeleteValue(PortKey);
-                settings.WritePersistentSettings();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = "cannot clear the Stageloom endpoint setting: " + ErrorText.FirstLine(ex);
                 return false;
             }
         }

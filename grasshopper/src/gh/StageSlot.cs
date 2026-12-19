@@ -375,11 +375,6 @@ namespace Stageloom
             return true;
         }
 
-        internal static bool IsSolveStatusCurrent(StageSlot slot, SolveInput input)
-        {
-            lock (LinkSync.State) { return IsSolveStatusCurrentLocked(slot, input); }
-        }
-
         internal static bool SetOutStatusIfCurrent(StageSlot slot, SolveInput input,
             string status, string message)
         {

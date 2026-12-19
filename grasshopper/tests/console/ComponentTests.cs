@@ -336,7 +336,7 @@ namespace Stageloom.Tests.Console
                 && slot.Params != null && slot.Params.ContainsKey("p"),
                 "rid=" + slot.Rid);
             Check("refused-ref setup starts a request solve",
-                GhLink.BeginRequestSolveForTest(), "no request context started");
+                RequestScheduler.BeginRequestSolveForTest(), "no request context started");
             Check("refused-ref setup pins the full rid",
                 slot.SolveRid == fullRid, "solve rid=" + slot.SolveRid);
 
@@ -424,10 +424,10 @@ namespace Stageloom.Tests.Console
             Check("stage out emits no response frame",
                 NoFrameOfType(server, "response", 400), "a response frame arrived");
 
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
             GhLink.RequestStage(key, refusedRid);
             Check("an invalidated stage cannot queue a forced solve",
-                !GhLink.BeginRequestSolveForTest(), "a solve was queued");
+                !RequestScheduler.BeginRequestSolveForTest(), "a solve was queued");
             Check("the invalidated stage stays quiet after the forced attempt",
                 !GhLink.ShouldAnswer(key) && GhLink.AnswerRid(slot) == ""
                 && NoFrameOfType(server, "response", 400), "");
@@ -459,7 +459,7 @@ namespace Stageloom.Tests.Console
                 + " answer=" + GhLink.AnswerRid(slot));
 
             Check("the full resend starts a request solve",
-                GhLink.BeginRequestSolveForTest(), "no request context started");
+                RequestScheduler.BeginRequestSolveForTest(), "no request context started");
             FakeDa recoveredIn = StageInData(stageIn, key);
             stageIn.Run(recoveredIn);
             List<IGH_Goo> recoveredGeometry =
@@ -483,7 +483,7 @@ namespace Stageloom.Tests.Console
                 "sent=" + OutputValue(recoveredOut, "Sent")
                 + " answer=" + Json.WriteCanonical(answer));
             Quiet(slot);
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
         }
 
         private static void RunStageOutNoRequest(FakeServer server, StageOutHarness component)
@@ -552,7 +552,7 @@ namespace Stageloom.Tests.Console
             // that this solve happens to recompute.
             GhLink.RequestStage(requested, requestedRid);
             Check("a dependent answer test starts a request context",
-                GhLink.BeginRequestSolveForTest(), "");
+                RequestScheduler.BeginRequestSolveForTest(), "");
             Check("the requested key answers", GhLink.ShouldAnswer(requested), "");
             Check("a dependent stage with no queued request may answer",
                 GhLink.ShouldAnswer(dependent), "");
@@ -602,12 +602,12 @@ namespace Stageloom.Tests.Console
 
             // The queued request is the next batch, where it is requested and
             // may answer normally.
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
             Check("the queued request starts the next batch",
-                GhLink.BeginRequestSolveForTest(), "");
+                RequestScheduler.BeginRequestSolveForTest(), "");
             Check("the queued key answers in its own batch",
                 GhLink.ShouldAnswer(queued), "");
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
         }
 
         /// <summary>A slow solve with several components all read the pinned
@@ -647,7 +647,7 @@ namespace Stageloom.Tests.Console
                     && SnapshotParam(slot, paramId, 1.0),
                     "rid=" + slot.Rid + " params=" + Json.WriteCanonical(slot.Params));
                 Check("snapshot component batch A starts",
-                    GhLink.BeginRequestSolveForTest(), "no request context started");
+                    RequestScheduler.BeginRequestSolveForTest(), "no request context started");
                 Check("snapshot component batch A pins A",
                     slot.SolveRid == ridA && GhLink.AnswerRid(slot) == ridA,
                     "solve rid=" + slot.SolveRid);
@@ -674,7 +674,7 @@ namespace Stageloom.Tests.Console
                     WaitSnapshotAccepted(key, ridB, paramId, 2.0),
                     "accepted state did not move");
                 Check("mid-solve request B queues only the next solve",
-                    !GhLink.BeginRequestSolveForTest(), "a second solve started");
+                    !RequestScheduler.BeginRequestSolveForTest(), "a second solve started");
 
                 // Components that run later in batch A still read A only.
                 FakeDa lateIn = StageInData(stageIn, key);
@@ -710,13 +710,13 @@ namespace Stageloom.Tests.Console
                     "status=" + slot.Status + " in=" + slot.InStatus
                     + " out=" + slot.OutStatus);
                 Check("still no second solve before A finishes",
-                    !GhLink.BeginRequestSolveForTest(), "");
+                    !RequestScheduler.BeginRequestSolveForTest(), "");
 
                 // SolutionEnd releases A and starts B's batch exactly once.
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 Check("finishing A makes room for B",
                     string.IsNullOrEmpty(slot.SolveRid)
-                    && GhLink.BeginRequestSolveForTest(),
+                    && RequestScheduler.BeginRequestSolveForTest(),
                     "B batch did not start");
                 Check("next batch pins B",
                     slot.SolveRid == ridB && GhLink.AnswerRid(slot) == ridB,
@@ -754,9 +754,9 @@ namespace Stageloom.Tests.Console
                     "status=" + slot.Status + " in=" + slot.InStatus
                     + " out=" + slot.OutStatus);
 
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 Check("each request produced one solve",
-                    !GhLink.BeginRequestSolveForTest(),
+                    !RequestScheduler.BeginRequestSolveForTest(),
                     "an extra solve was queued");
                 Quiet(slot);
             }
@@ -767,8 +767,8 @@ namespace Stageloom.Tests.Console
             }
             finally
             {
-                GhLink.EndRequestSolveForTest();
-                while (GhLink.BeginRequestSolveForTest()) GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
+                while (RequestScheduler.BeginRequestSolveForTest()) RequestScheduler.EndRequestSolveForTest();
                 GhLink.Unregister(param);
             }
         }
@@ -897,7 +897,7 @@ namespace Stageloom.Tests.Console
             Quiet(slot);
             GhLink.RequestStage(key, errorRid);
             Check("the error token test starts a request context",
-                GhLink.BeginRequestSolveForTest(), "");
+                RequestScheduler.BeginRequestSolveForTest(), "");
             var errorDa = StageOutData(component, key);
             errorDa.Inputs["Geometry"] = new List<IGH_Goo> { new ThrowingGoo() };
             component.Run(errorDa);
@@ -908,7 +908,7 @@ namespace Stageloom.Tests.Console
             Check("an error response carries no topology token",
                 Json.Get(errorResponse, "geom") == null,
                 "geom=" + Json.WriteCanonical(Json.Get(errorResponse, "geom")));
-            GhLink.EndRequestSolveForTest();
+            RequestScheduler.EndRequestSolveForTest();
         }
 
         private static List<Section> TopologySections(uint[] indices)
@@ -1077,7 +1077,7 @@ namespace Stageloom.Tests.Console
             {
                 // Consume any pending request these cases queued so the next
                 // case does not inherit their document id.
-                if (GhLink.BeginRequestSolveForTest()) GhLink.EndRequestSolveForTest();
+                if (RequestScheduler.BeginRequestSolveForTest()) RequestScheduler.EndRequestSolveForTest();
                 GhLink.Unregister(inOnly);
                 GhLink.Unregister(outDisabled);
                 GhLink.Unregister(inForDisabled);
@@ -1115,8 +1115,8 @@ namespace Stageloom.Tests.Console
                 StageSlot slot = WaitSlot(key, "sha256:removed-1");
                 Check("the claimed key holds a request",
                     slot.Rid == "sha256:removed-1", "rid=" + slot.Rid);
-                GhLink.BeginRequestSolveForTest();
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.BeginRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
 
                 // Clear the key exactly as SolveInstance does when the Key
                 // input is emptied.
@@ -1144,8 +1144,8 @@ namespace Stageloom.Tests.Console
                 Check("re-claiming a removed key accepts requests",
                     restored.Rid == "sha256:removed-3", "rid=" + restored.Rid);
                 Quiet(restored);
-                GhLink.BeginRequestSolveForTest();
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.BeginRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
             }
             catch (Exception ex)
             {
@@ -1810,10 +1810,10 @@ namespace Stageloom.Tests.Console
                 ReadUntil(server, "hello");
 
                 // Two documents with different keys publish and solve apart.
-                GhLink.RegisterInDocumentForTest(inA, docA);
-                GhLink.RegisterInDocumentForTest(outA, docA);
-                GhLink.RegisterInDocumentForTest(inB, docB);
-                GhLink.RegisterInDocumentForTest(outB, docB);
+                StageRegistry.RegisterInDocumentForTest(inA, docA);
+                StageRegistry.RegisterInDocumentForTest(outA, docA);
+                StageRegistry.RegisterInDocumentForTest(inB, docB);
+                StageRegistry.RegisterInDocumentForTest(outB, docB);
                 Check("each document has its own registration",
                     GhLink.DocumentCount == 2, "documents=" + GhLink.DocumentCount);
                 GhLink.PublishStageIn(inA, "doc-a", true);
@@ -1835,18 +1835,18 @@ namespace Stageloom.Tests.Console
                     GhLink.FindSlot(docB, "doc-a") == null, "slot exists");
                 Guid requested;
                 Check("the request solve names the owning document",
-                    GhLink.BeginRequestSolveForTest(out requested) && requested == docA,
+                    RequestScheduler.BeginRequestSolveForTest(out requested) && requested == docA,
                     "document=" + requested);
                 Check("only the requested document's key is request-driven",
                     GhLink.IsRequestDriven("doc-a") && !GhLink.IsRequestDriven("doc-b"), "");
                 Quiet(slotA);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
 
                 // The same key in two documents is a strict conflict.
-                GhLink.RegisterInDocumentForTest(outC, docC);
-                GhLink.RegisterInDocumentForTest(paramC, docC);
-                GhLink.RegisterInDocumentForTest(outD, docD);
-                GhLink.RegisterInDocumentForTest(paramD, docD);
+                StageRegistry.RegisterInDocumentForTest(outC, docC);
+                StageRegistry.RegisterInDocumentForTest(paramC, docC);
+                StageRegistry.RegisterInDocumentForTest(outD, docD);
+                StageRegistry.RegisterInDocumentForTest(paramD, docD);
                 GhLink.PublishStageOut(outC, "doc-dup", true);
                 GhLink.PublishParam(paramC, "doc-dup", ParamDeclaration("c"));
                 GhLink.Publish(null);
@@ -1927,7 +1927,7 @@ namespace Stageloom.Tests.Console
                 FakeDa survivorDa = StageOutData(outC, "doc-dup");
                 survivorDa.Inputs["Geometry"] = new List<IGH_Goo> { new GH_Point(new Point3d(0, 0, 0)) };
                 Check("the survivor starts a request batch",
-                    GhLink.BeginRequestSolveForTest(), "");
+                    RequestScheduler.BeginRequestSolveForTest(), "");
                 outC.Run(survivorDa);
                 Dictionary<string, object> answer = ReadUntil(server, "response");
                 Check("the survivor's answer carries the request",
@@ -1935,14 +1935,14 @@ namespace Stageloom.Tests.Console
                     && Json.GetString(answer, "rid") == "sha256:doc-dup-2",
                     "response=" + Json.WriteCanonical(answer));
                 Quiet(survivor);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
 
                 // If the earlier owner leaves, the later claimant becomes the
                 // owner with a fresh slot: it must not inherit the departed
                 // document's held frame.
                 var docG = new Guid("77777777-7777-4777-8777-777777777777");
                 var docH = new Guid("88888888-8888-4888-8888-888888888888");
-                GhLink.RegisterInDocumentForTest(outG, docG);
+                StageRegistry.RegisterInDocumentForTest(outG, docG);
                 GhLink.PublishStageOut(outG, "doc-owner-drop", true);
                 GhLink.Publish(null);
                 ReadHello(server, "doc-owner-drop", true);
@@ -1952,7 +1952,7 @@ namespace Stageloom.Tests.Console
                     oldOwner != null && oldOwner.Frame.GeometryHash == "sha256:hash-sha256:owner-g",
                     oldOwner == null ? "no slot" : oldOwner.Frame.GeometryHash);
 
-                GhLink.RegisterInDocumentForTest(outH, docH);
+                StageRegistry.RegisterInDocumentForTest(outH, docH);
                 GhLink.PublishStageOut(outH, "doc-owner-drop", true);
                 Check("the later claimant creates a conflict",
                     GhLink.IsStageConflicted("doc-owner-drop"), GhLink.StageConflict("doc-owner-drop"));
@@ -1971,17 +1971,17 @@ namespace Stageloom.Tests.Console
                     newOwner == null ? "no slot" : newOwner.Frame.GeometryHash);
                 Guid newOwnerDocument;
                 Check("the surviving owner's request is routed to it",
-                    GhLink.BeginRequestSolveForTest(out newOwnerDocument)
+                    RequestScheduler.BeginRequestSolveForTest(out newOwnerDocument)
                     && newOwnerDocument == docH, "document=" + newOwnerDocument);
                 Quiet(newOwner);
-                GhLink.EndRequestSolveForTest();
+                RequestScheduler.EndRequestSolveForTest();
                 GhLink.Unregister(outH);
 
                 // Duplicate roles within one document stay a strict conflict:
                 // hello/schema must not keep the last writer's values.
-                GhLink.RegisterInDocumentForTest(outE1, docE);
-                GhLink.RegisterInDocumentForTest(outE2, docE);
-                GhLink.RegisterInDocumentForTest(paramE, docE);
+                StageRegistry.RegisterInDocumentForTest(outE1, docE);
+                StageRegistry.RegisterInDocumentForTest(outE2, docE);
+                StageRegistry.RegisterInDocumentForTest(paramE, docE);
                 GhLink.PublishStageOut(outE1, "doc-local-dup", true);
                 GhLink.PublishParam(paramE, "doc-local-dup", ParamDeclaration("e"));
                 GhLink.Publish(null);
@@ -2015,7 +2015,7 @@ namespace Stageloom.Tests.Console
 
                 // Removal removes the document's ownership; re-adding a
                 // component recomputes it from the live claims.
-                GhLink.RegisterInDocumentForTest(outF, docF);
+                StageRegistry.RegisterInDocumentForTest(outF, docF);
                 GhLink.PublishStageOut(outF, "doc-readd", true);
                 GhLink.Publish(null);
                 hello = ReadHello(server, "doc-readd", true);
@@ -2027,7 +2027,7 @@ namespace Stageloom.Tests.Console
                     hello != null && FindStage(hello, "doc-readd") == null,
                     hello == null ? "no hello" : Json.WriteCanonical(Json.Get(hello, "stages")));
 
-                GhLink.RegisterInDocumentForTest(outF2, docF);
+                StageRegistry.RegisterInDocumentForTest(outF2, docF);
                 GhLink.PublishStageOut(outF2, "doc-readd", true);
                 GhLink.Publish(null);
                 hello = ReadHello(server, "doc-readd", true);

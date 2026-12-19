@@ -72,12 +72,6 @@ namespace Stageloom
             LinkConnection.Start();
         }
 
-        internal static void RegisterInDocumentForTest(GH_Component component, Guid documentId)
-        {
-            StageRegistry.RegisterInDocumentForTest(component, documentId);
-            LinkConnection.Start();
-        }
-
         public static void Unregister(GH_Component component)
         {
             bool last = StageRegistry.Unregister(component);
@@ -194,25 +188,9 @@ namespace Stageloom
         {
             RequestScheduler.RequestStage(key, rid);
         }
-        internal static bool BeginRequestSolveForTest()
-        {
-            return RequestScheduler.BeginRequestSolveForTest();
-        }
-        internal static bool BeginRequestSolveForTest(out Guid documentId)
-        {
-            return RequestScheduler.BeginRequestSolveForTest(out documentId);
-        }
-        internal static void EndRequestSolveForTest()
-        {
-            RequestScheduler.EndRequestSolveForTest();
-        }
         internal static void RetryStaleSolves() { RequestScheduler.RetryStaleSolves(); }
         public static void Enqueue(byte[] frame) { LinkOutbox.Enqueue(frame); }
         public static void Publish(GH_Document doc) { Publication.Publish(doc); }
-        internal static void SetUnitsSnapshotForTest(string units, double scale)
-        {
-            Publication.SetUnitsSnapshotForTest(units, scale);
-        }
         public static double DocumentScale() { return Publication.DocumentScale(); }
         public static double DocumentScale(GH_Document document)
         {

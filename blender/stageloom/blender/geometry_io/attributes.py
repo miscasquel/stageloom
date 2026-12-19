@@ -320,20 +320,16 @@ def attributes_match(owner, entries):
             continue
         if type_name == "STRING":
             if offsets is None:
-                raw_len = (
-                    len(values)
-                    if isinstance(values, (bytes, bytearray, memoryview))
-                    else _value_count(values)
-                )
+                raw_len = validation.element_count(values)
                 if raw_len:
                     continue
                 count = 0
             else:
-                count = _value_count(offsets)
+                count = validation.element_count(offsets)
             if count != target:
                 continue
         else:
-            if _value_count(values) // spec[1] != target:
+            if validation.element_count(values) // spec[1] != target:
                 continue
         expected[name] = (domain, type_name, target)
 
@@ -358,24 +354,6 @@ def attributes_match(owner, entries):
         ):
             return False
     return True
-
-
-def _value_count(values):
-    """Element count of a flat or shaped section sequence, without copying."""
-    size = getattr(values, "size", None)
-    if size is not None:
-        return int(size)
-    shape = getattr(values, "shape", None)
-    if shape is not None:
-        total = 1
-        for dim in shape:
-            total *= int(dim)
-        return total
-    if isinstance(values, (bytes, bytearray, memoryview)):
-        return len(values)
-    if values and isinstance(values[0], (list, tuple)):
-        return int(np.asarray(values).size)
-    return len(values)
 
 
 def write_attributes(owner, entries, prune=False):

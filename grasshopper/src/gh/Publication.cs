@@ -13,7 +13,7 @@ using Stageloom.Core;
 
 namespace Stageloom
 {
-    internal static class Publication
+    internal static partial class Publication
     {
         // Hello is published once per connection and republished when the stage
         // set, an effective role capability (an enabled Stage In/Out) or the
@@ -334,17 +334,6 @@ namespace Stageloom
                 _cachedUnits = units;
                 _cachedUnitScale = scale;
                 if (!string.IsNullOrEmpty(name)) _lastDocName = name;
-            }
-        }
-
-        internal static void SetUnitsSnapshotForTest(string units, double scale)
-        {
-            lock (LinkSync.State)
-            {
-                string next = string.IsNullOrEmpty(units) ? "Meters" : units;
-                if (_cachedUnits != next || _cachedUnitScale != scale) MarkDirtyLocked();
-                _cachedUnits = next;
-                _cachedUnitScale = scale;
             }
         }
 

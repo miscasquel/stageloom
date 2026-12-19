@@ -17,7 +17,7 @@ using Stageloom.Core;
 
 namespace Stageloom
 {
-    public class ParamComponent : StageloomComponentBase, IGH_VariableParameterComponent
+    public partial class ParamComponent : StageloomComponentBase, IGH_VariableParameterComponent
     {
         private const int FirstOptional = 3;
         private const int InputCount = 9;
@@ -192,12 +192,6 @@ namespace Stageloom
         internal void ApplyInitialVisibility()
         {
             if (!_loaded) ApplyVisibility(true, false);
-        }
-
-        /// <summary>Test hook: a real document load sets this in Read.</summary>
-        internal void MarkLoaded()
-        {
-            _loaded = true;
         }
 
         protected override void AppendAdditionalComponentMenuItems(ToolStripDropDown menu)

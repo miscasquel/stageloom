@@ -11,7 +11,7 @@ using Stageloom.Core;
 
 namespace Stageloom
 {
-    internal static class StageRegistry
+    internal static partial class StageRegistry
     {
         private static readonly Dictionary<Guid, Dictionary<string, StageSlot>> Slots =
             new Dictionary<Guid, Dictionary<string, StageSlot>>();
@@ -136,12 +136,6 @@ namespace Stageloom
                     : path;
             }
             RegisterCore(component, id, name, document);
-        }
-
-        internal static void RegisterInDocumentForTest(GH_Component component, Guid documentId)
-        {
-            CaptureUiThread();
-            RegisterCore(component, documentId, "document " + ShortId(documentId), null);
         }
 
         internal static bool IsRegistered(GH_Component component)
