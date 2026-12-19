@@ -14,7 +14,7 @@ import unittest
 
 import bpy
 
-from harness import isolate_data_root
+from harness import add_triangle, isolate_data_root
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import lifecycle as engine_lifecycle
 from stageloom.blender.engine import triggers as engine_triggers
@@ -33,11 +33,6 @@ def _stage_datablocks(prefix):
         for datablock in list(bpy.data.objects) + list(bpy.data.collections)
         if datablock.name == prefix or datablock.name.startswith(prefix + ".")
     }
-
-
-def _add_triangle(mesh):
-    mesh.from_pydata([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)])
-    mesh.update()
 
 
 class LifecycleTests(unittest.TestCase):
@@ -84,7 +79,7 @@ class LifecycleTests(unittest.TestCase):
         """One two-part definition and both row-cloud families, populated."""
         _collection, parts = self.helpers.ensure_definition_parts(obj, key, 0, 2)
         for part in parts:
-            _add_triangle(part["mesh"].data)
+            add_triangle(part["mesh"].data)
         instance = self.helpers.ensure_instance_cloud(obj, key, 0)
         instance.data.resize(1)
         nested = self.helpers.ensure_nested_cloud(obj, key, 0)
@@ -96,7 +91,7 @@ class LifecycleTests(unittest.TestCase):
         helpers = self.helpers
         nodes = self.nodes
         helper = helpers.helper_for(obj, stage.key, "mesh")
-        _add_triangle(helper.data)
+        add_triangle(helper.data)
         definition, instance, nested = self._add_definition_and_clouds(obj, stage.key)
         group = nodes.ensure_group(obj, stage.key)
         before_name = helper.name
@@ -133,7 +128,7 @@ class LifecycleTests(unittest.TestCase):
         record = self.stack_mod.stack_of(obj)
         stack_id = record.stack_id
         prefix = _stage_prefix(obj, stage.key)
-        _add_triangle(self.helpers.helper_for(obj, stage.key, "mesh").data)
+        add_triangle(self.helpers.helper_for(obj, stage.key, "mesh").data)
         parts, _instance, _nested = self._add_definition_and_clouds(obj, stage.key)
         part_data = [part["mesh"].data.name for part in parts]
         group_name = self.nodes.group_name(stage.key)
@@ -158,7 +153,7 @@ class LifecycleTests(unittest.TestCase):
         obj, stage = self._make_stack("Legacy Root")
         helpers = self.helpers
         helper = helpers.helper_for(obj, stage.key, "mesh")
-        _add_triangle(helper.data)
+        add_triangle(helper.data)
         parts, instance, nested = self._add_definition_and_clouds(obj, stage.key)
         mesh_data = helper.data.as_pointer()
         part_data = [part["mesh"].data.as_pointer() for part in parts]
@@ -201,7 +196,7 @@ class LifecycleTests(unittest.TestCase):
     def test_04_undo_and_redo_keep_one_identity(self):
         obj, stage = self._make_stack("Undo Root")
         helper = self.helpers.helper_for(obj, stage.key, "mesh")
-        _add_triangle(helper.data)
+        add_triangle(helper.data)
         group = self.nodes.ensure_group(obj, stage.key)
         before = _stage_datablocks(_stage_prefix(obj, stage.key))
 
@@ -217,7 +212,7 @@ class LifecycleTests(unittest.TestCase):
     def test_05_a_live_stack_with_a_missing_stage_record_is_not_swept(self):
         obj, stage = self._make_stack("Live Root")
         helper = self.helpers.helper_for(obj, stage.key, "mesh")
-        _add_triangle(helper.data)
+        add_triangle(helper.data)
         record = self.stack_mod.stack_of(obj)
         prefix = _stage_prefix(obj, stage.key)
         before = _stage_datablocks(prefix)
@@ -233,7 +228,7 @@ class LifecycleTests(unittest.TestCase):
     def test_06_remove_helper_removes_every_part_and_cloud(self):
         obj, stage = self._make_stack("Remove Root")
         prefix = _stage_prefix(obj, stage.key)
-        _add_triangle(self.helpers.helper_for(obj, stage.key, "mesh").data)
+        add_triangle(self.helpers.helper_for(obj, stage.key, "mesh").data)
         parts, _instance, _nested = self._add_definition_and_clouds(obj, stage.key)
         part_names = {part["mesh"].name for part in parts}
 
@@ -336,10 +331,10 @@ class LegacyFileMigrationTests(unittest.TestCase):
         stage = obj.gh_stack.stages[0]
         cls.key = stage.key
         helper = helpers.helper_for(obj, stage.key, "mesh")
-        _add_triangle(helper.data)
+        add_triangle(helper.data)
         _collection, parts = helpers.ensure_definition_parts(obj, stage.key, 0, 2)
         for part in parts:
-            _add_triangle(part["mesh"].data)
+            add_triangle(part["mesh"].data)
         instance = helpers.ensure_instance_cloud(obj, stage.key, 0)
         instance.data.resize(1)
 

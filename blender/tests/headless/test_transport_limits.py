@@ -10,7 +10,6 @@ import asyncio
 import queue
 import struct
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -18,25 +17,9 @@ import bpy
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
-from harness import free_port, isolate_data_root
+from harness import free_port, isolate_data_root, wait_for, wait_server
 from stageloom.blender import bridge, server
 from stageloom.core import codec
-
-
-def wait_for(predicate, seconds=8.0, interval=0.01):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        if predicate():
-            return True
-        time.sleep(interval)
-    return bool(predicate())
-
-
-def wait_server(port, seconds=5.0):
-    if not wait_for(
-        lambda: server.SERVER.running and server.SERVER.port == port, seconds
-    ):
-        raise AssertionError("the server never bound its test port")
 
 
 def close_code(exc):

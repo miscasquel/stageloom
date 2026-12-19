@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 import websockets
 
-from harness import free_port, isolate_data_root, pump
+from harness import free_port, isolate_data_root, new_stage, pump, wait_for, wait_server
 from stageloom.blender import bridge, server
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import messages as engine_messages
@@ -22,15 +22,6 @@ NP_DTYPES = {
     "u32": np.uint32,
     "u8": np.uint8,
 }
-
-
-def wait_for(predicate, seconds=8.0, interval=0.01):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        if predicate():
-            return True
-        time.sleep(interval)
-    return bool(predicate())
 
 
 class RawClient(object):
@@ -199,23 +190,6 @@ def decoded_triangle(scale=1.0):
         name: np.asarray(values)
         for name, _dtype, values in triangle_sections(scale)
     }
-
-
-def wait_server(port, seconds=5.0):
-    if not wait_for(
-        lambda: server.SERVER.running and server.SERVER.port == port, seconds
-    ):
-        raise AssertionError("the server never bound its test port")
-
-
-def new_stage(label):
-    bpy.ops.mesh.primitive_cube_add(size=2.0)
-    obj = bpy.context.object
-    obj.name = label
-    bpy.context.view_layer.objects.active = obj
-    obj.select_set(True)
-    bpy.ops.stageloom.add_stage(label=label)
-    return obj, obj.gh_stack.stages[-1]
 
 
 class DistinctStageRoutingTests(unittest.TestCase):

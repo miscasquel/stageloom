@@ -7,7 +7,7 @@ import unittest
 
 import bpy
 
-from harness import isolate_data_root
+from harness import add_triangle, isolate_data_root
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import apply as engine_apply
 from stageloom.blender.engine import lifecycle as engine_lifecycle
@@ -79,13 +79,6 @@ def duplicate_object(obj, name):
     bpy.context.scene.collection.objects.link(copy)
     copy.name = name
     return copy
-
-
-def _add_triangle(mesh):
-    mesh.from_pydata(
-        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)]
-    )
-    mesh.update()
 
 
 def _group_objects(group):
@@ -541,11 +534,11 @@ class StrictConflictTests(unittest.TestCase):
 
     def test_05_removing_one_claimants_modifier_keeps_the_shared_namespace(self):
         mesh_helper = self.helpers.helper_for(self.chair, self.key, "mesh")
-        _add_triangle(mesh_helper.data)
+        add_triangle(mesh_helper.data)
         _collection, parts = self.helpers.ensure_definition_parts(
             self.chair, self.key, 0, 1
         )
-        _add_triangle(parts[0]["mesh"].data)
+        add_triangle(parts[0]["mesh"].data)
         instance = self.helpers.ensure_instance_cloud(self.chair, self.key, 0)
         instance.data.resize(1)
         nested = self.helpers.ensure_nested_cloud(self.chair, self.key, 0)
@@ -604,7 +597,7 @@ class LoadedDuplicateResolutionTests(unittest.TestCase):
     def _populate(self, obj, key):
         h = self.helpers
         base = h.ensure_helpers(obj, key)
-        _add_triangle(base["mesh"].data)
+        add_triangle(base["mesh"].data)
         spline = base["curves"].data.splines.new("POLY")
         spline.points.add(1)
         base["points"].data.resize(2)
@@ -612,7 +605,7 @@ class LoadedDuplicateResolutionTests(unittest.TestCase):
         _coll0, parts0 = h.ensure_definition_parts(obj, key, 0, 2)
         _coll1, parts1 = h.ensure_definition_parts(obj, key, 1, 1)
         for part in parts0 + parts1:
-            _add_triangle(part["mesh"].data)
+            add_triangle(part["mesh"].data)
         instance = h.ensure_instance_cloud(obj, key, 0)
         instance.data.resize(2)
         nested = h.ensure_nested_cloud(obj, key, 0)
@@ -783,12 +776,12 @@ class SameObjectConflictTests(unittest.TestCase):
 
     def test_03_same_object_resolution_keeps_the_survivors_plumbing_and_params(self):
         mesh_helper = self.helpers.helper_for(self.obj, self.key, "mesh")
-        _add_triangle(mesh_helper.data)
+        add_triangle(mesh_helper.data)
         _collection, parts = self.helpers.ensure_definition_parts(
             self.obj, self.key, 0, 2
         )
         for part in parts:
-            _add_triangle(part["mesh"].data)
+            add_triangle(part["mesh"].data)
         instance = self.helpers.ensure_instance_cloud(self.obj, self.key, 0)
         instance.data.resize(1)
         nested = self.helpers.ensure_nested_cloud(self.obj, self.key, 0)
@@ -826,11 +819,11 @@ class SameObjectConflictTests(unittest.TestCase):
 
     def test_04_removing_one_same_object_claimant_keeps_the_shared_namespace(self):
         mesh_helper = self.helpers.helper_for(self.obj, self.key, "mesh")
-        _add_triangle(mesh_helper.data)
+        add_triangle(mesh_helper.data)
         _collection, parts = self.helpers.ensure_definition_parts(
             self.obj, self.key, 0, 1
         )
-        _add_triangle(parts[0]["mesh"].data)
+        add_triangle(parts[0]["mesh"].data)
         instance = self.helpers.ensure_instance_cloud(self.obj, self.key, 0)
         instance.data.resize(1)
         group = self.nodes.ensure_group(self.obj, self.key)

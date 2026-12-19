@@ -15,15 +15,7 @@ import numpy as np
 
 from stageloom.blender import geometry_io  # noqa: E402
 from stageloom.blender.geometry_io import instances as geometry_instances  # noqa: E402
-
-
-def quad_mesh(name="edge-quad"):
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(
-        [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)]
-    )
-    mesh.update()
-    return mesh
+from harness import quad_mesh
 
 
 def mesh_snapshot(mesh):

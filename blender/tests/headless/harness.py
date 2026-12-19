@@ -115,6 +115,51 @@ class ManualSession:
         return False
 
 
+def wait_for(predicate, seconds=8.0, interval=0.01):
+    """Poll ``predicate`` until it is true or ``seconds`` elapse."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return bool(predicate())
+
+
+def wait_server(port, seconds=5.0):
+    """Wait until the test server is listening on ``port``."""
+    from stageloom.blender import server
+
+    if not wait_for(
+        lambda: server.SERVER.running and server.SERVER.port == port, seconds
+    ):
+        raise AssertionError("the server never bound its test port")
+
+
+def new_stage(label):
+    """Create a cube with one Stageloom stage and return ``(object, stage)``."""
+    bpy.ops.mesh.primitive_cube_add(size=2.0)
+    obj = bpy.context.object
+    obj.name = label
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.stageloom.add_stage(label=label)
+    return obj, obj.gh_stack.stages[-1]
+
+
+def quad_mesh(name="test-quad"):
+    """The unit quad used by geometry and attribute tests."""
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    mesh.update()
+    return mesh
+
+
+def add_triangle(mesh):
+    """Populate ``mesh`` with one unit triangle."""
+    mesh.from_pydata([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)])
+    mesh.update()
+
+
 def pump(seconds=8.0, until=None, step=0.01):
     """Drive the engine timer directly: bpy.app.timers is inert under -b.
 

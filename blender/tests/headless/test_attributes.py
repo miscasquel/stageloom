@@ -12,16 +12,9 @@ import numpy as np
 from stageloom.blender import geometry_io  # noqa: E402
 from stageloom.blender.geometry_io import attributes as geometry_attributes  # noqa: E402
 from stageloom.core import attributes as attr_mod  # noqa: E402
-from harness import free_port, isolate_data_root, pump, start_fake, stop_fake
+from harness import free_port, isolate_data_root, pump, quad_mesh, start_fake, stop_fake
 from stageloom.blender.engine import apply as engine_apply
 from stageloom.blender.engine import request as engine_request
-
-
-def quad_mesh(name="attr-quad"):
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
-    mesh.update()
-    return mesh
 
 
 class AttributeIOTests(unittest.TestCase):

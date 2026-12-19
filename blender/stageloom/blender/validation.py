@@ -516,79 +516,6 @@ def _mesh_group_fast_ok(scope, key, group, np):
     return True
 
 
-def _curves_group_fast_ok(scope, key, np):
-    """Whether a crv.* group is definitely valid (same rules as pure)."""
-    prefix = "crv."
-    if not any(_take(scope, key, prefix + name) is not None
-               for name in _CRV_KEYS):
-        return True
-    points_info = _take(scope, key, prefix + "points")
-    counts_info = _take(scope, key, prefix + "counts")
-    if points_info is None or counts_info is None:
-        return False
-    points = _fast_section(points_info, "f32",
-                           _full_name(key, prefix + "points"), np)
-    counts = _fast_section(counts_info, "u32",
-                           _full_name(key, prefix + "counts"), np)
-    if points is None or counts is None:
-        return False
-    if points.size % 4 != 0:
-        return False
-    point_count = int(points.size) // 4
-    n_curves = int(counts.size)
-    arrays = {}
-    for name in ("types", "orders", "knots_mode", "cyclic"):
-        info = _take(scope, key, prefix + name)
-        full = _full_name(key, prefix + name)
-        if info is None:
-            if n_curves == 0:
-                arrays[name] = None
-                continue
-            return False
-        values = _fast_section(info, "u8", full, np)
-        if values is None or int(values.size) != n_curves:
-            return False
-        arrays[name] = values
-    if n_curves:
-        if bool((counts < 2).any()) or bool((counts > _INT_MAX).any()):
-            return False
-        try:
-            total = int(counts.sum(dtype=np.uint64))
-        except Exception:
-            return False
-    else:
-        total = 0
-    if total != point_count:
-        return False
-    if n_curves:
-        types = arrays["types"]
-        orders = arrays["orders"]
-        modes = arrays["knots_mode"]
-        cyclic = arrays["cyclic"]
-        if bool((types > 2).any()) or bool((modes > 2).any()):
-            return False
-        if bool((cyclic > 1).any()):
-            return False
-        bezier = (types == 1) | ((types == 2) & (modes == 2))
-        if bool(bezier.any()):
-            bezier_counts = counts[bezier]
-            if bool(((bezier_counts < 4)
-                     | (((bezier_counts - 1) % 3) != 0)).any()):
-                return False
-        nurbs = (types == 2) & ~bezier
-        if bool(nurbs.any()):
-            order = orders[nurbs]
-            control_points = counts[nurbs]
-            if bool(((order < 2) | (order > 6)
-                     | (order > control_points)).any()):
-                return False
-    if point_count:
-        weights = points.reshape(point_count, 4)[:, 3]
-        if not bool(np.all(np.isfinite(weights) & (weights > 0))):
-            return False
-    return True
-
-
 # ------------------------------------------------------------- frame tables
 
 def _normalize_sections(sections, section_table=None):
@@ -1032,10 +959,11 @@ def validate_sections(sections, section_table=None, vectorized=False):
     :func:`validate_row_pair` (a bad pair drops all rows rather than rejecting
     the unrelated geometry), and attribute sections by the descriptor checks.
 
-    With ``vectorized=True`` (Blender's apply/geometry paths), typed numpy and
-    ``array.array`` containers take a bulk numpy predicate; any failure or
-    plain sequence falls through to the reference pure-Python validator so error
-    selection and messages are identical.
+    With ``vectorized=True`` (Blender's apply/geometry paths), mesh/subd
+    sections on typed numpy or ``array.array`` containers take a bulk numpy
+    predicate; any failure or plain sequence falls through to the reference
+    pure-Python validator so error selection and messages are identical. The
+    smaller curve and point groups always use the reference validator.
     """
     scopes = {}
     by_name = {}
@@ -1048,8 +976,7 @@ def validate_sections(sections, section_table=None, vectorized=False):
         for group in ("mesh", "subd"):
             if np is None or not _mesh_group_fast_ok(scope, key, group, np):
                 _validate_mesh_group(scope, key, group)
-        if np is None or not _curves_group_fast_ok(scope, key, np):
-            _validate_curves_group(scope, key)
+        _validate_curves_group(scope, key)
         _validate_points_group(scope, key)
     return by_name
 

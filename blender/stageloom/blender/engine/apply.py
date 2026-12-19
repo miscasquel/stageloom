@@ -254,8 +254,8 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True):
                 flush=True,
             )
 
-    valid_attributes = _validate_attribute_descriptors(
-        sections, attributes, table, note=descriptor_note
+    valid_attributes = validation.validate_frame_descriptors(
+        attributes, table, sections, note=descriptor_note
     )
     base, groups = _geometry_groups(sections)
     top_summary = _row_pair(sections, "", log=log)
@@ -924,19 +924,6 @@ def _validate_definition_rest(name, rest, multi, definition_level):
         raise geometry_io.GeometryIOError(
             "section %r does not parse as a %s definition section" % (name, where)
         )
-
-
-def _validate_attribute_descriptors(sections, attributes, table, note=None,
-                                    section_table=None):
-    """Validate descriptors and return the ones that can be applied.
-
-    Definition/part/section target mismatches are raised as a classified frame
-    error (§5.2); malformed descriptor fields or data are reported through
-    ``note`` and skipped, matching C#'s note-and-skip attribute behaviour.
-    """
-    return validation.validate_frame_descriptors(
-        attributes, table, sections, section_table=section_table, note=note
-    )
 
 
 def _validate_row_targets(table, top_counts, nested_counts):

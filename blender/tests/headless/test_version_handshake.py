@@ -4,42 +4,15 @@ import asyncio
 import json
 import struct
 import threading
-import time
 import types
 import unittest
 
 import bpy
 import websockets
 
-from harness import free_port, isolate_data_root
-from stageloom.blender import bridge, server
+from harness import free_port, isolate_data_root, new_stage, wait_for, wait_server
+from stageloom.blender import bridge
 from stageloom.core import APP_VERSION, CAP_HANDSHAKE_1, compat
-
-
-def wait_for(predicate, seconds=8.0, interval=0.01):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        if predicate():
-            return True
-        time.sleep(interval)
-    return bool(predicate())
-
-
-def wait_server(port, seconds=5.0):
-    if not wait_for(
-        lambda: server.SERVER.running and server.SERVER.port == port, seconds
-    ):
-        raise AssertionError("the server never bound its test port")
-
-
-def new_stage(label):
-    bpy.ops.mesh.primitive_cube_add(size=2.0)
-    obj = bpy.context.object
-    obj.name = label
-    bpy.context.view_layer.objects.active = obj
-    obj.select_set(True)
-    bpy.ops.stageloom.add_stage(label=label)
-    return obj, obj.gh_stack.stages[-1]
 
 
 class HandshakeClient(object):
