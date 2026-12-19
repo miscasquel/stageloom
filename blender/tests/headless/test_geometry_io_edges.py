@@ -360,7 +360,7 @@ class PointWriteValidationTests(unittest.TestCase):
         cloud = bpy.data.pointclouds.new("points-radii")
         cloud.resize(1)
         cloud.points.foreach_set("co", np.asarray([0, 0, 0, 1, 0, 0], dtype=np.float32))
-        # Known gap, reported in docs/seams-0.8.md: the classified error is
+        # Known gap: the classified error is
         # raised after the cloud has been resized and its positions written.
         # This pins the error, not the partial write; an atomic validation in
         # T4 is an improvement, not a regression.

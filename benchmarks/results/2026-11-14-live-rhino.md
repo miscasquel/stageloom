@@ -1,8 +1,8 @@
 # 2026-11-14 — Live Rhino / Blender 5.3.0 instance baseline
 
 First live measurement of the instance-heavy case with the 0.6.0 add-on and
-`Stageloom.gha` 0.6.0. Raw report:
-[`2026-11-14-live-rhino.json`](2026-11-14-live-rhino.json).
+`Stageloom.gha` 0.6.0. The raw JSON report was removed in the 1.0 cleanup;
+this summary is the retained record.
 
 Environment: Blender 5.3.0, Stageloom 0.6.0 extension, `Stageloom.gha` 0.6.0 in
 Rhino 8 under wine, Linux 7.3.4 (CachyOS), AMD Ryzen 7 7700X. The Grasshopper

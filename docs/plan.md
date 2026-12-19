@@ -235,8 +235,8 @@ report remains unexplained until it is re-run.
 **Work**
 
 - The benchmark harness is in place: `scripts/bench` builds the reference scenes
-  and enforces the budgets; its 2026-11-14 Linux baseline is in
-  `benchmarks/results/`.
+  and enforces the budgets; the current 2026-11-17 Linux baseline is in
+  `benchmarks/results/` (see [`performance-ledger.md`](performance-ledger.md)).
 - The live half is scripted too: `benchmarks/live_scene.py` saves the cube and
   13× scenes, and `benchmarks/live_client.py` measures one scene against a live
   Rhino. The first result is

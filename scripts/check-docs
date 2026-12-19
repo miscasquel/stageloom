@@ -33,7 +33,6 @@ DOC_FILES = (
     "docs/plan.md",
     "docs/protocol.md",
     "docs/extensions-compliance.md",
-    "docs/plan-quality-0.7-0.8.md",
 )
 
 STALE_PATTERNS = (
@@ -48,6 +47,9 @@ STALE_PATTERNS = (
     (re.compile(r"\]\([^)]*\bspikes/"), "link to the deleted spikes/ tree"),
     (re.compile(r"\]\([^)]*build-core\.sh"), "link to the deleted build-core.sh"),
     (re.compile(r"blender/stageloom/vendor"), "deleted vendored-tree path"),
+    (re.compile(r"\]\([^)]*plan-quality-0\.7-0\.8\.md"), "link to the retired quality plan"),
+    (re.compile(r"\]\([^)]*seams-0\.8\.md"), "link to the retired seam map"),
+    (re.compile(r"\]\([^)]*handoff-2026-11-16"), "link to the retired 0.8.0 handoff"),
 )
 
 WHEEL_PATH = "blender/stageloom/wheels/websockets-17.2-py3-none-any.whl"

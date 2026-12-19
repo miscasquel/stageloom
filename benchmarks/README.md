@@ -136,7 +136,7 @@ Vectorizing the instance row cloud moved the 10k repeated apply from
 11.97 ms. The other shapes stayed within the 2026-11-19 spread (100k read
 4.98 ms, fresh apply 8.94 ms, in-place 2.18 ms; 10k prefix 13.59 ms). The crease
 write is not part of this runner; its before/after probe is recorded in
-[`../docs/performance-ledger.md`](../docs/performance-ledger.md) (T12).
+[`../docs/performance-ledger.md`](../docs/performance-ledger.md).
 
 ## Churn soak (T10d)
 
@@ -171,7 +171,7 @@ hang past the 60 s per-cycle deadline or the hard wall-clock guard.
 had 3 stack objects, 4 stages, 12 helpers and 4 groups; teardown zeroed every
 registry/helper/session count. The run exposed and fixed a whole-object
 deletion session-state leak; see
-[`../docs/performance-ledger.md`](../docs/performance-ledger.md) T10d and
+[`../docs/performance-ledger.md`](../docs/performance-ledger.md) and
 [`results/2026-11-19-soak.json`](results/2026-11-19-soak.json). Blender's real
 undo operator cannot run in `-b`; the engine's undo/redo handlers are
 exercised. Native Windows/Rhino acceptance is deferred after 0.8.0 and is not
@@ -182,9 +182,7 @@ claimed.
 The 0.8.0 reference baseline is `results/2026-11-17-linux.json`, built from
 three solo runs on the reference machine: `results/2026-11-17-linux-run1.json`,
 `…-run2.json` and `…-run3.json`. The raw reports and their SHA-256 are recorded
-in the baseline, so every aggregate can be recomputed. The 2026-11-16 baseline
-is historical; it was captured in a faster CPU power/core state and is no longer
-the gate reference.
+in the baseline, so every aggregate can be recomputed.
 
 The documented best-of-three rule stores the fastest per-run p50/p95 for each
 metric. CPU frequency/core scheduling on the development host moves a single
@@ -263,9 +261,7 @@ reference; no baseline rebuild was needed.
 
 `playback.frame_ms` is the timer send-to-apply frame. T8 re-measured it without
 editing the playback path: the stored baseline is 12.8405/13.3398 ms and the
-accepted gate is 12.7994/13.2626 ms p50/p95. The 13.6–13.8 ms reading in the
-2026-11-16 handoff does not reproduce; see the performance ledger's T8 section
-for the three solo pre-edit runs and the host-state caveat.
+accepted gate is 12.7994/13.2626 ms p50/p95.
 
 The idle pass is not gated. It times 1000 timer ticks and divides, but even the
 amortized value is about 3 µs; 5% of that is below the timer/scheduler noise
@@ -350,9 +346,7 @@ frame, `ByteLength` reads its extent without a copy, and `Raw` materialises one
 copy on demand. `frame_decode` fell from 0.4556/0.5167 ms to 0.0050/0.0055 ms
 p50/p95, and `frame_mesh_arrays` from 0.9210/1.0338 to 0.4434/0.4684 ms; the
 remaining typed copy (`section_floats`/`section_u32`) is within sub-millisecond
-noise. The result file is stored at
-`results/2026-11-17-linux-csharp-t8.json`; the pre-change measurement of the
-same new cases is `results/2026-11-17-linux-csharp-t8-before.json`.
+noise. The result file is stored at `results/2026-11-17-linux-csharp-t8.json`.
 
 **Rhino/GH-only skips.** `Conversion.BuildMesh`/`MeshSections` (RhinoCommon
 geometry), `Publication.SendPublication` (a `GH_Document` and connected

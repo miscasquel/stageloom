@@ -1,8 +1,8 @@
 # 2026-11-15 — Live Rhino chain bake and upstream freeze
 
 First live acceptance of the terminal-stage bake with the W2 add-on code and a
-real Grasshopper definition. Raw report:
-[`2026-11-15-live-chain-bake.json`](2026-11-15-live-chain-bake.json).
+real Grasshopper definition. The raw JSON report was removed in the 1.0
+cleanup; this summary is the retained record.
 
 Environment: Blender 5.3.0 with the working-tree add-on in a throwaway 5.3
 config, `Stageloom.gha` 0.6.0 in Rhino 8 under wine, Linux 7.3.4 (CachyOS).

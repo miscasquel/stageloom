@@ -1,8 +1,8 @@
 # 0019 - Keep C# 5/Mono through 1.0; .NET spike no-go
 
 **Status:** Accepted, 2026-11-18 (0.8.0 T9c). Closes the
-`net48`/`net7.0-windows` spike in
-[plan-quality-0.7-0.8.md](../plan-quality-0.7-0.8.md) §2.4 D7 and W9.
+`net48`/`net7.0-windows` spike recorded in the 0.8.0 quality plan (now in git
+history).
 
 ## Context
 
