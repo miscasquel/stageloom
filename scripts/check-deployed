@@ -13,7 +13,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-PREFIX="${WINEPREFIX:-$HOME/.local/share/wineprefixes/rhino8}"
+PREFIX="${WINEPREFIX:-$HOME/.wine-rhino9}"
 
 BUILT="grasshopper/build/out/Stageloom.gha"
 if [ ! -f "$BUILT" ]; then

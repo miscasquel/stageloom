@@ -14,7 +14,7 @@ played back.
 -->
 
 ```
-Blender                                          Rhino 8/9 / Grasshopper
+Blender                                          Rhino 9 / Grasshopper
 ┌───────────────────────────┐      WebSocket     ┌─────────────────────────────────┐
 │ Cube                      │◄──────────────────►│ Stage In ──► Scale ──► Stage Out│
 │ Stageloom · Demo (stage)  │       59130        │                 ▲               │
@@ -133,7 +133,7 @@ Download both artifacts from the
    localhost, so Blender requires it; with it off the panel says so and nothing
    listens.
 
-**2. Rhino 8 or 9 with Grasshopper**
+**2. Rhino 9 with Grasshopper**
 
 1. Download `Stageloom.gha`.
 2. Copy it into your Grasshopper `Libraries` folder
@@ -176,8 +176,9 @@ The add-on's logs live in its per-user extension data directory by default; the
   declares the `network` permission - it listens on localhost - so Blender's
   **Online Access** must be on
   (Preferences > System); with it off the panel says so and nothing listens.
-- **Rhino 8 or 9 with Grasshopper** to run real definitions. Stageloom has
-  been used natively on Windows 11 with Rhino 8 and Rhino 9 by the maintainer,
+- **Rhino 9 with Grasshopper 1** to run real definitions. Rhino 8 is not a
+  supported target from 0.9 onward (0.8.x builds were also run on Rhino 8).
+  Stageloom has been used natively on Windows 11 with Rhino 9 by the maintainer,
   and an external user has also run it natively; the project's own build and
   test environment runs Rhino under wine on Linux, so the recorded acceptance
   matrix remains the Linux/wine one and 0.8.2 makes no formal native-parity
@@ -314,7 +315,7 @@ The timing benchmark is **not** run in CI: the stored 2026-11-17 best-of-three
 baseline is reference-machine-specific, so `scripts/bench-baseline` is a
 local/release check and CI makes no performance claim. That job names and skips
 the C# and `.gha` reproduction steps because a stock runner has neither wine with
-Mono's `csc` nor Rhino 8's managed assemblies; the C# suite and
+Mono's `csc` nor Rhino 9's managed assemblies; the C# suite and
 `scripts/test-reproducible-gha` are local gates (C# 5/Mono,
 [ADR 0019](docs/decisions/0019-keep-csharp5-mono.md)). No stock-runner codec job
 is claimed. The 1-hour soak and the scale run are local/release checks, not CI
@@ -331,7 +332,7 @@ never enter the zip.
 scripts/build-extension          # builds dist/stageloom-<version>.zip
 scripts/install-extension        # installs and enables it in Blender
 
-grasshopper/build/build-gha.sh   # build Stageloom.gha (Rhino 8)
+grasshopper/build/build-gha.sh   # build Stageloom.gha (Rhino 9)
 grasshopper/deploy/deploy.sh --dry-run  # print the resolved wine user and path
 grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
 ```
@@ -348,7 +349,7 @@ grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
   builds in the tree and one from a copy at a different absolute path are
   byte-identical, checked by `scripts/test-reproducible-gha`.
 - **Deploy.** `deploy.sh` finds the Windows user under the wine prefix; if the
-  prefix has more than one, set `STAGELOOM_WINE_USER` to the Rhino 8 user.
+  prefix has more than one, set `STAGELOOM_WINE_USER` to the Rhino 9 user.
   `scripts/check-deployed` says whether the copy Grasshopper will load is the
   one you last built. A `.gha` is scanned only when Rhino starts, so a build is
   not live until the copy *and* the restart have both happened.
@@ -356,8 +357,8 @@ grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
   into Blender's user scripts and unpacks the same declared `websockets` wheel
   beside it. Both installs appear as **Stageloom** in Preferences > Add-ons.
 - **Environment.** Development and testing happen on one Linux machine; the
-  build scripts assume `~/.local/share/wine-rhino` and a `rhino8` wine prefix,
-  both overridable with the `WINE` and `WINEPREFIX` environment variables.
+  build scripts assume `~/.local/share/wine-rhino-12` and a `.wine-rhino9` wine
+  prefix, both overridable with the `WINE` and `WINEPREFIX` environment variables.
   Mono's `csc.exe` (ships with wine) builds the C# 5 plugin; a
   `net48`/`net7.0-windows` migration is a recorded no-go through 1.0
   ([ADR 0019](docs/decisions/0019-keep-csharp5-mono.md)), revisited only after

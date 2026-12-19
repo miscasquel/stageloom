@@ -14,8 +14,8 @@
 
 WINE_ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${REPO:-$(cd "$WINE_ENV_DIR/../.." && pwd)}"
-PREFIX="${WINEPREFIX:-$HOME/.local/share/wineprefixes/rhino8}"
-WINE="${WINE:-$HOME/.local/share/wine-rhino/bin/wine}"
+PREFIX="${WINEPREFIX:-$HOME/.wine-rhino9}"
+WINE="${WINE:-$HOME/.local/share/wine-rhino-12/bin/wine}"
 # Mono's real csc.exe, not wine's Framework wrapper: the wrapper compiles
 # against the 4.0-api profile, whose mscorlib lacks IReadOnlyList and cannot
 # resolve RhinoCommon's mesh types at all.
@@ -24,7 +24,7 @@ CSC_PATH="${CSC_PATH:-$(find /usr/share/wine/mono -maxdepth 6 \
 [ -f "$CSC_PATH" ] || { echo "mono csc.exe not found" >&2; return 1; }
 CSC="$(WINEPREFIX="$PREFIX" "$WINE" winepath -w "$CSC_PATH")"
 
-RHINO="${RHINO:-$PREFIX/drive_c/Program Files/Rhino 8}"
+RHINO="${RHINO:-$PREFIX/drive_c/Program Files/Rhino 9}"
 RC_DLL="$RHINO/System/RhinoCommon.dll"
 GH_DLL="$RHINO/Plug-ins/Grasshopper/Grasshopper.dll"
 GHIO_DLL="$RHINO/Plug-ins/Grasshopper/GH_IO.dll"

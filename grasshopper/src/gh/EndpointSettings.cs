@@ -5,7 +5,7 @@
 // same place Grasshopper keeps its own settings: global to the installation,
 // independent of any .gh document, and written before Rhino exits. The typed
 // API (GetValue/SetValue/WritePersistentSettings) is small and available in
-// Rhino 8, so no separate file format is needed.
+// Rhino 9, so no separate file format is needed.
 
 using System;
 using Grasshopper.Kernel;

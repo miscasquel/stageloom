@@ -224,10 +224,10 @@ else
   if [ "$CI" -eq 1 ]; then
     skip_step \
       "test-gha" \
-      "csharp: local-only gate (C# 5/Mono, ADR 0019) — skipped scripts/test-gha. It needs wine with Mono's csc; its conversion/attribute/link/component halves also need Rhino 8's managed assemblies. A stock GitHub Ubuntu runner has neither wine/wine-mono nor RhinoCommon/Grasshopper, and a stock-runner codec-only install was not verified, so this workflow does not claim C# coverage. scripts/test-gha --codec-only is verified locally with a fresh WINEPREFIX; the full local gate covers the rest."
+      "csharp: local-only gate (C# 5/Mono, ADR 0019) — skipped scripts/test-gha. It needs wine with Mono's csc; its conversion/attribute/link/component halves also need Rhino 9's managed assemblies. A stock GitHub Ubuntu runner has neither wine/wine-mono nor RhinoCommon/Grasshopper, and a stock-runner codec-only install was not verified, so this workflow does not claim C# coverage. scripts/test-gha --codec-only is verified locally with a fresh WINEPREFIX; the full local gate covers the rest."
     skip_step \
       "reproducible-gha" \
-      "csharp: .gha reproducibility is local-only — skipped scripts/test-reproducible-gha. It needs wine with Mono's csc, Rhino 8's managed assemblies and a second build in a copied tree. A stock runner has none of those; the check is in the full local/release gate and is not claimed in CI."
+      "csharp: .gha reproducibility is local-only — skipped scripts/test-reproducible-gha. It needs wine with Mono's csc, Rhino 9's managed assemblies and a second build in a copied tree. A stock runner has none of those; the check is in the full local/release gate and is not claimed in CI."
   else
     run_step "test-gha" "$CAP_GHA" scripts/test-gha
     run_step "reproducible-gha" "$CAP_GHA_REPRO" scripts/test-reproducible-gha

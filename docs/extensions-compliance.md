@@ -27,7 +27,7 @@ continues in [`plan.md`](plan.md). Release history is in
 | Manifest version | **Closed** | `blender_manifest.toml` declares `0.8.2`; `scripts/version` is the single extractor used by build/install/test, and `scripts/check-docs` checks the C# hello string and protocol example |
 | Packaging truthfulness | **Closed** | build/install/test fail on validator/build/install error; version-specific `dist/stageloom-0.8.2.zip`; the normalized zip is validated after rewriting |
 | Reproducible artifact | **Closed** | extension zip: sorted entries, fixed `1980-01-01` timestamps/modes, preserved compression; `.gha`: Mono `csc` `/deterministic`; both SHA-256 and two-build checks (`scripts/test-reproducible`, `scripts/test-reproducible-gha`) |
-| Wine deploy path | **Closed** | `grasshopper/deploy/deploy.sh` derives the user under `$WINEPREFIX/drive_c/users` (`STAGELOOM_WINE_USER` override, `Public` skipped, zero/multiple users fail); no hardcoded user |
+| Wine deploy path | **Closed** | `grasshopper/deploy/deploy.sh` derives the user under `$WINEPREFIX/drive_c/users` (`STAGELOOM_WINE_USER` override, `Public`/`Default` skipped, zero/multiple users fail); no hardcoded user. Defaults target Rhino 9 in `~/.wine-rhino9` with Wine 12 |
 | Listing assets/support | **Deferred** | icon in `docs/listing/`; screenshots pending for a later upload; support URL is listing metadata |
 | Platform upload | **Deferred** | v0.8.2 ships on GitHub first; the 1.0 plan owns the platform decision |
 | Windows-native acceptance | **Informal only** | natively used on Windows 11 with Rhino 8 and Rhino 9 by the maintainer, and by an external user; the recorded acceptance matrix is still the Linux/wine one and 0.8.2 makes no formal native-parity claim; tracked in [`plan.md`](plan.md) §5B |

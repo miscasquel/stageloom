@@ -60,7 +60,7 @@ current. The wire protocol, the fourteen fixtures and `out_hash` are unchanged;
 there is no `.blend` migration.
 
 **Native field use (2026-11-21).** The maintainer has run the plugin natively on
-Windows 11 with Rhino 8 and Rhino 9, and an external user has also run it
+Windows 11 with Rhino 9 (earlier builds also ran on Rhino 8), and an external user has also run it
 natively. The recorded acceptance matrix remains the Linux/wine one, so 0.8.1
 makes no formal native-parity claim; A11 in §7 is still the gate that closes
 this.
@@ -156,7 +156,7 @@ target; preview off is within noise. See
 
 | Gap | Why it blocks 1.0 |
 |---|---|
-| No recorded native Windows Rhino acceptance matrix | Wine is the development environment, not the target user platform. The maintainer has run the plugin natively on Windows 11 with Rhino 8 and Rhino 9, and an external user has run it natively too, but the recorded matrix is still the Linux/wine one; neither 0.8.0, 0.8.1 nor 0.8.2 makes a formal native-parity claim. |
+| No recorded native Windows Rhino acceptance matrix | Wine is the development environment, not the target user platform. The maintainer has run the plugin natively on Windows 11 with Rhino 9 (earlier builds also on Rhino 8), and an external user has run it natively too, but the recorded matrix is still the Linux/wine one; neither 0.8.0, 0.8.1 nor 0.8.2 makes a formal native-parity claim. |
 | No GH component migration | Old documents keep old parameter/output lists and never gain newer capabilities. |
 | No chain-level Windows/Rhino playback/bake proof | Bake stage freezes the upstream chain and triggers plus freezes downstream dependents (ADR 0015); the 0.7.0 acceptance is headless, so a Windows/Rhino chain render is still missing. |
 | Release verification is manual and single-machine | The extension zip and `.gha` are reproducible for the same tree/toolchain and checked, but the C# suite, `.gha` check and full platform matrix remain a local/release gate rather than a stock-runner CI claim. |
@@ -168,7 +168,6 @@ target; preview off is within noise. See
 **Tier 1 - must pass for 1.0**
 
 - Windows 11 x64
-- Rhino 8 with Grasshopper 1
 - Rhino 9 with Grasshopper 1
 - Blender 5.3
 
@@ -181,7 +180,7 @@ target; preview off is within noise. See
 **Not supported in 1.0**
 
 - Grasshopper 2, including the GH2 runtime in Rhino 9
-- Rhino 8 and Rhino 9 on macOS (revisit after Windows parity; decide and record)
+- Rhino 9 on macOS (revisit after Windows parity; decide and record)
 - Blender versions below 5.2 (the parameter UI uses the layered-action API)
 - Remote or non-loopback connections
 
@@ -266,7 +265,7 @@ reproducible from the scripted harness.
 
 **Work**
 
-- Run the full acceptance matrix on Windows 11 with Rhino 8, Rhino 9 and
+- Run the full acceptance matrix on Windows 11 with Rhino 9 and
   Blender 5.3.
 - Build the `.gha` on Windows as well as under wine; verify the deployed copy and
   the Rhino restart path.
@@ -416,7 +415,7 @@ The old A1–A10 remain the functional core. Add the release gates that the
   session identities, groups, helpers and animation; a saved or undone shared key
   shows the explicit `conflict` state and sends/applies nothing for the affected
   stages instead of silently splitting them.
-- **A11 Platform.** Windows 11 + Rhino 8 and Rhino 9 + Blender 5.3 passes the
+- **A11 Platform.** Windows 11 + Rhino 9 + Blender 5.3 passes the
   full matrix; the Linux/wine development matrix remains green.
 - **A12 Chain playback/bake.** Multi-stage Play Every Frame works, and a
   multi-stage bake renders with Grasshopper closed and restores live behavior
@@ -471,10 +470,10 @@ The old A1–A10 remain the functional core. Add the release gates that the
 
 **Decisions to confirm**
 
-1. Is macOS Rhino 8 or Rhino 9 in the 1.0 support matrix, or explicitly out?
+1. Is macOS Rhino 9 in the 1.0 support matrix, or explicitly out?
 2. Is extensions.blender.org a 1.0 requirement or a post-1.0 distribution step?
 3. Is Yak packaging for the `.gha` required for 1.0?
-4. Does 1.0 ship Rhino 8 and Rhino 9 with GH1, with GH2 in a later release?
+4. Does 1.0 ship Rhino 9 with GH1, with GH2 in a later release?
 5. Is the 0.7 native-bake scope (only the selected stage is baked; downstream
    dependents are frozen on one frame each) enough for animation-heavy 1.0
    chains, or does 1.0 need a chain-level bake? (The custom frame cache is gone;

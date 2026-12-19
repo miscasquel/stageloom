@@ -4,13 +4,13 @@
 #     grasshopper/deploy/deploy.sh [--dry-run]
 #
 # The Windows user under $WINEPREFIX/drive_c/users is discovered, not assumed:
-# STAGELOOM_WINE_USER overrides it, Public is skipped, and zero or multiple
-# real users fail with the candidates listed. --dry-run prints the resolved
-# user and destination without creating or copying anything.
+# STAGELOOM_WINE_USER overrides it, Public and Default are skipped, and zero or
+# multiple real users fail with the candidates listed. --dry-run prints the
+# resolved user and destination without creating or copying anything.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PREFIX="${WINEPREFIX:-$HOME/.local/share/wineprefixes/rhino8}"
+PREFIX="${WINEPREFIX:-$HOME/.wine-rhino9}"
 USERS="$PREFIX/drive_c/users"
 GHA="$(cd "$HERE/.." && pwd)/build/out/Stageloom.gha"
 
@@ -41,7 +41,7 @@ resolve_wine_user() {
   if [ -n "${STAGELOOM_WINE_USER:-}" ]; then
     user="$STAGELOOM_WINE_USER"
     case "$user" in
-      */*|*\\*|Public|public)
+      */*|*\\*|Public|public|Default|default)
         echo "deploy.sh: STAGELOOM_WINE_USER=$user is not a Windows user profile name" >&2
         return 1
         ;;
@@ -56,7 +56,7 @@ resolve_wine_user() {
 
   if [ ! -d "$USERS" ]; then
     echo "deploy.sh: no wine users directory at $USERS" >&2
-    echo "deploy.sh: set WINEPREFIX to the Rhino 8 prefix" >&2
+    echo "deploy.sh: set WINEPREFIX to the Rhino 9 prefix" >&2
     return 1
   fi
 
@@ -64,7 +64,7 @@ resolve_wine_user() {
     [ -d "$entry" ] || continue
     name="$(basename "$entry")"
     case "$name" in
-      Public|public) continue ;;
+      Public|public|Default|default) continue ;;
     esac
     users+=("$name")
   done
@@ -77,7 +77,7 @@ resolve_wine_user() {
   if [ "${#users[@]}" -gt 1 ]; then
     echo "deploy.sh: multiple Windows users under $USERS:" >&2
     printf '  %s\n' "${users[@]}" >&2
-    echo "deploy.sh: set STAGELOOM_WINE_USER to the Rhino 8 user" >&2
+    echo "deploy.sh: set STAGELOOM_WINE_USER to the Rhino 9 user" >&2
     return 1
   fi
 

@@ -10,7 +10,7 @@
 # future build enables /debug, add a stable /pathmap from $REPO before claiming
 # this again.
 #
-# This needs wine with Mono's csc and Rhino 8's managed assemblies. It is a
+# This needs wine with Mono's csc and Rhino 9's managed assemblies. It is a
 # local/release check; it is skipped by scripts/check-all --ci. The original
 # grasshopper/build/out/Stageloom.gha is restored on exit (including failure),
 # so scripts/check-deployed still compares the same built/deployed state.

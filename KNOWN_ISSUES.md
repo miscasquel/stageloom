@@ -70,7 +70,7 @@ These are environment or artifact limits, not open code fixes:
 
 - **Native Rhino geometry and instance checks skip under Wine.** The local C#
   suites print explicit `SKIP native ...` lines; all managed/core suites run.
-- **C# and `.gha` reproducibility are local-only.** CI has no Wine/Rhino 8
+- **C# and `.gha` reproducibility are local-only.** CI has no Wine/Rhino 9
   managed assemblies, so those checks run from `scripts/test-gha` and
   `scripts/test-reproducible-gha` on a prepared machine.
 - **`dist/` is a local build artifact.** It is ignored by Git; the current
