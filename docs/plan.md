@@ -1,96 +1,46 @@
 # Stageloom - 1.0 plan
 
-**Status:** 1.0 planning, 2026-11-16; 0.8.0 released 2026-11-19; 0.8.1 patch
-released 2026-11-19; 0.8.2 reliability patch released 2026-12-18. Baseline:
-**v0.7.0**.
+**Status:** 1.0 planning; 0.8.2 is the current release (2026-12-18).
+Baseline: **v0.7.0**.
 **Target:** Blender 5.3. **Compatibility floor:** Blender 5.2.
 **Goal:** ship a stable 1.0 for the declared v1 scope: Grasshopper definitions as
 stackable Blender modifiers, with geometry and parameters flowing both ways,
 animation and playback, live stages, and renderable native bakes.
 
-**0.8.0 status (2026-11-19).** T1–T11 are complete and 0.8.0 is released:
-<https://github.com/miscasquel/stageloom/releases/tag/v0.8.0>.
-Production is 25,083 physical / 20,072 code lines across 71 files, with 133
-core, **472** Blender headless and 689 C# checks plus the fixed-seed 10,000-case
-Python and C# frame fuzz campaigns. Coverage is measured at **93.50%** core
-(90% floor), **89.46%** engine/geometry (80%) and **93.36%** of the pure C# core
-(80%; the two RhinoCommon files are named exclusions). The T10c scale runner
-(`scripts/scale`) records a 200-stage stack, exactly 100,000 triangles and
-10,000 instance rows with 38/38 structural checks, 4.58 s and 524.0 MiB peak
-RSS in [`../benchmarks/results/2026-11-19-scale.json`](../benchmarks/results/2026-11-19-scale.json);
-it adds no timing gate. The T10d soak
-([`../benchmarks/results/2026-11-19-soak.json`](../benchmarks/results/2026-11-19-soak.json))
-completed **10,238 cycles** in 3,600.2 s of stage/object/request/playback/bake/
-reconnect churn with **0 invariant failures** and 0 unclassified exceptions,
-30/30 native bake cycles, 15 reconnects and RSS 368.6 → 399.0 MiB; it exposed
-and fixed a whole-object deletion session-state leak, which is why production
-is +43 / +37 over T9b. The post-fix full gate passed **26/26 in 181.7 s**
-with the baseline enforced, worst positive +0.31% p50 / +1.47% p95 and no
-metric above +5%. T11 then moved the single version source to **0.8.0**,
-rebuilt, installed and deployed the release artifacts, recorded their SHA-256
-hashes and passed the full gate again with the baseline enforced. Native
-Windows/Rhino acceptance is deferred until after 0.8.0; 0.8.0 makes no
-native-parity claim, and the soak's native bake is Blender's headless Geometry
-Nodes bake, not native Rhino acceptance. The `.NET` framework migration is a
-recorded no-go through 1.0 ([ADR 0019](decisions/0019-keep-csharp5-mono.md));
-C# 5/Mono and the hand-written MiniWs/JSON transport stay. The protocol tables
-are generated from `protocol/sections.json` and drift-checked in CI
-([ADR 0021](decisions/0021-generated-protocol-tables.md)).
+**Current state.** 0.8.2 is a reliability and correctness patch on 0.8.1:
+session isolation, effective stage capabilities, socket lifecycle and transport
+limits, immutable solve snapshots, topological playback/bake gates, atomic apply
+with rollback, strict semantic validation, canonical f32 attributes and
+definition tokens, point fidelity, duplicate survivor plumbing, and batched
+instance/crease writes. The release tree passed `scripts/check-all` **26/26**
+with the 2026-11-17 baseline enforced and not rebuilt: all gated deltas were
+improvements (smallest -18.18% p50 on `roundtrip.full.settle_ms`), with **166
+core**, **566 Blender** and **880 C#** checks plus fixtures, validation vectors
+and the two 10,000-case fuzz campaigns. Coverage measured **91.36%** core (90%
+floor) and **85.40%** engine/geometry (80% floor). Protocol v1, the fourteen
+fixtures and `out_hash` are unchanged; there is no `.blend` migration. Artifact
+hashes and gate details are in [`performance-ledger.md`](performance-ledger.md),
+[`extensions-compliance.md`](extensions-compliance.md) and
+[`../CHANGELOG.md`](../CHANGELOG.md). Scale and soak evidence remains
+[`../benchmarks/results/2026-11-19-scale.json`](../benchmarks/results/2026-11-19-scale.json)
+and
+[`../benchmarks/results/2026-11-19-soak.json`](../benchmarks/results/2026-11-19-soak.json).
 
-**0.8.1 status (2026-11-19).** 0.8.1 is a patch on the 0.8.0 tree, released
-at <https://github.com/miscasquel/stageloom/releases/tag/v0.8.1>. The
-fix commits are `b923398` (print Blender's native crash log from the headless
-runner) and `e2cafed` (snapshot the bake-token matches before unfreezing, so
-Clear Bake survives a deleted stack object; write the fake-GH report
-atomically). CI is green on the fixed commit for three consecutive runs. The
-release tree passed `scripts/check-all` **26/26 in 184.6 s** with the
-2026-11-17 baseline enforced (not rebuilt): the worst positive delta was
-**+3.31% p50** (`pipeline.100k.total_ms`) and **+3.41% p95**
-(`pipeline.100k.apply_inplace_ms`), and no metric exceeded +5%. It ran **133 core**,
-**472 Blender** and **689 C#** checks plus the fourteen golden fixtures and the
-fixed-seed 10,000-case frame fuzz in each language. Production is 25,091
-physical / 20,076 code lines across 71 files (+8 / +4 for the bake-token
-snapshot). The release assets are `dist/stageloom-0.8.1.zip` (SHA-256
-`8cf1e5700eabde268f5720ba93812193eb42a72e47b817a4f32db7315fce1a8f`) and
-`grasshopper/build/out/Stageloom.gha` (SHA-256
-`f19aa1830dc191723d98f95dccb3bc2d9a9f2d2b8b303f01418b101028c03c30`); both
-reproduced byte-for-byte, the extension was installed and enabled with the
-round trip passing, and `scripts/check-deployed` reports the deployed plugin
-current. The wire protocol, the fourteen fixtures and `out_hash` are unchanged;
-there is no `.blend` migration.
+**Native field use.** The maintainer has run the plugin natively on Windows 11
+with Rhino 9 (earlier builds also ran on Rhino 8), and an external user has also
+run it natively. The recorded acceptance matrix remains the Linux/wine one, so
+0.8.2 makes no formal native-parity claim; A11 in §7 is still the gate that
+closes this.
 
-**Native field use (2026-11-21).** The maintainer has run the plugin natively on
-Windows 11 with Rhino 9 (earlier builds also ran on Rhino 8), and an external user has also run it
-natively. The recorded acceptance matrix remains the Linux/wine one, so 0.8.1
-makes no formal native-parity claim; A11 in §7 is still the gate that closes
-this.
-
-**0.8.2 status (2026-12-18).** 0.8.2 is a reliability and correctness patch on
-the 0.8.1 tree, released at
-<https://github.com/miscasquel/stageloom/releases/tag/v0.8.2>. It fixes every
-product issue from the post-0.8.1 audit (`37df624`): connection-session
-isolation, effective stage capabilities, socket-write and bind lifecycle,
-transport memory limits, non-finite Param bounds, immutable solve snapshots,
-refusal invalidation, same-frame playback waits, topological gate and bake
-scope, semantic validation, atomic apply with rollback, same-hash channel
-repair, canonical f32 attributes and definition tokens, explicit point radii
-and native point-cloud colours, duplicate survivor plumbing, and batched
-instance/crease writes. CI on the fix head `2dc5989` is green; the release
-commit is verified by CI before tagging. The release tree passed
-`scripts/check-all` **26/26 in 192.0 s** with the 2026-11-17 baseline enforced
-(not rebuilt): all 26 gated deltas were improvements (the smallest was -18.18%
-p50 on `roundtrip.full.settle_ms`), and no metric exceeded +5%. It ran
-**166 core**, **566 Blender** and **880 C#** checks plus the fourteen golden
-fixtures, shared validation vectors and the fixed-seed 10,000-case frame fuzz
-in each language. Production is 31,103 physical / 25,198 code lines across 73
-files. The release assets are `dist/stageloom-0.8.2.zip` (SHA-256
-`60fb848698ae5a79e0b640252b16dbe41aa2b35aa106afe840fdf1df079d2d3a`) and
-`grasshopper/build/out/Stageloom.gha` (SHA-256
-`3f84af35207ba48254e99dc66757f7341b48cb5562760d0067a06c2c34268c4f`); both
-reproduced byte-for-byte, the extension was installed and enabled with the
-round trip passing, and `scripts/check-deployed` reports the deployed plugin
-current. Protocol v1, the fourteen fixtures and `out_hash` are unchanged; there
-is no `.blend` migration.
+**Constraints.** The `.NET` framework migration is a recorded no-go through 1.0
+([ADR 0019](decisions/0019-keep-csharp5-mono.md)); C# 5/Mono and the hand-written
+MiniWs/JSON transport stay. Protocol tables are generated from
+`protocol/sections.json` and drift-checked in CI
+([ADR 0021](decisions/0021-generated-protocol-tables.md)). Compatibility shims
+are owned and removed after 1.1.0
+([ADR 0017](decisions/0017-compatibility-shims.md)). Post-0.8.2 unreleased work
+adds the version handshake ([ADR 0029](decisions/0029-version-handshake-and-protocol-v1.md))
+and component parameter migration ([ADR 0030](decisions/0030-component-read-parameter-migration.md)).
 
 **Authority:** this document is the roadmap for 1.0. The wire contract is
 [`protocol.md`](protocol.md); architecture decisions are in
