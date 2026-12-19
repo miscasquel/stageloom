@@ -215,9 +215,9 @@ class PrefixBatchTests(unittest.TestCase):
         calls = []
         real_clone_prefixes = engine_request._clone_prefixes
 
-        def counting_clone_prefixes(obj, stages, subd):
+        def counting_clone_prefixes(obj, stages):
             calls.append([stage.key for stage, _index in stages])
-            return real_clone_prefixes(obj, stages, subd)
+            return real_clone_prefixes(obj, stages)
 
         engine_request._clone_prefixes = counting_clone_prefixes
         try:
@@ -234,6 +234,36 @@ class PrefixBatchTests(unittest.TestCase):
                 ("old", stage.key),
                 "a one-stage rebuild replaced another stage's prefix",
             )
+
+    def test_03_batch_uses_each_stages_own_subd_flag(self):
+        pointer = self.obj.as_pointer()
+        stage_a, stage_b, stage_c = self.stages
+        stage_a.subd = True
+        stage_b.subd = False
+        stage_c.subd = True
+        real_sections = engine_request.geometry_io.geometry_set_to_sections
+        seen = []
+
+        def recording(geometry, as_subd=False, notes=None, blocks_2=None):
+            seen.append(bool(as_subd))
+            return real_sections(
+                geometry, as_subd=as_subd, notes=notes, blocks_2=blocks_2
+            )
+
+        engine_request.geometry_io.geometry_set_to_sections = recording
+        try:
+            self._clear_session()
+            engine_request._build_prefix_batch(self.obj, self.record)
+            names_a = [
+                section[0]
+                for section in ENGINE.prefix_batch[(pointer, stage_a.key)][0]
+            ]
+            self.assertEqual(seen, [True, False, True])
+            self.assertTrue(names_a and names_a[0].startswith("subd."), names_a)
+        finally:
+            engine_request.geometry_io.geometry_set_to_sections = real_sections
+            stage_a.subd = False
+            stage_c.subd = False
 
     def test_02_invalidation_follows_the_modifier_stack_not_the_record(self):
         pointer = self.obj.as_pointer()

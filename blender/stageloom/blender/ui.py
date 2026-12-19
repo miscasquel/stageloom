@@ -27,6 +27,8 @@ _BAKE_ICON = "FILE_CACHE" if "FILE_CACHE" in _ICON_NAMES else "RECORD_ON"
 _GENERATOR_ICON = "GEOMETRY_NODES" if "GEOMETRY_NODES" in _ICON_NAMES else "NODE"
 # The resolve action gets its own glyph when this build has it.
 _DUPLICATE_ICON = "DUPLICATE" if "DUPLICATE" in _ICON_NAMES else "ERROR"
+# Blender's own Subdivision Surface modifier glyph for the per-stage SubD toggle.
+_SUBD_ICON = "MOD_SUBSURF" if "MOD_SUBSURF" in _ICON_NAMES else "MESH_GRID"
 
 # One glyph per stage state; kept as data so the headless icon check can cover
 # every one of them without drawing the panel.
@@ -117,11 +119,6 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
         row.operator("stageloom.add_stage", icon="ADD")
         row.operator("stageloom.push", icon="FILE_REFRESH")
 
-        if obj.type == "MESH":
-            row = layout.row()
-            row.use_property_split = True
-            row.prop(record, "subd", text="Base is a SubD cage")
-
         for index, stage in enumerate(ENGINE.ordered_stages(obj, record)):
             try:
                 self.draw_stage(layout, obj, record, stage, index)
@@ -145,12 +142,19 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
         row = box.row()
         # The leading glyph is the stage's own unless the stage is disconnected,
         # in which case the connection state takes that position. Pull, Freeze
-        # and Copy are the actions the modifiers panel cannot offer.
+        # and the mesh-only SubD cage toggle are the actions the modifiers
+        # panel cannot offer.
         row.label(text="", icon=_stage_icon(stage))
         row.prop(stage, "name", text="")
         row.operator("stageloom.pull", text="", icon="IMPORT").index = index
         row.operator("stageloom.freeze", text="", icon="FREEZE", depress=stage.frozen).index = index
-        row.operator("stageloom.copy_key", text="", icon="COPYDOWN").index = index
+        if obj.type == "MESH":
+            row.operator(
+                "stageloom.toggle_subd",
+                text="",
+                icon=_SUBD_ICON,
+                depress=stage.subd,
+            ).index = index
 
         if stage.state == stack_mod.STATE_CONFLICT:
             # Keep a duplicate-name conflict visible right on the card; its

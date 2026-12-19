@@ -729,7 +729,7 @@ class MixedEngineTests(unittest.TestCase):
         self.assertEqual(len(point_helper.data.points), 0)
 
     def test_04_subd_flag_selects_subd_sections(self):
-        self.obj.gh_stack.subd = True
+        self.stage.subd = True
         self.engine.push(self.obj)
 
         def updated():
@@ -744,7 +744,7 @@ class MixedEngineTests(unittest.TestCase):
         self.assertTrue(
             pump(until=lambda: self.stage.state == "ok"), "subd response never applied"
         )
-        self.obj.gh_stack.subd = False
+        self.stage.subd = False
 
     def test_05_evaluated_geometry_carries_all_components(self):
         """Downstream, the evaluated stack object is a geometry set with mesh,

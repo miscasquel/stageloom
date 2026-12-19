@@ -238,6 +238,14 @@ class LifecycleTests(unittest.TestCase):
         for name in part_names:
             self.assertIsNone(bpy.data.objects.get(name))
 
+    def test_07_legacy_stack_subd_flag_migrates_to_every_stage(self):
+        obj, stage = self._make_stack("Legacy Subd")
+        self.assertFalse(stage.subd)
+        obj.gh_stack.subd = True
+        engine_lifecycle._rebuild_index()
+        self.assertTrue(stage.subd)
+        self.assertFalse(obj.gh_stack.subd)
+
     def test_07_object_delete_drops_only_the_dead_session_state(self):
         dead_obj, dead_stage = self._make_stack("Dead Root")
         live_obj, live_stage = self._make_stack("Live Root")

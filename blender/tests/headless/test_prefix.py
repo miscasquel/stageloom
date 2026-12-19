@@ -131,9 +131,9 @@ class PrefixChainTests(unittest.TestCase):
         calls = []
         original = engine_request._clone_prefixes
 
-        def counting(obj, stages, subd):
+        def counting(obj, stages):
             calls.append(len(stages))
-            return original(obj, stages, subd)
+            return original(obj, stages)
 
         engine_request._clone_prefixes = counting
         try:

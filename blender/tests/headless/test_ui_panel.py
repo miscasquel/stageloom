@@ -208,9 +208,14 @@ class PanelDrawTests(unittest.TestCase):
         self.assertNotIn("Label", layout.labels)
         self.assertNotIn("Key", layout.labels)
         self.assertIn(
+            "stageloom.toggle_subd",
+            [idname for idname, _text in layout.operators],
+        )
+        self.assertNotIn(
             "stageloom.copy_key",
             [idname for idname, _text in layout.operators],
         )
+        self.assertIn(self.ui._SUBD_ICON, layout.icons)
 
         diagnostics = self._draw_diagnostics()
         self.assertIn("Generator (no Stage In)", diagnostics.labels)
@@ -641,6 +646,25 @@ class StageNameTests(unittest.TestCase):
         self.assertIn(new_prop, self.obj)
         self.assertAlmostEqual(float(self.obj[new_prop]), 4.0, places=5)
 
+    def test_10_subd_is_a_per_stage_toggle(self):
+        bpy.ops.stageloom.add_stage(label="Subd One")
+        bpy.ops.stageloom.add_stage(label="Subd Two")
+        first, second = self.obj.gh_stack.stages
+        self.assertFalse(first.subd)
+        self.assertFalse(second.subd)
+
+        self.assertEqual(
+            bpy.ops.stageloom.toggle_subd(index=0), {"FINISHED"}
+        )
+        self.assertTrue(first.subd)
+        self.assertFalse(second.subd)
+
+        self.assertEqual(
+            bpy.ops.stageloom.toggle_subd(index=0), {"FINISHED"}
+        )
+        self.assertFalse(first.subd)
+        self.assertFalse(second.subd)
+
     def test_05_conflict_is_flagged_on_the_card_and_resolved_in_diagnostics(self):
         from stageloom.blender.engine import lifecycle
 
@@ -712,6 +736,7 @@ class OperatorAffordanceTests(unittest.TestCase):
             self.ops.STAGELOOM_OT_resolve_duplicate_key,
             self.ops.STAGELOOM_OT_key_all,
             self.ops.STAGELOOM_OT_purge_orphans,
+            self.ops.STAGELOOM_OT_toggle_subd,
         ):
             self.assertIn(
                 "UNDO",
@@ -743,9 +768,19 @@ class OperatorAffordanceTests(unittest.TestCase):
             self.ops.STAGELOOM_OT_purge_orphans,
             self.ops.STAGELOOM_OT_bake,
             self.ops.STAGELOOM_OT_clear_bake,
-            self.ops.STAGELOOM_OT_copy_key,
+            self.ops.STAGELOOM_OT_toggle_subd,
         ):
             self.assertTrue(cls.poll(context), "%s refused a valid context" % cls.bl_idname)
+
+        curve = types.SimpleNamespace(
+            type="CURVE", library=None, gh_stack=record
+        )
+        self.assertFalse(
+            self.ops.STAGELOOM_OT_toggle_subd.poll(
+                types.SimpleNamespace(object=curve)
+            ),
+            "the SubD toggle accepted a non-mesh object",
+        )
 
         empty = types.SimpleNamespace(
             type="MESH", library=None, gh_stack=types.SimpleNamespace(stages=[])
@@ -761,7 +796,7 @@ class OperatorAffordanceTests(unittest.TestCase):
             "a surface object was accepted",
         )
 
-    def test_03_linked_objects_refuse_writes_but_allow_copy_key(self):
+    def test_03_linked_objects_refuse_writes(self):
         record = types.SimpleNamespace(stages=[types.SimpleNamespace()])
         linked = types.SimpleNamespace(type="MESH", library=object(), gh_stack=record)
         context = types.SimpleNamespace(object=linked)
@@ -778,15 +813,12 @@ class OperatorAffordanceTests(unittest.TestCase):
             self.ops.STAGELOOM_OT_purge_orphans,
             self.ops.STAGELOOM_OT_bake,
             self.ops.STAGELOOM_OT_clear_bake,
+            self.ops.STAGELOOM_OT_toggle_subd,
         ):
             self.assertFalse(
                 cls.poll(context),
                 "%s accepted a linked-library object" % cls.bl_idname,
             )
-        self.assertTrue(
-            self.ops.STAGELOOM_OT_copy_key.poll(context),
-            "copying the key of a linked stage is a read and should be allowed",
-        )
 
     def test_04_an_out_of_range_row_cancels_cleanly(self):
         self.assertEqual(bpy.ops.stageloom.pull(index=99), {"CANCELLED"})

@@ -12,7 +12,7 @@ performance verification is in [`performance-ledger.md`](performance-ledger.md).
 | G1 `network` / `online_access` | **Closed** | `server.py` gates `start()`; the operator re-checks; `blender/tests/offline/run.py` proves the off state and the Start recovery |
 | G2 `sys.path` | **Closed** | no code path; the official wheel is the only `websockets` source and Blender installs it into `_libs` |
 | G3 `files` | **Closed** | manifest; logs only (the frame cache was removed in 0.7, ADR 0016) |
-| G4 `clipboard` | **Closed** | manifest |
+| G4 `clipboard` | **N/A** | no clipboard permission requested; the stage header's SubD toggle replaced Copy stage name |
 | G5 licence | **Closed** | `LICENSE` grant + copyright, manifest `SPDX:GPL-3.0-or-later`, README |
 | G6 `bl_info` | **Closed** | shipped `__init__.py` has none; `scripts/install-addon` generates it from the manifest |
 | S1 Blender floor | **Settled** | `blender_version_min = "5.2.0"` (5.3 is the 1.0 target); the layered-action API is the reason; 4.2 is a separate compatibility project |

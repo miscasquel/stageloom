@@ -41,10 +41,11 @@ Blender                                          Rhino 9 / Grasshopper
   returns, mixed kinds included.
 - **Stage Out** takes one generic `Geometry` input: mesh, curve, point cloud, SubD,
   or Brep. Everything is converted to the protocol's sections.
-- **SubD** is a control cage with edge-crease tags. Flag a mesh stack object
-  with **Base is a SubD cage** in the panel and Blender sends `subd.*`; the GH
-  side builds a SubD from the cage and applies the tags. Semi-sharp and vertex
-  creases are not available from RhinoCommon, and the stage says so.
+- **SubD** is a control cage with edge-crease tags. Toggle the SubD button in
+  a mesh stage's header (the Subdivision Surface modifier icon) and Blender
+  sends `subd.*` for that stage; the GH side builds a SubD from the cage and
+  applies the tags. Each stage has its own flag. Semi-sharp and vertex creases
+  are not available from RhinoCommon, and the stage says so.
 - **Curves** are exact by construction: `MakePiecewiseBezier` splits them into
   single rational Bezier spans, each of which Blender holds exactly as a NURBS
   spline with its weights. Poly, NURBS of any order 2–6, Blender Bezier splines,

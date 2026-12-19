@@ -820,20 +820,33 @@ class STAGELOOM_OT_clear_bake(EditableStageOperatorMixin, bpy.types.Operator):
         return {"FINISHED"}
 
 
-class STAGELOOM_OT_copy_key(StageOperatorMixin, bpy.types.Operator):
-    bl_idname = "stageloom.copy_key"
-    bl_label = "Copy stage name"
-    bl_description = "Copy this stage's name, to paste into the Grasshopper components"
+class STAGELOOM_OT_toggle_subd(EditableStageOperatorMixin, bpy.types.Operator):
+    bl_idname = "stageloom.toggle_subd"
+    bl_label = "Base is a SubD cage"
+    bl_description = "Treat this stage's input mesh as a SubD control cage"
+    bl_options = {"REGISTER", "UNDO"}
 
     index: IntProperty(name="Index", default=-1)
+
+    @classmethod
+    def poll(cls, context):
+        if not super().poll(context):
+            return False
+        if getattr(context.object, "type", None) != "MESH":
+            cls.poll_message_set("SubD cage applies to mesh objects")
+            return False
+        return True
 
     def execute(self, context):
         _obj, _record, stage = _stage(context, self.index)
         if stage is None:
             return {"CANCELLED"}
-        name = stack_mod.stage_name(stage)
-        context.window_manager.clipboard = name
-        self.report({"INFO"}, "Copied stage name %s" % name)
+        stage.subd = not stage.subd
+        self.report(
+            {"INFO"},
+            "Stage %s is %sa SubD cage"
+            % (stack_mod.stage_name(stage), "" if stage.subd else "not "),
+        )
         return {"FINISHED"}
 
 
@@ -862,7 +875,7 @@ _OPERATOR_CLASSES = (
     STAGELOOM_OT_clear_bake,
     STAGELOOM_OT_key_all,
     STAGELOOM_OT_purge_orphans,
-    STAGELOOM_OT_copy_key,
+    STAGELOOM_OT_toggle_subd,
     STAGELOOM_OT_start_server,
 )
 

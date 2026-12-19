@@ -536,7 +536,7 @@ def _process_stage(obj, record, stage):
         "rid": rid,
         "nonce": stage.nonce,
         "params": props.cast_values(obj, stage),
-        "geom": {"mode": mode, "hash": geom_hash, "subd": bool(record.subd)},
+        "geom": {"mode": mode, "hash": geom_hash, "subd": bool(stage.subd)},
         "units": "m",
         "space": "stack-local",
         # This client reads multi-part definition entries. An old GH ignores
@@ -629,7 +629,7 @@ def _prefix_sections(obj, record, stage):
         return [], _empty_geometry_hash(), [], []
 
     if obj.type == "SURFACE":
-        subd = bool(record.subd)
+        subd = bool(stage.subd)
         notes = []
         sections, attributes = geometry_io.object_to_sections(
             obj, as_subd=subd, notes=notes
@@ -639,7 +639,7 @@ def _prefix_sections(obj, record, stage):
 
     modifier = nodes.modifier_of(obj, stage)
     index = _modifier_index(obj, modifier)
-    revision = _prefix_revision(obj, record)
+    revision = _prefix_revision(obj, stage)
     # Keyed by identity, not by name: as_pointer() is stable for the session and
     # keeps no reference, so a deleted object does not live on through this dict.
     memo_key = (obj.as_pointer(), stage.key)
@@ -654,7 +654,7 @@ def _prefix_sections(obj, record, stage):
         _set_input_warnings(stage, memo.get("notes"))
         return memo["sections"], memo["geom_hash"], memo["attributes"], memo["definitions"]
 
-    subd = bool(record.subd)
+    subd = bool(stage.subd)
     batched = None
     if ENGINE.prefix_batching:
         pointer = obj.as_pointer()
@@ -734,7 +734,7 @@ def _build_prefix_batch(obj, record, stage=None):
         # evaluate, and the empty batch stays empty.
         ENGINE.prefix_batch_built = True
         return
-    results = _clone_prefixes(obj, stages, bool(record.subd))
+    results = _clone_prefixes(obj, stages)
     pointer = obj.as_pointer()
     ENGINE.prefix_batch.update(
         {(pointer, key): value for key, value in results.items()}
@@ -743,7 +743,7 @@ def _build_prefix_batch(obj, record, stage=None):
     ENGINE.stats()["prefix_clones"] += len(results)
 
 
-def _clone_prefixes(obj, stages, subd):
+def _clone_prefixes(obj, stages):
     """One guarded depsgraph update for several prefix clones.
 
     Cleanup deliberately skips the per-clone `view_layer.update()`: each one
@@ -782,7 +782,7 @@ def _clone_prefixes(obj, stages, subd):
                     notes = []
                     sections, attributes, definitions = (
                         geometry_io.geometry_set_to_sections(
-                            geometry, as_subd=subd, notes=notes,
+                            geometry, as_subd=bool(stage.subd), notes=notes,
                             blocks_2=_peer_blocks_2(stage.key),
                         )
                     )
@@ -957,18 +957,19 @@ def _sections_hash(sections, attributes=None, definitions=None):
     return hashing.geometry_hash(raw)
 
 
-def _prefix_revision(obj, record):
-    """What the memo compares: the depsgraph generation, the SubD cage flag and
-    the frame.
+def _prefix_revision(obj, stage):
+    """What the memo compares: the depsgraph generation, the stage's SubD cage
+    flag and the frame.
 
     The generation moves on every update Blender reports and on every engine
     write a later stage must see; a memo is valid only while nothing has been
     tagged since it was read. One counter for the whole graph, deliberately:
     Python cannot ask a node tree what it depends on, and a hand-maintained
     list of references is silent stale geometry when it misses one. The frame
-    (a frame change tags nothing) and the SubD cage flag are read directly.
+    (a frame change tags nothing) and this stage's SubD cage flag are read
+    directly, so two stages on one object can differ.
     """
-    return (ENGINE.prefix_epoch, bool(record.subd), helpers.frame_of(obj))
+    return (ENGINE.prefix_epoch, bool(stage.subd), helpers.frame_of(obj))
 
 
 def _bump_epochs(depsgraph=None):

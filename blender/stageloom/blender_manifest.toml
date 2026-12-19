@@ -27,4 +27,3 @@ wheels = ["./wheels/websockets-17.2-py3-none-any.whl"]
 [permissions]
 network = "Listen on localhost for the Grasshopper connection"
 files = "Write the add-on's logs under the data root"
-clipboard = "Copy the stage name to paste into Grasshopper"

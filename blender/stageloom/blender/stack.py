@@ -245,6 +245,13 @@ class StageloomStage(bpy.types.PropertyGroup):
     key: StringProperty(name="Key", default="")
     # Previous pre-unification display label, kept for diagnostics only.
     label: StringProperty(name="Legacy Label", default="")
+    # Whether this stage's base geometry is a SubD control cage (mesh stages).
+    # A SubD cage travels as subd.* sections, carrying edge-crease tags.
+    subd: BoolProperty(
+        name="SubD cage",
+        default=False,
+        update=_stage_changed,
+    )
     # Derived from the modifier's own visibility flags on every pass: a stage is
     # active while its modifier is visible in any context (viewport, render or
     # edit mode), and disabled only when all three are off. Kept as a field so
@@ -318,9 +325,10 @@ class StageloomStack(bpy.types.PropertyGroup):
     """Per-object stack record. `stack_id` scopes the stage's session state."""
 
     stack_id: StringProperty(name="Stack ID", default="")
-    # A mesh stack flagged as a SubD control cage travels as subd.* sections
-    # (protocol §5); the GH side builds a SubD from it and tags the creases.
-    subd: BoolProperty(name="SubD cage", default=False)
+    # Legacy stack-level flag from before SubD became per-stage. Migrated onto
+    # every existing stage on the next rebuild and then cleared; kept declared
+    # so older files load the setting this property holds.
+    subd: BoolProperty(name="Legacy SubD cage", default=False, options={"HIDDEN"})
     stages: CollectionProperty(type=StageloomStage)
 
 

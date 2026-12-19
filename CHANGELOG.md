@@ -36,16 +36,21 @@ and 0.8.2 makes no formal native-parity claim.
 ### Changed
 
 - **The stage card follows the compact layout.** The top row is the stage icon,
-  inline name field, Pull, Freeze and Copy, followed by Bake stage and the
-  Parameters box. A disconnected stage swaps its leading icon for the
-  disconnected icon instead of spending a row on state text.
+  inline name field, Pull, Freeze and—on mesh objects—a SubD toggle, followed
+  by Bake stage and the Parameters box. A disconnected stage swaps its leading
+  icon for the disconnected icon instead of spending a row on state text.
 - **The stage name is the Grasshopper key.** New stages get predictable
   Blender-style names (`stage.000`, `stage.001`, ...), globally across the file.
   Editing the inline name rekeys the stage's parameters, animation, helpers,
   node group and modifier in place; the separate Label and Key rows are gone.
-  The Copy button copies the name. Existing `.blend` stages keep their old key
-  as the name so existing Grasshopper definitions continue to match, with the
-  old display label retained in Diagnostics.
+  Existing `.blend` stages keep their old key as the name so existing
+  Grasshopper definitions continue to match, with the old display label
+  retained in Diagnostics.
+- **SubD cage is a per-stage toggle.** The Copy stage name button is replaced
+  by a button using Blender's Subdivision Surface modifier icon; it marks that
+  stage's input base as a SubD cage, independently of other stages on the same
+  object. The old stack-level setting migrates onto every existing stage of
+  that stack. The now-unused clipboard permission was removed.
 - **Secondary detail moved to Diagnostics.** Generator/no Stage In, one-way/no
   Stage Out, legacy labels, warnings, input-conversion notes and duplicate-name
   resolution now live in the collapsed Diagnostics panel. A duplicate-name

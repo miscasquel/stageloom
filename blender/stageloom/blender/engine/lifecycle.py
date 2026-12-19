@@ -209,6 +209,18 @@ def _rekey_stage_data(obj, record, stage, new_key, drop_bake_markers=False):
     return True
 
 
+def _migrate_legacy_subd_flags():
+    """Carry an old stack-level SubD cage flag onto every stage of that stack."""
+    for obj in bpy.data.objects:
+        record = stack_mod.stack_of(obj)
+        if record is None or not getattr(record, "subd", False):
+            continue
+        for stage in record.stages:
+            if not stage.subd:
+                stage.subd = True
+        record.subd = False
+
+
 def _reconcile_stage_names():
     """Make each uniquely named stage's committed key equal its name.
 
@@ -315,6 +327,7 @@ def _rebuild_index_locked():
     pointer identity, never an object name. A conflict stops sends and applies
     for every claimant until a rename gives each stage a unique name.
     """
+    _migrate_legacy_subd_flags()
     _reconcile_stage_names()
     ENGINE.stage_index.clear()
     del ENGINE.stack_objects[:]
