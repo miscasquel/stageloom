@@ -10,6 +10,13 @@ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License in LICENSE for
 more details.
 
+Credits
+
+Stageloom is free software under GPL-3.0-or-later. If you borrow its code
+or ideas for another project, please consider crediting "Stageloom by
+Miquel Oller" with a link to this repository. This is a request, not an
+extra licence condition.
+
 Third-party components
 
 - websockets (BSD-3-Clause) - the official wheel bundled under
