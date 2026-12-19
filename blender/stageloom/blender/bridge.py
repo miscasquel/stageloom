@@ -563,21 +563,6 @@ def session_is_open(session_id):
         return bool(session is not None and session.open)
 
 
-def session_is_accepted(session_id):
-    with _LOCK:
-        session = _SESSIONS.get(session_id)
-        return bool(session is not None and session.open and session.accepted)
-
-
-def accepted_session_count():
-    with _LOCK:
-        return sum(
-            1
-            for session in _SESSIONS.values()
-            if session.open and session.accepted
-        )
-
-
 def session_owns(session_id, stage_key):
     with _LOCK:
         session = _SESSIONS.get(session_id)
@@ -734,16 +719,6 @@ def set_version_error(message):
         state["version_error"] = message or ""
 
 
-def set_connected(doc):
-    with _LOCK:
-        state["connected"] = True
-        state["doc"] = doc or ""
-        state["connected_at"] = time.time()
-        state["error"] = ""
-        state["version_error"] = ""
-        _publish_locked()
-
-
 def set_disconnected(reason=""):
     with _LOCK:
         state["connected"] = False
@@ -765,9 +740,4 @@ def set_listening(listening):
             state["version_warning"] = ""
 
 
-def set_clients(count):
-    """How many client sockets the server is holding. A frame can only be
-    delivered to a non-zero number of them."""
-    with _LOCK:
-        state["clients"] = int(count)
-        _publish_locked()
+

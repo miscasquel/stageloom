@@ -116,11 +116,6 @@ def write_color_attribute(owner, colors, section_name):
             pass
 
 
-def sections_by_name(sections):
-    """A section list as name -> values, the last definition winning."""
-    return {name: values for name, _dtype, values in sections}
-
-
 def crv_sections(prefix, points, counts, types, orders, modes, cyclic):
     """The six ``crv.*`` sections of one curve batch; ``points`` is float N×4."""
     name = prefix + "crv"

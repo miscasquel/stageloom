@@ -1049,14 +1049,6 @@ def _selected_mesh_group(sections, definition=None, part=None, parts=1):
         return None
 
 
-def _rows_of(sections, prefix):
-    """The decoded row pairs of one scope as ``[(definition index, matrix)]``.
-
-    Both halves are all-or-nothing; a missing or mismatched pair is reported.
-    """
-    return _rows_from_summary(_row_pair(sections, prefix))
-
-
 def _apply_instance_rows(obj, stage, definitions, top_rows, nested_rows,
                          prepared_top=None, prepared_nested=None):
     """The row pairs: each definition's top-level rows fill its row cloud, and

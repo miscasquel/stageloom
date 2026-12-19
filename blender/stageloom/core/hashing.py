@@ -9,8 +9,6 @@ import hashlib
 
 from ._protocol_tables import HASH_SECTION_ORDER as HASH_SECTION_ORDER
 
-B_PREFIX = b"sha256:"
-
 # HASH_SECTION_ORDER is generated from protocol/sections.json. It is the order
 # the protocol fixes for the geometry hash (protocol §5 table order). Sections
 # not present are skipped, in this order.

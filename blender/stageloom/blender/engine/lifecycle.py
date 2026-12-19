@@ -855,8 +855,3 @@ def push(obj=None):
     request_again(obj, skip_frozen=True)
 
 
-def _mark_object_dirty(obj):
-    ENGINE.ensure_active()
-    ENGINE.dirty.add(obj.name)
-    ENGINE.mark_hot()
-

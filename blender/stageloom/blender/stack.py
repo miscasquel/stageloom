@@ -325,16 +325,6 @@ def ensure_stack(obj):
     return record
 
 
-def stage_of(obj, key):
-    record = stack_of(obj)
-    if record is None:
-        return None
-    for stage in record.stages:
-        if stage.key == key:
-            return stage
-    return None
-
-
 def is_generator(stage):
     """Whether the stage's GH definition has no Stage In.
 

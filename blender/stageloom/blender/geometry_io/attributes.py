@@ -9,7 +9,7 @@ import numpy as np
 from ...core import attributes as attr_mod
 from .. import validation
 
-from .common import (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE, GeometryIOError,
+from .common import (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE,
                      _active_color, _count_note)
 
 # Blender attribute type -> (foreach property, dtype). The dtype matters:
@@ -613,13 +613,3 @@ def _domain_length(owner, domain):
     return None
 
 
-def _decode_strings(values, offsets):
-    """The wire's concatenated UTF-8 bytes plus per-string lengths, as bytes.
-
-    Delegates to the shared validator so STRING splitting (range, exact cover
-    and strict UTF-8) has one owner.
-    """
-    data, problem = validation.decode_strings(values, offsets)
-    if problem is not None:
-        raise GeometryIOError(problem)
-    return data

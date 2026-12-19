@@ -55,11 +55,6 @@ def _clear_report(stage):
     ENGINE.playback_reports.pop(stage.key, None)
 
 
-def _reset_reports():
-    """Forget the per-stage dedup lines of a session that just ended."""
-    ENGINE.playback_reports.clear()
-
-
 def _playback_hard_cap():
     """The finite cap that applies even when the preference says "no timeout"."""
     try:

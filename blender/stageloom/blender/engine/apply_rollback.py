@@ -30,13 +30,6 @@ from ..geometry_io import attributes as geometry_attributes
 from ...core import attributes as attributes_mod
 
 
-_DATA_KIND = {
-    "MESH": "mesh",
-    "CURVE": "curve",
-    "POINTCLOUD": "pointcloud",
-}
-
-
 def _data_kind(data):
     if isinstance(data, bpy.types.Mesh):
         return "mesh"

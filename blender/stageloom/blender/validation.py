@@ -201,11 +201,6 @@ def value_dtype(values):
     return UNTYPED
 
 
-def numpy_dtype(dtype):
-    """The little-endian numpy dtype spelling for a protocol dtype."""
-    return NUMPY_DTYPES[dtype]
-
-
 def split_definition_name(name):
     """``(index, part, rest)`` for an ``idef.`` section, else ``(None, None, name)``.
 

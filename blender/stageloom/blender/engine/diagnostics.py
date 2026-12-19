@@ -8,16 +8,6 @@ import bpy
 from .runtime import ENGINE
 
 
-def _timed_since(started):
-    """Milliseconds elapsed since a `time.monotonic()` stamp."""
-    return ENGINE.timed_since(started)
-
-
-def _record_timing(record, stage, field, value):
-    """Keep the last measured latency of one stage field."""
-    ENGINE.record_timing(record, stage, field, value)
-
-
 def stage_timings(stack_id, stage_key):
     """The last measured pass latencies of one stage, in milliseconds.
 
