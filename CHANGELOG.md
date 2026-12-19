@@ -13,44 +13,64 @@ Notable changes to this project, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.2] - 2026-12-18
+## [0.9.0] - 2026-12-19
 
-This is a reliability and correctness patch on top of 0.8.1. It fixes every
-open product issue from the post-0.8.1 audit: connection and session isolation,
-solve and playback ordering, atomic response application, strict validation of
-incoming geometry, point and attribute fidelity, and bake/playback gating across
-objects. The wire protocol, golden fixtures and `out_hash` are unchanged.
+This is the release candidate for 1.0. It freezes protocol v1, adds a version
+handshake between the add-on and plugin, and lets Grasshopper documents saved by
+earlier versions gain new parameters and outputs on load. The stage panel is
+compact, a stage's name is its Grasshopper key, and the SubD cage toggle is per
+stage.
 
-**Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
-(Grasshopper scans `Libraries` only on load). The Blender add-on upgrades in
-place; existing `.blend` stages, parameters, keyframes, helpers and animation
-are preserved. Protocol v1, the fourteen golden fixtures and existing `.blend`
-files are unchanged: existing stages keep their old key as the new stage name, so
-existing Grasshopper definitions keep matching with no re-bake, re-freeze or
-migration needed. Generic
-`FLOAT_COLOR` attributes now carry raw numeric values with no implicit
-colour-space conversion; native `mesh.colors` and `pts.colors` keep their
-explicit sRGB u8 conversion. Native Windows/Rhino acceptance remains informal
-and 0.8.2 makes no formal native-parity claim.
+**Upgrade:** update both halves together: rebuild and redeploy
+`Stageloom.gha`, restart Rhino (Grasshopper scans `Libraries` only on load), and
+install the 0.9.0 Blender extension. Protocol headers are now `v: 1`; 0.8.x
+peers used the pre-launch draft label and are refused with `proto_mismatch`, so
+mixed 0.8.x/0.9.0 pairs do not connect. Existing `.blend` stages, parameters,
+keyframes, helpers and animation are preserved: stages keep their old key as
+their name, and a stack-level SubD setting migrates to every stage on that
+stack. Older Grasshopper definitions keep their components, data and wires and
+gain newer declarations on load, with no rebuild required. Native Windows/Rhino
+acceptance is being tested with this candidate; 0.9.0 makes no formal
+native-parity claim.
+
+### Added
+
+- **Add-on/plugin version handshake.** `hello` now carries the plugin's
+  semantic `app` version and the `handshake/1` capability; Blender answers with
+  `welcome` and refuses incompatible or malformed peers with `version_mismatch`
+  before claiming a stage. Newer peer versions are accepted, older ones down to
+  two minor versions back in the same major line, and every accepted pair with
+  different versions warns visibly that behavior may differ; only identical
+  versions connect silently. A legacy peer without the capability stays on the
+  existing shims, connects, and is warned that the handshake was absent.
+- **Grasshopper component `Read()` migration.** Stage In, Stage Out, Param,
+  Attribute Get/Set, Point Cloud Points and Stageloom Connection gain newer
+  declared inputs and outputs when an older document loads. Saved parameters
+  keep their IDs, values and wires; Param keeps its saved optional-input list;
+  no document rebuild is needed.
 
 ### Changed
 
+- **Protocol v1 is frozen for 1.0.** The pre-launch draft header label `2` was
+  renumbered to `1` across the codec, generated tables and golden fixtures; the
+  framing layout is otherwise unchanged. The v1 wire contract is additive from
+  here and a breaking change needs a version bump.
 - **The stage card follows the compact layout.** The top row is the stage icon,
   inline name field, Pull, Freeze and—on mesh objects—a SubD toggle, followed
   by Bake stage and the Parameters box. A disconnected stage swaps its leading
   icon for the disconnected icon instead of spending a row on state text.
 - **The stage name is the Grasshopper key.** New stages get predictable
-  Blender-style names (`stage.000`, `stage.001`, ...), globally across the file.
-  Editing the inline name rekeys the stage's parameters, animation, helpers,
-  node group and modifier in place; the separate Label and Key rows are gone.
-  Existing `.blend` stages keep their old key as the name so existing
+  Blender-style names (`stage.000`, `stage.001`, ...), globally across the
+  file. Editing the inline name rekeys the stage's parameters, animation,
+  helpers, node group and modifier in place; the separate Label and Key rows
+  are gone. Existing `.blend` stages keep their old key as the name so existing
   Grasshopper definitions continue to match, with the old display label
   retained in Diagnostics.
-- **SubD cage is a per-stage toggle.** The Copy stage name button is replaced
-  by a button using Blender's Subdivision Surface modifier icon; it marks that
-  stage's input base as a SubD cage, independently of other stages on the same
-  object. The old stack-level setting migrates onto every existing stage of
-  that stack. The now-unused clipboard permission was removed.
+- **SubD cage is a per-stage toggle.** A button using Blender's Subdivision
+  Surface modifier icon marks that stage's input base as a SubD cage,
+  independently of other stages on the same object. The old stack-level
+  setting migrates onto every existing stage of that stack. The now-unused
+  clipboard permission was removed.
 - **Secondary detail moved to Diagnostics.** Generator/no Stage In, one-way/no
   Stage Out, legacy labels, warnings, input-conversion notes and duplicate-name
   resolution now live in the collapsed Diagnostics panel. A duplicate-name
@@ -61,6 +81,27 @@ and 0.8.2 makes no formal native-parity claim.
   applies for them. Renaming to a free name or **Resolve duplicate name** in
   Diagnostics (which takes the next default name) clears it, with parameter
   data preserved.
+- **Rhino 9 is the build and deploy target.** Build and deploy scripts default
+  to Rhino 9 under wine; Rhino 8 is not a supported target from 0.9 onward.
+
+## [0.8.2] - 2026-12-18
+
+This is a reliability and correctness patch on top of 0.8.1. It fixes every
+open product issue from the post-0.8.1 audit: connection and session isolation,
+solve and playback ordering, atomic response application, strict validation of
+incoming geometry, point and attribute fidelity, and bake/playback gating across
+objects. There is no new feature, and the wire protocol, golden fixtures and
+`out_hash` are unchanged.
+
+**Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
+(Grasshopper scans `Libraries` only on load). The Blender add-on upgrades in
+place; existing `.blend` stages, parameters, keyframes, helpers and animation
+are preserved. Protocol v2, the fourteen golden fixtures and existing `.blend`
+files are unchanged: no re-bake, re-freeze or migration is needed. Generic
+`FLOAT_COLOR` attributes now carry raw numeric values with no implicit
+colour-space conversion; native `mesh.colors` and `pts.colors` keep their
+explicit sRGB u8 conversion. Native Windows/Rhino acceptance remains informal
+and 0.8.2 makes no formal native-parity claim.
 
 ### Fixed
 

@@ -553,14 +553,13 @@ def scenario_instances(args, report):
     points = point_cloud_object("instance-points", positions)
     holder = instance_holder("instance-holder", source, points)
     stage = add_stage(holder, "Instances")
-    record = stack_mod.stack_of(holder)
 
     def cold_prefix():
         lifecycle._forget_prefix(holder, stage.key)
         ENGINE.prefix_memo.pop((holder.as_pointer(), stage.key), None)
         modifier = nodes.modifier_of(holder, stage)
         index = request_mod._modifier_index(holder, modifier)
-        return request_mod._clone_prefix(holder, index, bool(record.subd), stage.key)
+        return request_mod._clone_prefix(holder, index, bool(stage.subd), stage.key)
 
     # The prefix and repeated apply are gated; 25 samples keep one scheduler
     # outlier out of the p95 tail (the top 5% of 25 is the 24th value).

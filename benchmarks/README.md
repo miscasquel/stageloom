@@ -83,7 +83,7 @@ baseline matrix; it is a local/release check with structural assertions.
 
 | Shape | Construction | Structural assertions |
 |---|---|---|
-| 200 stages | one mesh object with **200 stage records** (one stack, not 200 objects) | 200 record labels in creation order, 200 unique keys, 200 modifiers, a forced index rebuild with 200 keys / 200 owners / no conflicts, `ordered_stages` in record order, a 200-row panel draw with one Pull per stage and no index rebuild, and a no-client engine pass with zero prefix clones |
+| 200 stages | one mesh object with **200 stage records** (one stack, not 200 objects) | 200 record names in creation order, 200 unique keys, 200 modifiers, a forced index rebuild with 200 keys / 200 owners / no conflicts, `ordered_stages` in record order, a 200-row panel draw with one Pull per stage and no index rebuild, and a no-client engine pass with zero prefix clones |
 | 100k triangles | one **exactly 100,000-triangle** mesh (250 × 200 quads = 50,000 quads, 50,451 vertices) | the source, fresh apply and in-place target all report 100,000 loop triangles; read keeps 50,000 faces and 200,000 loop indices; the in-place call runs with `_topology_matches` patched to raise and moves positions without changing the faces |
 | 10k instances | one 2-triangle definition on a **10,000-point cloud** | one definition, 10,000 `inst.ref_def` rows all referencing definition 0, 10,000 4×4 transforms with the point translations, one 10,000-point row cloud, one definition collection, 10,000 evaluated instances, one instance reference, and group reuse on the repeated apply |
 
@@ -369,7 +369,7 @@ blender -b --factory-startup --online-mode \
   --out /tmp/opencode/stageloom-live --kind both
 
 # Measure one scene through a live Grasshopper connection. Run it with the
-# installed 0.8.2 extension and an enabled Online Access preference.
+# installed 0.9.0 extension and an enabled Online Access preference.
 blender -b /tmp/opencode/stageloom-live/instances-13.blend --online-mode \
   --python benchmarks/live_client.py -- \
   --out /tmp/opencode/stageloom-live/instances-preview-on.json \

@@ -190,7 +190,7 @@ namespace Stageloom
                     hello["type"] = "hello";
                     // Keep in sync with blender_manifest.toml (the release path
                     // enforces that one) and the example in docs/protocol.md.
-                    hello["client"] = "Stageloom 0.8.2";
+                    hello["client"] = "Stageloom 0.9.0";
                     // Optional additive field (protocol §4.1, §8): the semantic
                     // app version for the compatibility handshake.
                     hello["app"] = Compatibility.AppVersion;

@@ -1,0 +1,654 @@
+{
+  "format": "stageloom-soak-report/1",
+  "meta": {
+    "timestamp": "2026-12-19T15:52:29",
+    "blender": "5.3.0",
+    "python": "3.13.13",
+    "os": "Linux",
+    "arch": "x86_64",
+    "platform": "Linux-7.3.9-2-cachyos-x86_64-with-glibc2.44",
+    "processor": "AMD Ryzen 7 7700X 8-Core Processor",
+    "quick": true,
+    "duration_requested": 20,
+    "command": "blender -b --factory-startup --online-mode --python-exit-code 1 --python benchmarks/soak.py -- --quick --out benchmarks/results/2026-12-19-soak-quick.json",
+    "data_root": "/tmp/stageloom-soak-7lhw0umd",
+    "undo_operator": "probed after setup",
+    "native_bake": "Blender Geometry Nodes bake (headless)",
+    "native_windows_rhino": "deferred until after 0.8.0; not run"
+  },
+  "ok": true,
+  "cycles": 40,
+  "loop_seconds": 20.367468662007013,
+  "operations": {
+    "bookkeeping_checks": 122,
+    "stage_add": 40,
+    "request_full": 40,
+    "request_ref": 40,
+    "stage_rename": 40,
+    "object_rename": 40,
+    "undo_handlers": 40,
+    "redo_handlers": 40,
+    "playback_frames": 120,
+    "playback_cycles": 40,
+    "disabled_cycles": 40,
+    "freeze_cycles": 40,
+    "definition_seeds": 40,
+    "stage_delete": 40,
+    "object_delete_cycles": 8,
+    "native_bake_cycles": 4,
+    "clear_bake_cycles": 4,
+    "reconnects": 3
+  },
+  "recoveries": {
+    "stale-answer": 43,
+    "reconnect": 3
+  },
+  "recovery_samples": [
+    {
+      "cycle": 1,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 2,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 3,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 4,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 5,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 6,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 7,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 8,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 9,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 10,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 11,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 12,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 13,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 13,
+      "kind": "stale-answer",
+      "detail": "reconnect stale answer"
+    },
+    {
+      "cycle": 13,
+      "kind": "reconnect",
+      "detail": "stopped and restarted 4 client(s)"
+    },
+    {
+      "cycle": 14,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 15,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 16,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 17,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    },
+    {
+      "cycle": 18,
+      "kind": "stale-answer",
+      "detail": "undo stale answer"
+    }
+  ],
+  "checks": [
+    {
+      "name": "bake: clear finished",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: clear released the chain",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: file is saved",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: frame 1 scale",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: frame 2 scale",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: frame 3 scale",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: frozen chain sends nothing on a scrub",
+      "runs": 12,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: native entry present",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: operator finished",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: packed target",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: stage modifier exists",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: three distinct per-frame outputs",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bake: token and markers",
+      "runs": 4,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "bridge: no unexpected error at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: helper/definition/cloud names removed",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: modifier exists",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: node group removed",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: playback report removed",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: runtime and pending removed",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: stage parameters removed",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "delete: verify removed",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "disable: disabled stage sends nothing",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "disable: enabling asks again",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "disable: modifier exists",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: dirty empty at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: flags and escrow clear at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: no pending at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: no playback reports at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: prefix memo bounded",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: runtimes describe live stages only",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: sent rows are live and well shaped",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: trace ring bounded",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "engine: verify empty at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "freeze: flag state is frozen",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "freeze: frozen stage sends nothing",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "helpers: every kind exists",
+      "runs": 528,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "mode: object mode at rest",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "object delete: helper plumbing swept",
+      "runs": 8,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "object delete: node group swept",
+      "runs": 8,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "object delete: parameter namespace removed with the object",
+      "runs": 8,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "object delete: session state pruned",
+      "runs": 8,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "object delete: stack removed from the registry",
+      "runs": 8,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: every frame synced",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: frame 1 applied",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: frame 1 ready",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: frame 2 applied",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: frame 2 ready",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: frame 3 applied",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: frame 3 ready",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "playback: stage settled after stop",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "plumbing: no orphan helper/definition/cloud",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "plumbing: no orphan stage group",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "reconnect stale answer: stale answer dropped",
+      "runs": 3,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "reconnect: clients stopped",
+      "runs": 3,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "reconnect: every stage asked again",
+      "runs": 12,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "reconnect: every stage is ok",
+      "runs": 12,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "reconnect: pending waits dropped",
+      "runs": 3,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "reconnect: stages become disconnected",
+      "runs": 3,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "registry: every key has one owner",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "registry: no conflicts",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "registry: stack objects match the scene",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "registry: stage keys match the scene",
+      "runs": 122,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "rename: no old-name plumbing",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "rename: object keeps its helper set",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "rename: stage keeps its helper, group and parameter namespace",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "request: schema published a float param",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "teardown: engine dormant",
+      "runs": 1,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "teardown: no helper plumbing or groups",
+      "runs": 1,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "teardown: registry empty",
+      "runs": 1,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "teardown: session state empty",
+      "runs": 1,
+      "failures": 0,
+      "last_detail": ""
+    },
+    {
+      "name": "undo stale answer: stale answer dropped",
+      "runs": 40,
+      "failures": 0,
+      "last_detail": ""
+    }
+  ],
+  "failed_checks": [],
+  "bake": {
+    "native_operator": true,
+    "native_attempts": 4,
+    "native_successes": 4,
+    "marker_fallback_runs": 0,
+    "limitation": ""
+  },
+  "undo": {
+    "operator_available": false,
+    "operator_error": "poll returned False in background mode",
+    "engine_handler_cycles": 40,
+    "global_undo_disabled": true,
+    "limitation": "bpy.ops.ed.undo()/redo() poll fails in background mode; the engine's undo/redo handlers (the code a real history step runs) are exercised instead"
+  },
+  "rss_mb_start": 363.1328125,
+  "rss_mb_end": 368.08203125,
+  "rss_mb_peak": 368.078125,
+  "rss_mb_max_cycle": 368.08203125,
+  "cycle_seconds_max": 0.8685530399961863,
+  "cycle_limit_seconds": 20.0,
+  "final": {
+    "stack_objects": 3,
+    "stages": 4,
+    "stage_index_keys": 4,
+    "stage_owners": 4,
+    "stage_claims": 4,
+    "stage_conflicts": 0,
+    "runtimes": 4,
+    "pending_stages": 0,
+    "dirty": 0,
+    "verify": 0,
+    "prefix_memo": 4,
+    "playback_reports": 0,
+    "helper_objects": 12,
+    "definition_collections": 0,
+    "instance_clouds": 0,
+    "nested_clouds": 0,
+    "node_groups": 4,
+    "orphan_plumbing": 0,
+    "orphan_groups": 0,
+    "bpy_objects": 15,
+    "bpy_meshes": 7,
+    "bpy_curves": 4,
+    "bpy_pointclouds": 4,
+    "bpy_collections": 1,
+    "bpy_node_groups": 4
+  },
+  "after_teardown": {
+    "stack_objects": 0,
+    "stages": 0,
+    "stage_index_keys": 0,
+    "stage_owners": 0,
+    "stage_claims": 0,
+    "stage_conflicts": 0,
+    "runtimes": 0,
+    "pending_stages": 0,
+    "dirty": 0,
+    "verify": 0,
+    "prefix_memo": 0,
+    "playback_reports": 0,
+    "helper_objects": 0,
+    "definition_collections": 0,
+    "instance_clouds": 0,
+    "nested_clouds": 0,
+    "node_groups": 0,
+    "orphan_plumbing": 0,
+    "orphan_groups": 0,
+    "bpy_objects": 0,
+    "bpy_meshes": 0,
+    "bpy_curves": 0,
+    "bpy_pointclouds": 0,
+    "bpy_collections": 1,
+    "bpy_node_groups": 0
+  },
+  "failures": [],
+  "unclassified_exceptions": [],
+  "wall_seconds": 20.579514362005284
+}

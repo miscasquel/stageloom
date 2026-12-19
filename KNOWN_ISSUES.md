@@ -1,9 +1,10 @@
 # Known issues
 
-**Status:** 0.8.2, verified 2026-12-18.
+**Status:** 0.9.0, verified 2026-12-19.
 The original audit was against HEAD `18d22c2` on 2026-12-16; every product
-issue in that list is fixed with regression coverage recorded below and ships
-in 0.8.2. Remaining entries are environment-only verification limits and a local
+issue in that list is fixed with regression coverage recorded below and shipped
+in 0.8.2. 0.9.0 is the 1.0 release candidate; the remaining entries are
+deliberate scope limits, environment-only verification limits and a local
 build-artifact note, not open code defects.
 
 This file lists known defects, reliability limits, and explicit scope
@@ -62,8 +63,15 @@ These are scope decisions, not regressions. See [docs/plan.md](docs/plan.md) and
   Curve helper cannot store them.
 - SubD semi-sharp and vertex creases are not carried.
 - Grasshopper 2 and Rhino on macOS are not supported through 1.0.
+- Upgrading to 0.9.0 requires upgrading the Blender add-on and the Grasshopper
+  plugin together. 0.9.0 renumbered the pre-launch wire header from draft `v: 2`
+  to `v: 1`; 0.8.x peers are refused with `proto_mismatch`, and no shim is
+  carried (ADR 0029).
 - Native Windows/Rhino acceptance is recorded informally, not as a formal
-  parity matrix. Native Rhino geometry/instance checks still skip under Wine.
+  parity matrix. 0.9.0 is the release candidate published for native
+  Windows/Rhino testing; until that matrix is recorded the formal acceptance
+  remains Linux/wine. Native Rhino geometry/instance checks still skip under
+  Wine.
 - C# 5/Mono and the hand-written WebSocket/JSON transport remain through 1.0.
 
 ---
@@ -78,7 +86,7 @@ These are environment or artifact limits, not open code fixes:
   managed assemblies, so those checks run from `scripts/test-gha` and
   `scripts/test-reproducible-gha` on a prepared machine.
 - **`dist/` is a local build artifact.** It is ignored by Git; the current
-  `stageloom-0.8.2.zip` is rebuilt from this tree and is the published v0.8.2
+  `stageloom-0.9.0.zip` is rebuilt from this tree and is the published v0.9.0
   release asset once the release is cut.
 
 ---

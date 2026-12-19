@@ -22,21 +22,17 @@ Blender                                          Rhino 9 / Grasshopper
 └───────────────────────────┘                    └─────────────────────────────────┘
 ```
 
-**0.8.2 is the current release.** It carries the full v1 feature scope:
-meshes, curves, point clouds, SubD cages and Brep outputs (meshed, warned)
-driven by a real Grasshopper definition; named attributes and Grasshopper
-blocks (instances, including nested and multi-part definitions) travelling
-both ways; parameters you can edit and keyframe in Blender; packaged as a
-Blender extension plus a Grasshopper plugin. 0.8.0 was the architecture, speed
-and truth release: the modules behind the feature set have one owner each, the
-performance gate is measured against a stored p50/p95 baseline, and the
-extension zip and `.gha` are reproducible from one version source. 0.8.2 is a
-reliability and correctness patch on top of 0.8.1: it fixes every product issue
-from the post-release audit - connection-session isolation, effective stage
-capabilities, transport limits, immutable solve snapshots, topological
-playback/bake gates, atomic apply with rollback, strict semantic validation,
-and point/attribute fidelity - with no protocol, fixture or `.blend` change.
-[DEMO.md](DEMO.md) walks through the loop.
+**0.9.0 is the current release, the release candidate for 1.0.** It carries the
+full v1 feature scope: meshes, curves, point clouds, SubD cages and Brep
+outputs (meshed, warned) driven by a real Grasshopper definition; named
+attributes and Grasshopper blocks (instances, including nested and multi-part
+definitions) travelling both ways; parameters you can edit and keyframe in
+Blender; packaged as a Blender extension plus a Grasshopper plugin. 0.9.0
+freezes protocol v1, adds the add-on/plugin version handshake and Grasshopper
+component `Read()` migration, makes the stage name the Grasshopper key with
+compact stage cards, and moves the SubD cage toggle to each stage. It is
+published as the 1.0 release candidate so the native Windows/Rhino testing can
+be done. [DEMO.md](DEMO.md) walks through the loop.
 
 ## What works today
 
@@ -56,10 +52,12 @@ and point/attribute fidelity - with no protocol, fixture or `.blend` change.
   Grasshopper definitions continue to match.
 - **Geometry kinds.** Meshes (n-gons and vertex colours), curves (poly, Bezier,
   NURBS, circles, ellipses, arcs), point clouds, SubD control cages with
-  edge-crease tags, and Breps/surfaces (meshed on the way out, lossy). Stage In
-  delivers everything through one generic `Geometry` output - mesh, SubD cage,
-  curves, point cloud, in that order; Stage Out takes any of them on one generic
-  input. A Blender surface object cannot hold a stage (it cannot
+  edge-crease tags, and Breps/surfaces (meshed on the way out, lossy). Each
+  mesh stage has its own SubD toggle in the stage card header (the Subdivision
+  Surface modifier icon), so one stack can mix mesh and SubD-cage stages. Stage
+  In delivers everything through one generic `Geometry` output - mesh, SubD
+  cage, curves, point cloud, in that order; Stage Out takes any of them on one
+  generic input. A Blender surface object cannot hold a stage (it cannot
   take a Geometry Nodes modifier), so convert it to a mesh first. A wire mesh
   (no faces, e.g. a truss line network) travels as one
   two-point curve per loose edge plus a point cloud for vertices with no edge,
@@ -87,9 +85,12 @@ and point/attribute fidelity - with no protocol, fixture or `.blend` change.
   any optional input that has no value and no wire. The parameter list is saved
   with the definition, so the choice sticks.
 - **Protocol.** Binary frames with a canonical JSON header; geometry and
-  parameters in the same stream. The Python and C# codecs share fourteen golden
-  fixtures; the dtype, hash-order, attribute, warning and fixture tables are
-  generated from `protocol/sections.json` and checked for drift in CI.
+  parameters in the same stream. Protocol v1 is frozen for 1.0. `hello` carries
+  the plugin's semantic version and `handshake/1`; Blender answers with
+  `welcome` and refuses incompatible pairs with `version_mismatch`, warning on
+  any accepted version difference. The Python and C# codecs share fourteen
+  golden fixtures; the dtype, hash-order, attribute, warning and fixture tables
+  are generated from `protocol/sections.json` and checked for drift in CI.
 - **Lifecycle.** States (`idle`, `waiting`, `ok`, `error`, `disconnected`,
   `disabled`, `frozen`, `unbound`, `conflict`), timeouts, latest-wins requests,
   and reconnect with backoff. `disabled`/`frozen`/`conflict` follow the stage's
@@ -125,11 +126,11 @@ and point/attribute fidelity - with no protocol, fixture or `.blend` change.
 ## Install
 
 Download both artifacts from the
-[v0.8.2 release](https://github.com/miscasquel/stageloom/releases/tag/v0.8.2).
+[v0.9.0 release](https://github.com/miscasquel/stageloom/releases/tag/v0.9.0).
 
 **1. Blender 5.2 or newer**
 
-1. Download `stageloom-0.8.2.zip`.
+1. Download `stageloom-0.9.0.zip`.
 2. In Blender, open Preferences > Add-ons and press **Install from Disk**
    (the arrow at the top right), then pick the zip and enable **Stageloom**.
 3. Turn **Online Access** on in Preferences > System. The add-on listens on
@@ -181,11 +182,12 @@ The add-on's logs live in its per-user extension data directory by default; the
   (Preferences > System); with it off the panel says so and nothing listens.
 - **Rhino 9 with Grasshopper 1** to run real definitions. Rhino 8 is not a
   supported target from 0.9 onward (0.8.x builds were also run on Rhino 8).
-  Stageloom has been used natively on Windows 11 with Rhino 9 by the maintainer,
-  and an external user has also run it natively; the project's own build and
-  test environment runs Rhino under wine on Linux, so the recorded acceptance
-  matrix remains the Linux/wine one and 0.8.2 makes no formal native-parity
-  claim. macOS needs testing.
+  0.9.0 is the 1.0 release candidate published to exercise the native Windows
+  11 + Rhino 9 route; earlier builds were also used natively on Windows 11 with
+  Rhino 8 and Rhino 9 by the maintainer and an external user. The project's own
+  build and test environment runs Rhino under wine on Linux, so the recorded
+  acceptance matrix remains the Linux/wine one and 0.9.0 makes no formal
+  native-parity claim. macOS needs testing.
 - The Grasshopper half is built from this same repository (`grasshopper/`,
   GPL-3.0-or-later), so no closed component is required.
 
@@ -369,22 +371,26 @@ grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
 
 ## Status and roadmap
 
-- **0.8.2 (2026-12-18) is the current release.** The release tree passed
-  `scripts/check-all` **26/26 in 192.0 s** alone with the 2026-11-17
-  baseline enforced (not rebuilt); all 26 gated deltas were improvements (smallest
-  -18.18% p50 on `roundtrip.full.settle_ms`), with no metric above +5%. The artifacts are
-  `dist/stageloom-0.8.2.zip` (SHA-256 `60fb8486…`) and
-  `grasshopper/build/out/Stageloom.gha` (SHA-256 `3f84af35…`); both
-  reproduce byte-for-byte, the extension was installed and enabled with its
-  round trip passing, and `scripts/check-deployed` reports the deployed plugin
-  current. Release:
-  [v0.8.2](https://github.com/miscasquel/stageloom/releases/tag/v0.8.2).
-- **Next: 0.9**, the release candidate: freeze protocol v1 and the file
-  formats, add GH component migration and the version handshake, and run the
-  full acceptance matrix on the supported platforms.
-- **Then 1.0**, a stability and compatibility release. The plan, workstreams
-  and acceptance gates are in [docs/plan.md](docs/plan.md); no new user-facing
-  feature is planned before 1.0.
+- **0.9.0 (2026-12-19) is the current release, the 1.0 release candidate.** The
+  release tree passed `scripts/check-all` **26/26** (12/12 steps) in **185.4 s**
+  with the 2026-11-17 baseline enforced (not rebuilt); all 26 gated deltas were
+  improvements (smallest -18.18% p50 on `roundtrip.full.settle_ms`), with **171
+  core**, **580 Blender** and **918 C#** checks and coverage **91.84%** core /
+  **85.98%** engine/geometry. `scripts/scale` passed 38/38 checks and `scripts/soak
+  --quick` passed 40 cycles on the tree; the full one-hour soak evidence remains
+  the 2026-11-19 run. The artifacts are `dist/stageloom-0.9.0.zip` (SHA-256
+  `f36245b2…`) and `grasshopper/build/out/Stageloom.gha` (SHA-256 `13fef626…`);
+  both reproduce byte-for-byte, the extension was installed and enabled with
+  its round trip passing, and `scripts/check-deployed` reports the deployed
+  plugin current. It is published for testing on Windows 11 with Rhino 9 and
+  Blender 5.3. Release:
+  [v0.9.0](https://github.com/miscasquel/stageloom/releases/tag/v0.9.0).
+- **Next: 0.10.0**, final polish before 1.0: slight branding/theming and
+  distribution.
+- **Then 1.0.0**, the stability and compatibility release once the supported
+  platform matrix passes. The plan, workstreams and acceptance gates are in
+  [docs/plan.md](docs/plan.md); no new user-facing feature is planned before
+  1.0.
 
 ## Support
 

@@ -1,7 +1,7 @@
 # Listing copy
 
 Copy for the extension platforms (extensions.blender.org for the add-on, Yak
-for the `.gha`), assembled from the 0.8.2 release notes. Keep it in step with
+for the `.gha`), assembled from the 0.9.0 release notes. Keep it in step with
 the README; the platform upload itself is a later decision recorded in
 [plan.md](../plan.md).
 

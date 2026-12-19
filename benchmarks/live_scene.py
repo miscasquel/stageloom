@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import bench  # noqa: E402
+from stageloom.blender import stack as stack_mod  # noqa: E402
 
 
 def parse_args():
@@ -57,7 +58,7 @@ def save_scene(path, kind, stage, note):
         "kind": kind,
         "path": str(path),
         "stage_key": stage.key,
-        "label": stage.label,
+        "label": stack_mod.stage_name(stage),
         "note": note,
     }
 

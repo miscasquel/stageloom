@@ -76,7 +76,7 @@ Every message carries `"v": 1`. A message with a different `v` is answered with 
 Sent once per connection, first.
 
 ```json
-{"type":"hello","v":1,"client":"Stageloom 0.8.2","app":"0.8.2","doc":"Panels.gh",
+{"type":"hello","v":1,"client":"Stageloom 0.9.0","app":"0.9.0","doc":"Panels.gh",
  "doc_units":"Millimeters","caps":["blocks/2","handshake/1"],
  "stages":[{"key":"panelize-3f9a","enabled":true,"has_stage_in":true,"has_stage_out":true}]}
 ```
@@ -203,7 +203,7 @@ any `schema`, `request` or other frame on that connection. Legacy clients
 never receive it, so adding the message type cannot disturb them.
 
 ```json
-{"type":"welcome","v":1,"app":"0.8.2"}
+{"type":"welcome","v":1,"app":"0.9.0"}
 ```
 
 - `app` is the add-on's semantic version (`MAJOR.MINOR.PATCH`).

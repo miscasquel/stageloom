@@ -1326,17 +1326,31 @@ def churn_cycle(cycle):
     request_ref(obj, stage, stack_mod.stack_of(obj))
 
     helper_before = helpers.helper_for(obj, key, "mesh")
-    group_before = nodes.group_name(key)
-    stage.label = "Soak B renamed %04d" % cycle
+    group_before = bpy.data.node_groups.get(nodes.group_name(key))
+    old_key = key
+    new_name = "Soak B renamed %04d" % cycle
+    stage.name = new_name
     ENGINE.mark_object_dirty(obj)
+    lifecycle._rebuild_index()
+    key = stage.key
+    require(
+        "rename: stage keeps its helper, group and parameter namespace",
+        key == new_name
+        and helpers.helper_for(obj, key, "mesh") is helper_before
+        and group_before is not None
+        and bpy.data.node_groups.get(nodes.group_name(key)) is group_before
+        and bpy.data.node_groups.get(nodes.group_name(old_key)) is None
+        and not any(
+            name.startswith(stack_mod.stage_prefix(old_key)) for name in obj.keys()
+        ),
+        "helper, group or parameter namespace moved with the stage name",
+    )
+    POOL.stop(old_key)
+    wait_clients(POOL.expected())
+    POOL.start(key, "--delay-ms", "3")
+    wait_clients(POOL.expected())
     settle("stage rename")
     increment(OPERATIONS, "stage_rename")
-    require(
-        "rename: stage keeps its helper and group",
-        helpers.helper_for(obj, key, "mesh") is helper_before
-        and bpy.data.node_groups.get(group_before) is not None,
-        "helper or group moved with the label",
-    )
 
     object_before = obj.name
     obj.name = "Soak Churn %04d" % cycle

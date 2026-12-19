@@ -288,9 +288,9 @@ def scenario_stages(args, report):
         "found %s" % (len(record.stages) if record is not None else None),
     )
     require(
-        "stage labels and creation order",
-        [stage.label for stage in record.stages] == labels,
-        "record labels differ from the creation order",
+        "stage names and creation order",
+        [stack_mod.stage_name(stage) for stage in record.stages] == labels,
+        "record names differ from the creation order",
     )
     keys = [stage.key for stage in record.stages]
     require("stage keys are unique", len(set(keys)) == count, "%d unique" % len(set(keys)))
@@ -336,10 +336,11 @@ def scenario_stages(args, report):
 
     rebuilds_before_panel = ENGINE.stats()["index_rebuilds"]
     layout, panel_stats = harness.timed(lambda: draw_panel(obj), 5, warmup=True)
+    name_fields = [holder for holder, attr, _text in layout.props if attr == "name"]
     require(
-        "panel draws every stage key",
-        all(key in layout.labels for key in keys),
-        "a stage key is missing from the panel labels",
+        "panel draws every stage name field",
+        [getattr(holder, "key", None) for holder in name_fields] == keys,
+        "a stage name field is missing from the panel",
     )
     require(
         "panel draws no failure row",
@@ -576,7 +577,6 @@ def scenario_instances(args, report):
     points = harness.point_cloud_object("scale-points", positions)
     holder = harness.instance_holder("scale-instance-holder", source, points)
     stage = harness.add_stage(holder, "Instances")
-    record = stack_mod.stack_of(holder)
     rss_before = harness.rss_mb()
 
     require(
@@ -590,7 +590,7 @@ def scenario_instances(args, report):
         ENGINE.prefix_memo.pop((holder.as_pointer(), stage.key), None)
         modifier = nodes.modifier_of(holder, stage)
         index = request_mod._modifier_index(holder, modifier)
-        return request_mod._clone_prefix(holder, index, bool(record.subd), stage.key)
+        return request_mod._clone_prefix(holder, index, bool(stage.subd), stage.key)
 
     sections, prefix_stats = harness.timed(cold_prefix, 5)
     sections, attributes, definitions = cold_prefix()

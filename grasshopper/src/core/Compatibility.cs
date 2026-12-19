@@ -31,7 +31,7 @@ namespace Stageloom.Core
     {
         // Keep in sync with blender_manifest.toml (scripts/check-docs enforces
         // that the single release version source agrees).
-        public const string AppVersion = "0.8.2";
+        public const string AppVersion = "0.9.0";
         public const string HandshakeCapability = "handshake/1";
         public const int BackwardMinorWindow = 2;
         private const int MaxComponent = 2147483647;
