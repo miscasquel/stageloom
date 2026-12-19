@@ -27,7 +27,6 @@ import numpy as np
 
 from .. import helpers, nodes
 from ..geometry_io import attributes as geometry_attributes
-from ...core import attributes as attributes_mod
 
 
 def _data_kind(data):
@@ -113,47 +112,6 @@ def _object_props(obj):
         return {}
 
 
-def _raw_attribute_values(attr):
-    """Exact current values of one Blender attribute, or None if unsupported."""
-    type_name = attr.data_type
-    if type_name == "STRING":
-        try:
-            return [bytes(element.value) for element in attr.data]
-        except (AttributeError, ReferenceError, RuntimeError):
-            return None
-    spec = geometry_attributes._FOREACH.get(type_name)
-    if spec is None:
-        return None
-    prop, buf_dtype, _write_dtype = spec
-    try:
-        comps = attributes_mod.components(type_name)
-        values = np.zeros(len(attr.data) * comps, dtype=buf_dtype)
-        attr.data.foreach_get(prop, values)
-    except (AttributeError, KeyError, ReferenceError, RuntimeError, TypeError):
-        return None
-    return values
-
-
-def _write_attribute_values(attr, values):
-    if values is None:
-        return
-    if attr.data_type == "STRING":
-        for index, raw in enumerate(values):
-            try:
-                attr.data[index].value = raw
-            except (AttributeError, IndexError, ReferenceError, RuntimeError, TypeError):
-                break
-        return
-    spec = geometry_attributes._FOREACH.get(attr.data_type)
-    if spec is None:
-        return
-    prop, _buf_dtype, _write_dtype = spec
-    try:
-        attr.data.foreach_set(prop, values)
-    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
-        pass
-
-
 def _capture_named_attribute(collection, name):
     try:
         attr = collection.get(name)
@@ -161,7 +119,7 @@ def _capture_named_attribute(collection, name):
         return None
     if attr is None:
         return None
-    values = _raw_attribute_values(attr)
+    values = geometry_attributes.raw_attribute_values(attr)
     if values is None:
         return None
     return {
@@ -179,14 +137,7 @@ def _capture_generic_attributes(owner):
         return records
     for attr in attrs:
         name = attr.name
-        if (
-            name.startswith(".")
-            or name in attributes_mod.SKIP_NAMES
-            or name in (
-                geometry_attributes.COLOR_ATTRIBUTE,
-                geometry_attributes.CREASE_ATTRIBUTE,
-            )
-        ):
+        if not geometry_attributes.is_stage_attribute(name):
             continue
         record = _capture_named_attribute(owner.attributes, name)
         if record is None:
@@ -211,7 +162,7 @@ def _capture_mesh_channels(mesh):
         and positions_attr.domain == "POINT"
         and positions_attr.data_type == "FLOAT_VECTOR"
     ):
-        positions = _raw_attribute_values(positions_attr)
+        positions = geometry_attributes.raw_attribute_values(positions_attr)
     if positions is None:
         positions = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
         mesh.vertices.foreach_get("co", positions)
@@ -268,7 +219,7 @@ def _restore_named_attribute(collection, name, record):
             )
         except (AttributeError, ReferenceError, RuntimeError, TypeError):
             return None
-    _write_attribute_values(current, record["values"])
+    geometry_attributes.write_raw_attribute_values(current, record["values"])
     return current
 
 
@@ -285,7 +236,7 @@ def _restore_mesh_channels(mesh, snapshot):
             and position_attr.domain == "POINT"
             and position_attr.data_type == "FLOAT_VECTOR"
         ):
-            _write_attribute_values(position_attr, positions)
+            geometry_attributes.write_raw_attribute_values(position_attr, positions)
         else:
             try:
                 mesh.vertices.foreach_set("co", positions)
@@ -323,17 +274,8 @@ def _restore_mesh_channels(mesh, snapshot):
     except (AttributeError, ReferenceError, RuntimeError):
         current_attrs = []
     for attr in current_attrs:
-        name = attr.name
-        if (
-            name.startswith(".")
-            or name in attributes_mod.SKIP_NAMES
-            or name in (
-                geometry_attributes.COLOR_ATTRIBUTE,
-                geometry_attributes.CREASE_ATTRIBUTE,
-            )
-        ):
-            continue
-        if name not in keep:
+        if (geometry_attributes.is_stage_attribute(attr.name)
+                and attr.name not in keep):
             try:
                 mesh.attributes.remove(attr)
             except (RuntimeError, ReferenceError):

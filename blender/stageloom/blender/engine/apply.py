@@ -5,7 +5,6 @@ import time
 import bpy
 import numpy as np
 
-from ...core import attributes as attributes_mod
 from .. import validation
 from .. import geometry_io, helpers, nodes, prefs
 from ..geometry_io import attributes as geometry_attributes
@@ -545,15 +544,7 @@ def _mesh_channels_safe(mesh, entries, topology, previous):
     ):
         return False
     for attr in mesh.attributes:
-        name = attr.name
-        if (
-            name.startswith(".")
-            or name in attributes_mod.SKIP_NAMES
-            or name in (
-                geometry_io.COLOR_ATTRIBUTE,
-                geometry_io.CREASE_ATTRIBUTE,
-            )
-        ):
+        if not geometry_attributes.is_stage_attribute(attr.name):
             continue
         if (attr.data_type not in geometry_attributes._FOREACH
                 and attr.data_type != "STRING"):
@@ -1278,14 +1269,10 @@ def _write_rows_cloud(cloud, rows, stage_key, with_child=False, prepared=None):
 
 def _has_generic_attributes(owner):
     """Whether the owner still carries a stage-owned generic attribute."""
-    for attr in owner.attributes:
-        name = attr.name
-        if name.startswith(".") or name in attributes_mod.SKIP_NAMES:
-            continue
-        if name in (geometry_io.CREASE_ATTRIBUTE, geometry_io.COLOR_ATTRIBUTE):
-            continue
-        return True
-    return False
+    return any(
+        geometry_attributes.is_stage_attribute(attr.name)
+        for attr in owner.attributes
+    )
 
 
 def _apply_attributes(obj, stage, sections, attributes, parts_by_index,

@@ -137,6 +137,60 @@ def _take_attribute_values(values, indices, comps):
     return np.ascontiguousarray(values.reshape(-1, comps)[indices].reshape(-1))
 
 
+def is_stage_attribute(name):
+    """Whether ``name`` is a user attribute this layer owns.
+
+    Blender's internal attributes (leading dot), the geometry base channels and
+    the two native channels that travel outside the generic vocabulary are not.
+    """
+    return not (
+        name.startswith(".")
+        or name in attr_mod.SKIP_NAMES
+        or name in (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE)
+    )
+
+
+def raw_attribute_values(attr):
+    """Exact current values of one Blender attribute, or None if unsupported."""
+    if attr.data_type == "STRING":
+        try:
+            return [bytes(element.value) for element in attr.data]
+        except (AttributeError, ReferenceError, RuntimeError):
+            return None
+    spec = _FOREACH.get(attr.data_type)
+    if spec is None:
+        return None
+    prop, buf_dtype, _write_dtype = spec
+    try:
+        comps = attr_mod.components(attr.data_type)
+        values = np.zeros(len(attr.data) * comps, dtype=buf_dtype)
+        attr.data.foreach_get(prop, values)
+    except (AttributeError, KeyError, ReferenceError, RuntimeError, TypeError):
+        return None
+    return values
+
+
+def write_raw_attribute_values(attr, values):
+    """Write exact values captured by :func:`raw_attribute_values` back."""
+    if values is None:
+        return
+    if attr.data_type == "STRING":
+        for index, raw in enumerate(values):
+            try:
+                attr.data[index].value = raw
+            except (AttributeError, IndexError, ReferenceError, RuntimeError, TypeError):
+                break
+        return
+    spec = _FOREACH.get(attr.data_type)
+    if spec is None:
+        return
+    prop, _buf_dtype, _write_dtype = spec
+    try:
+        attr.data.foreach_set(prop, values)
+    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError):
+        pass
+
+
 def _emit_attribute(group, name, domain, type_name, values, index, prefix="",
                     definition=None, part=None):
     """Sections plus descriptor for one already-read attribute value array."""
@@ -338,11 +392,8 @@ def attributes_match(owner, entries):
     if attrs is not None:
         for attr in attrs:
             name = attr.name
-            if name.startswith(".") or name in attr_mod.SKIP_NAMES:
-                continue
-            if name in (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE):
-                continue
-            actual[name] = attr
+            if is_stage_attribute(name):
+                actual[name] = attr
     if set(actual) != set(expected):
         return False
     for name, (domain, type_name, count) in expected.items():
@@ -536,8 +587,7 @@ def write_attributes(owner, entries, prune=False):
         keep = written
         for attr in list(owner.attributes):
             name = attr.name
-            if (name in keep or name.startswith(".") or name in attr_mod.SKIP_NAMES
-                    or name in (COLOR_ATTRIBUTE, CREASE_ATTRIBUTE)):
+            if name in keep or not is_stage_attribute(name):
                 continue
             try:
                 owner.attributes.remove(attr)
