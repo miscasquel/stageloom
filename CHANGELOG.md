@@ -84,6 +84,23 @@ native-parity claim.
 - **Rhino 9 is the build and deploy target.** Build and deploy scripts default
   to Rhino 9 under wine; Rhino 8 is not a supported target from 0.9 onward.
 
+### Tests
+
+- **171 core** and **580 Blender headless** tests plus the offline gate,
+  fourteen golden fixtures, shared validation vectors and **918 C# checks**
+  (plus the ten-case fixture-runner negative proof), including the two
+  fixed-seed 10,000-case frame fuzz campaigns.
+- **Coverage floors:** core **91.84%** (90% floor) and engine/geometry
+  **85.98%** (80% floor).
+- **Full gate:** `scripts/check-all` passed **26/26** (12/12 steps) in
+  **185.4 s** alone with the 2026-11-17 baseline enforced (not rebuilt); all 26
+  gated deltas were improvements (smallest -18.18% p50 on
+  `roundtrip.full.settle_ms`), none above +5%. `scripts/scale` passed 38/38
+  checks and `scripts/soak --quick` passed 40 cycles; the full one-hour soak
+  evidence remains the 2026-11-19 run.
+- **CI** runs the quality gate on Blender **5.3.0 and 5.2.0** (the declared
+  floor), alongside core Python 3.13 and 3.14.
+
 ## [0.8.2] - 2026-12-18
 
 This is a reliability and correctness patch on top of 0.8.1. It fixes every
