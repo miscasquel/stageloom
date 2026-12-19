@@ -731,7 +731,11 @@ class QuietAnswerTests(RequestLifecycleTestCase):
             pump(until=lambda: report_of(self.report).get("received_faces", 0) > 26),
             "the edit did not reach Grasshopper",
         )
-        self.assertEqual(self.stage.state, "ok")
+        self.assertTrue(
+            pump(until=lambda: self.stage.state == "ok"),
+            "the edited stage never settled: %s %s"
+            % (self.stage.state, self.stage.error),
+        )
 
 
 class RemovedModeFieldsTests(RequestLifecycleTestCase):
