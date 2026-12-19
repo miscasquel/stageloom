@@ -1592,13 +1592,13 @@ class InstanceApplyTests(unittest.TestCase):
         sections["inst.transforms"] = self._wire_transform((0, 0, 0))
         engine_apply._apply(obj, stage, sections, None)
 
-        self.assertFalse(engine_apply._payload_missing(obj, stage, sections))
+        self.assertFalse(engine_apply._needs_repair(obj, stage, sections))
 
         # Clear only the definition prototype: the frame still names geometry
         # the helper no longer holds, so a replay must repair it.
         definition = bpy.data.objects[helpers.definition_name(obj, stage.key, 0)]
         definition.data.clear_geometry()
-        self.assertTrue(engine_apply._payload_missing(obj, stage, sections))
+        self.assertTrue(engine_apply._needs_repair(obj, stage, sections))
 
     def test_a_mixed_frame_still_reapplies_a_cleared_base_helper(self):
         # Definition helpers must not mask a missing base helper: both are
@@ -1611,10 +1611,10 @@ class InstanceApplyTests(unittest.TestCase):
         sections["inst.ref_def"] = np.array([0], dtype=np.uint32)
         sections["inst.transforms"] = self._wire_transform((0, 0, 0))
         engine_apply._apply(obj, stage, sections, None)
-        self.assertFalse(engine_apply._payload_missing(obj, stage, sections))
+        self.assertFalse(engine_apply._needs_repair(obj, stage, sections))
 
         helpers.helper_for(obj, stage.key, "mesh").data.clear_geometry()
-        self.assertTrue(engine_apply._payload_missing(obj, stage, sections))
+        self.assertTrue(engine_apply._needs_repair(obj, stage, sections))
 
     def test_apply_clears_definitions_that_go_away(self):
 

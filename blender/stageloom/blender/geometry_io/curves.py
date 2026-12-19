@@ -5,10 +5,10 @@ poly/NURBS/bezier spline builders.
 import numpy as np
 
 from ...core import attributes as attr_mod
-from .. import validation
 from .. import prefs
 from .attributes import _attribute_values, _emit_mapped
-from .common import (GeometryIOError, _count_note, _note, crv_sections)
+from .common import (GeometryIOError, _count_note, _note, _validated_sections,
+                     crv_sections)
 
 CURVE_POLY, CURVE_BEZIER, CURVE_NURBS = 0, 1, 2
 
@@ -386,10 +386,7 @@ def sections_to_curve(curve, sections, validated=False):
         for name in section_names
     ):
         raise GeometryIOError("curve sections need crv.points and crv.counts")
-    if validated:
-        by_name = validation.index_sections(sections)
-    else:
-        by_name = validation.validate_sections(sections, vectorized=True)
+    by_name = _validated_sections(sections, validated)
 
     try:
         points = np.asarray(by_name["crv.points"], dtype=np.float32).reshape(-1, 4)

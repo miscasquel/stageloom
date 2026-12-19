@@ -425,6 +425,28 @@ def restore_group(group, snapshot, object_names=None):
                 pass
 
 
+def restore_group_snapshot(name, original_pointer, snapshot, object_names=None):
+    """Restore ``snapshot`` into the live group or a fresh datablock replacement.
+
+    If the group was replaced while the transaction ran, the replacement is
+    removed first so the name resolves to the restored copy. Returns the group.
+    """
+    group = bpy.data.node_groups.get(name)
+    if group is not None and (
+        original_pointer is None or group.as_pointer() != original_pointer
+    ):
+        try:
+            bpy.data.node_groups.remove(group)
+        except (ReferenceError, RuntimeError):
+            pass
+        group = None
+    if group is None:
+        group = bpy.data.node_groups.new(name, "GeometryNodeTree")
+    restore_group(group, snapshot, object_names=object_names)
+    discard_group_snapshot(snapshot)
+    return group
+
+
 def _socket_index(sockets, wanted):
     try:
         socket_list = list(sockets)

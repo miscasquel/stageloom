@@ -412,22 +412,10 @@ class _GroupRollback:
     def restore(self):
         if self.backup is None:
             return
-        current = bpy.data.node_groups.get(self.name)
-        if current is not None and self.group is not None and (
-            current.as_pointer() == self.group.as_pointer()
-        ):
-            nodes.restore_group(current, self.backup, object_names=self.object_names)
-        else:
-            if current is not None:
-                try:
-                    bpy.data.node_groups.remove(current)
-                except (ReferenceError, RuntimeError):
-                    pass
-            restored = bpy.data.node_groups.new(self.name, "GeometryNodeTree")
-            nodes.restore_group(
-                restored, self.backup, object_names=self.object_names
-            )
-        nodes.discard_group_snapshot(self.backup)
+        pointer = self.group.as_pointer() if self.group is not None else None
+        nodes.restore_group_snapshot(
+            self.name, pointer, self.backup, self.object_names
+        )
         self.backup = None
 
     def discard(self):

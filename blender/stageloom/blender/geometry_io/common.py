@@ -15,6 +15,13 @@ COLOR_ATTRIBUTE = "Col"
 GeometryIOError = ValidationError
 
 
+def _validated_sections(sections, validated):
+    """Index already-validated sections or run the shared geometry validator."""
+    if validated:
+        return validation.index_sections(sections)
+    return validation.validate_sections(sections, vectorized=True)
+
+
 def _note(notes, text):
     """Append one user-visible conversion note, when a channel was supplied."""
     if notes is not None:

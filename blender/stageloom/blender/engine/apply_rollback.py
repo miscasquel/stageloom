@@ -856,19 +856,10 @@ class ApplySnapshot:
                     pass
             return
         record = self._group
-        group = bpy.data.node_groups.get(record["name"])
-        if group is not None and group.as_pointer() != record["pointer"]:
-            try:
-                bpy.data.node_groups.remove(group)
-            except (ReferenceError, RuntimeError):
-                pass
-            group = None
-        if group is None:
-            group = bpy.data.node_groups.new(record["name"], "GeometryNodeTree")
-        nodes.restore_group(
-            group, record["backup"], object_names=self._group_objects
+        group = nodes.restore_group_snapshot(
+            record["name"], record["pointer"], record["backup"],
+            self._group_objects,
         )
-        nodes.discard_group_snapshot(record["backup"])
         self._group = None
         for modifier_name in self._group_modifiers:
             modifier = self.stack_obj.modifiers.get(modifier_name)

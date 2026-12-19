@@ -314,41 +314,52 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True):
     }
 
 
-def _mesh_helper_missing(helper, entries):
-    by_name = {name: values for name, values in entries}
+def _mesh_group_counts(by_name):
+    """``(group, (vertices, polygons, loops))`` for the selected mesh group."""
     try:
         group = geometry_io.select_mesh_group(by_name)
     except geometry_io.GeometryIOError:
-        return True
+        return None
     if group is None:
-        return True
+        return None
     prefix = group + "."
     try:
-        vertices = _element_count(by_name[prefix + "verts"], 3)
-        polygons = _element_count(by_name[prefix + "face_counts"])
-        loops = _element_count(by_name[prefix + "face_indices"])
+        counts = (
+            _element_count(by_name[prefix + "verts"], 3),
+            _element_count(by_name[prefix + "face_counts"]),
+            _element_count(by_name[prefix + "face_indices"]),
+        )
     except KeyError:
+        return None
+    return group, counts
+
+
+def _color_channel_ok(data, colors):
+    """Whether ``data.color_attributes`` matches the optional native colours."""
+    color = data.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
+    if colors is None:
+        return color is None
+    return (
+        color is not None
+        and color.domain == "POINT"
+        and color.data_type == "BYTE_COLOR"
+        and len(color.data) == _element_count(colors, 4)
+    )
+
+
+def _mesh_helper_missing(helper, entries):
+    by_name = {name: values for name, values in entries}
+    selected = _mesh_group_counts(by_name)
+    if selected is None:
         return True
+    group, counts = selected
     mesh = helper.data
-    if (len(mesh.vertices), len(mesh.polygons), len(mesh.loops)) != (
-        vertices,
-        polygons,
-        loops,
+    if (len(mesh.vertices), len(mesh.polygons), len(mesh.loops)) != counts:
+        return True
+    if not _color_channel_ok(
+        mesh, by_name.get("mesh.colors") if group == "mesh" else None
     ):
         return True
-    colors = by_name.get("mesh.colors") if group == "mesh" else None
-    color = mesh.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
-    if colors is None:
-        if color is not None:
-            return True
-    else:
-        if (
-            color is None
-            or color.domain != "POINT"
-            or color.data_type != "BYTE_COLOR"
-            or len(color.data) != _element_count(colors, 4)
-        ):
-            return True
     crease = mesh.attributes.get(geometry_io.CREASE_ATTRIBUTE)
     if (
         crease is None
@@ -368,20 +379,7 @@ def _points_helper_missing(helper, entries):
     data = helper.data
     if len(data.points) != _element_count(positions, 3):
         return True
-    colors = by_name.get("pts.colors")
-    color = data.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
-    if colors is None:
-        if color is not None:
-            return True
-    else:
-        if (
-            color is None
-            or color.domain != "POINT"
-            or color.data_type != "BYTE_COLOR"
-            or len(color.data) != _element_count(colors, 4)
-        ):
-            return True
-    return False
+    return not _color_channel_ok(data, by_name.get("pts.colors"))
 
 
 def _curves_helper_missing(helper, entries):
@@ -402,16 +400,18 @@ def _geometry_missing(helper, kind, entries):
     return _points_helper_missing(helper, entries)
 
 
-def _empty_helper_missing(helper, kind):
-    """Whether a helper that owns no geometry sections still holds data."""
-    if helper is None:
-        return False
+def _helper_has_data(helper, kind):
     data = helper.data
     if kind == "mesh":
         return bool(len(data.vertices) or len(data.polygons))
     if kind == "curves":
         return bool(len(data.splines))
     return bool(len(data.points))
+
+
+def _empty_helper_missing(helper, kind):
+    """Whether a helper that owns no geometry sections still holds data."""
+    return helper is not None and _helper_has_data(helper, kind)
 
 
 def _row_cloud_missing(cloud, count, with_child):
@@ -525,26 +525,11 @@ def _needs_repair(obj, stage, sections, attributes=None,
     return _inventory_missing(obj, stage, plan)
 
 
-def _payload_missing(obj, stage, sections, attributes=None,
-                     definitions=_LEGACY_DEFINITIONS):
-    """Compatibility name for the complete same-hash channel repair check."""
-    return _needs_repair(obj, stage, sections, attributes, definitions)
-
-
 def _helper_data_dirty(helper, kind, entries, attr_entries):
     """Whether one helper's datablock can be mutated by this response."""
-    if entries or attr_entries:
+    if entries or attr_entries or _helper_has_data(helper, kind):
         return True
-    data = helper.data
-    if kind == "mesh":
-        if len(data.vertices) or len(data.polygons):
-            return True
-        return _has_generic_attributes(data)
-    if kind == "curves":
-        return bool(len(data.splines))
-    if len(data.points):
-        return True
-    return _has_generic_attributes(data)
+    return kind != "curves" and _has_generic_attributes(helper.data)
 
 
 def _mesh_channels_safe(mesh, entries, topology, previous):
@@ -559,22 +544,11 @@ def _mesh_channels_safe(mesh, entries, topology, previous):
     if not entries or topology is None or previous != topology:
         return False
     by_name = {name: values for name, values in entries}
-    try:
-        group = geometry_io.select_mesh_group(by_name)
-    except geometry_io.GeometryIOError:
+    selected = _mesh_group_counts(by_name)
+    if selected is None:
         return False
-    if group is None:
-        return False
-    prefix = group + "."
-    try:
-        vertices = _element_count(by_name[prefix + "verts"], 3)
-        polygons = _element_count(by_name[prefix + "face_counts"])
-        loops = _element_count(by_name[prefix + "face_indices"])
-    except KeyError:
-        return False
-    if (len(mesh.vertices), len(mesh.polygons), len(mesh.loops)) != (
-        vertices, polygons, loops,
-    ):
+    _group, counts = selected
+    if (len(mesh.vertices), len(mesh.polygons), len(mesh.loops)) != counts:
         return False
     color = mesh.color_attributes.get(geometry_io.COLOR_ATTRIBUTE)
     if color is not None and color.data_type not in geometry_attributes._FOREACH:

@@ -9,7 +9,8 @@ import numpy as np
 from .. import validation
 from . import common as _common
 from .common import (CREASE_ATTRIBUTE, GeometryIOError, _active_color,
-                     _color_bytes, _count_note, _note, crv_sections)
+                     _color_bytes, _count_note, _note, _validated_sections,
+                     crv_sections)
 from .attributes import mesh_attributes, wire_attributes
 from .points import POINT_RADIUS_DEFAULT
 
@@ -363,10 +364,7 @@ def sections_to_mesh(mesh, sections, notes=None, topology=None, previous=None,
     ignored here; they belong to other components. ``validated`` is used only
     by the apply path after the shared whole-frame validator already ran.
     """
-    if validated:
-        by_name = validation.index_sections(sections)
-    else:
-        by_name = validation.validate_sections(sections, vectorized=True)
+    by_name = _validated_sections(sections, validated)
 
     group = select_mesh_group(by_name)
     if group is None:

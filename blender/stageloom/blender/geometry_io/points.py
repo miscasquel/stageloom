@@ -2,9 +2,9 @@
 
 import numpy as np
 
-from .. import validation
 from . import common as _common
-from .common import GeometryIOError, _active_color, _color_bytes
+from .common import (GeometryIOError, _active_color, _color_bytes,
+                     _validated_sections)
 
 
 def write_color_attribute(owner, colors, section_name):
@@ -58,10 +58,7 @@ def sections_to_points(cloud, sections, validated=False):
     Absent ``pts.radii`` means "no per-point radii": every radius is reset to
     Blender's default rather than keeping a previous response's values.
     """
-    if validated:
-        by_name = validation.index_sections(sections)
-    else:
-        by_name = validation.validate_sections(sections, vectorized=True)
+    by_name = _validated_sections(sections, validated)
 
     positions = by_name.get("pts.positions")
     if positions is None:
