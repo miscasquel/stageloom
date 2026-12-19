@@ -16,8 +16,9 @@ namespace Stageloom
 {
     /// <summary>Base for components whose lifetime is a Stageloom registration:
     /// Stage In, Stage Out and Param. The AddedToDocument/RemovedFromDocument
-    /// pair is the only place either registry call happens.</summary>
-    public abstract class StageloomComponentBase : GH_Component
+    /// pair is the only place either registry call happens. Parameter loading
+    /// migration comes from <see cref="MigratingComponentBase"/>.</summary>
+    public abstract class StageloomComponentBase : MigratingComponentBase
     {
         protected StageloomComponentBase(string name, string nickname, string description,
                                         string category, string subCategory)

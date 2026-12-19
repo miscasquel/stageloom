@@ -26,8 +26,12 @@ be dropped without breaking that promise.
 | Missing or malformed definition part count (`helpers.DEFINITION_PARTS_KEY = "gh_stack_parts"`, default `1`) | A definition collection saved before multi-part definitions has no key (or a corrupt value); reading it as one part preserves the original single-part shape instead of rejecting the frame. | `blender/tests/headless/test_instances.py::test_a_definition_collection_without_the_parts_key_is_one_part` | 1.1.0 |
 | Surface-object prefix read (`engine/request._prefix_sections` SURFACE branch, `geometry_io.object_to_sections` SURFACE branch, `geometry_io.surface_to_mesh`) | A document saved before 0.4.1 can contain a stage on a surface object. Add Stage now refuses surfaces, but the old stage must still read its prefix by meshing the evaluated surface rather than dropping the geometry. | `blender/tests/headless/test_stage_addressing.py::SurfaceStageRejectionTests::test_02_surface_object_sections_still_mesh_for_an_old_document` | 1.1.0 |
 | Attributes under the pre-rebrand dictionary key (`AttributeStore.RootKey = "GHStack.Attributes"`) | Rhino geometry saved by a pre-Stageloom component stores its attributes under the literal old key; reading it keeps those attributes alive through the upgrade. | `grasshopper/tests/console/AttrTests.cs::CheckLegacyRootKey` pins the literal; `InstanceTests.cs::CheckLegacyRootKey` reads a geometry dictionary saved under it (runs where RhinoCore exists) | 1.1.0 |
-| `StageInComponent.HasOutput` | A Grasshopper document saved before the `Attributes` output was added loads the file's own output list. Writing a newly declared output by name throws; the guard skips only that write, so the old document still solves. | `grasshopper/tests/console/ComponentTests.cs::RunStageInLegacyOutputs` | 1.1.0 |
 | Document-less slot lookup (`GhLink.Slot(string key)`) | A script or console check that has no `GH_Component` owner needs a slot without a document; product components use `Slot(owner, key)`, which preserves document isolation. The overload never bypasses ownership for a key that has an owner. | Every console slot setup (`LinkTests`, `ComponentTests`) and the scripted checks | 1.1.0 |
+
+`StageInComponent.HasOutput` was retired in 0.9 by the real `Read()`
+parameter migration ([ADR 0030](0030-component-read-parameter-migration.md)): a
+loaded document now gains its missing declared parameters and outputs before
+solving, so no write guard or per-output skip remains.
 
 The `gh_stack_id`, `gh_stack_format` and `gh_stack_nested` keys are current
 format stamps, not legacy reads: they are written on every new helper/group and

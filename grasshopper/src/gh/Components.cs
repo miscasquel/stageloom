@@ -34,18 +34,6 @@ namespace Stageloom
             get { return new Guid("a1f0c2d4-1b2e-4c3a-9d4f-5e6a7b8c9d01"); }
         }
 
-        // Documents saved before an output was added come back with the file's
-        // own parameter list, so a name the class declares now may not exist on
-        // the loaded instance; writing to it throws ('Parameter "X" does not
-        // exist.') and pops a breakpoint dialog. Skip those writes: an older
-        // document keeps its older output list and must still open and solve.
-        private bool HasOutput(string name)
-        {
-            foreach (IGH_Param param in Params.Output)
-                if (param.Name == name) return true;
-            return false;
-        }
-
         protected override Bitmap Icon
         {
             get { return Icons.Get("import"); }
@@ -98,8 +86,7 @@ namespace Stageloom
                 da.SetData("Request ID", "");
                 da.SetData("Status", "No key");
                 da.SetData("Message", "Connect the stage key from the Stageloom panel in Blender");
-                if (HasOutput("Attributes"))
-                    da.SetDataList("Attributes", new List<string>());
+                da.SetDataList("Attributes", new List<string>());
                 return;
             }
             GhLink.PublishStageIn(this, key, enabled);
@@ -213,8 +200,7 @@ namespace Stageloom
             da.SetData("Request ID", requestRid);
             da.SetData("Status", status);
             da.SetData("Message", message);
-            if (HasOutput("Attributes"))
-                da.SetDataList("Attributes", StageGeometry.AttributeNames(held.Attributes));
+            da.SetDataList("Attributes", StageGeometry.AttributeNames(held.Attributes));
             Message = GhLink.Connected ? status : "disconnected";
             // Blocks on the output at a glance: an instance row that never made
             // it into Geometry is otherwise invisible (the live "no instances"
@@ -507,7 +493,7 @@ namespace Stageloom
     /// points over as one point cloud (the kind that can carry colours and
     /// attributes); this is how they become a point list again, which is what
     /// most per-point work wants.</summary>
-    public class PointCloudPointsComponent : GH_Component
+    public class PointCloudPointsComponent : MigratingComponentBase
     {
         public PointCloudPointsComponent()
             : base("Point Cloud Points", "Cloud Pts",

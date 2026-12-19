@@ -14,7 +14,7 @@ using Stageloom.Core;
 
 namespace Stageloom
 {
-    public class ConnectionComponent : GH_Component
+    public class ConnectionComponent : MigratingComponentBase
     {
         public ConnectionComponent()
             : base("Stageloom Connection", "Connection",

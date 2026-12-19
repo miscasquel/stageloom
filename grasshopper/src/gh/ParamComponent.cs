@@ -378,6 +378,17 @@ namespace Stageloom
             return ok;
         }
 
+        /// <summary>The optional inputs are the saved visibility state, not
+        /// declarations absent from an old document. Reconcile only the fixed
+        /// Key/Label/Type prefix (and the output), keeping the saved optional
+        /// list exactly as the user left it.</summary>
+        protected override void ReconcileLoadedParameters()
+        {
+            GH_Component schema = ComponentParameterMigration.CreateSchema(this);
+            if (schema == null) return;
+            ComponentParameterMigration.Reconcile(this, schema, FirstOptional, -1);
+        }
+
         private static string TypeName(int index)
         {
             switch (index)

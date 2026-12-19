@@ -20,6 +20,7 @@ using Grasshopper.Kernel;
 using Grasshopper.Kernel.Data;
 using Grasshopper.Kernel.Parameters;
 using Grasshopper.Kernel.Types;
+using GH_IO.Serialization;
 using Stageloom.Core;
 using Rhino.Geometry;
 
@@ -52,7 +53,7 @@ namespace Stageloom.Tests.Console
                 RunStageInSuccess(server, stageIn);
                 RunStageInFailure(server, stageIn);
                 RunStageInProtocolError(stageIn);
-                RunStageInLegacyOutputs(stageIn);
+                RunStageInMigration(stageIn);
                 RunStageInLateWrite(server);
                 RunRefusedRefInvalidation(server, stageIn, stageOut);
                 RunStageOutNoRequest(server, stageOut);
@@ -82,6 +83,7 @@ namespace Stageloom.Tests.Console
             RunParamNonFiniteTests();
             RunEffectiveCapabilityTests();
             RunAttributeColourTests();
+            RunComponentMigrationTests();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -174,42 +176,67 @@ namespace Stageloom.Tests.Console
                 "message=" + Output(da, "Message"));
         }
 
-        /// <summary>A document saved before the Attributes output existed loads
-        /// with the file's own parameter list. Solving it must not write the
-        /// missing output (GH throws when a named parameter does not exist).</summary>
-        private static void RunStageInLegacyOutputs(StageInHarness registered)
+        /// <summary>A document saved before the Attributes output existed gains
+        /// it through Read migration: saved parameters (IDs and data) survive,
+        /// the new output is inserted at its declared position, and SolveInstance
+        /// writes it unconditionally.</summary>
+        private static void RunStageInMigration(StageInHarness registered)
         {
-            const string key = "component-in-legacy-outputs";
-            StageSlot slot = GhLink.Slot(key);
-            slot.InStatus = "waiting";
-            slot.InMessage = "";
+            var source = new LegacyStageIn();
+            ((Param_String)source.Params.Input[0]).PersistentData.Append(
+                new GH_String("saved-key"));
+            ((Param_Boolean)source.Params.Input[1]).PersistentData.Append(
+                new GH_Boolean(false));
+            Guid savedGeometry = source.Params.Output[0].InstanceGuid;
+            Guid savedMessage = source.Params.Output[3].InstanceGuid;
 
+            var archive = new GH_Archive();
+            Check("legacy stage archive serializes",
+                archive.AppendObject(source, "Component"), "");
             var legacy = new StageInHarness();
-            IGH_Param attributes = null;
-            foreach (IGH_Param output in legacy.Params.Output)
-                if (output.Name == "Attributes") attributes = output;
-            Check("legacy harness starts with the Attributes output", attributes != null, "");
-            if (attributes == null) return;
-            legacy.Params.UnregisterOutputParameter(attributes);
+            Check("legacy stage archive reads through migration",
+                archive.ExtractObject(legacy, "Component"), "");
+            Check("stage migration emits no archive corrupt note",
+                archive.MessageCount() == 0, "messages=" + archive.MessageCount());
+
+            Check("stage migration keeps both saved inputs",
+                InputNames(legacy) == "Key,Enabled", InputNames(legacy));
+            Check("stage migration preserves saved input data and IDs",
+                PersistentText(legacy.Params.Input[0]) == "saved-key"
+                && PersistentText(legacy.Params.Input[1]).ToLowerInvariant() == "false"
+                && legacy.Params.Input[0].InstanceGuid != Guid.Empty,
+                "key=" + PersistentText(legacy.Params.Input[0])
+                + " enabled=" + PersistentText(legacy.Params.Input[1]));
+            var outputNames = new List<string>();
+            foreach (IGH_Param output in legacy.Params.Output) outputNames.Add(output.Name);
+            Check("stage migration appends the Attributes output",
+                string.Join(",", outputNames.ToArray())
+                    == "Geometry,Request ID,Status,Message,Attributes",
+                string.Join(",", outputNames.ToArray()));
+            Check("stage migration preserves saved output IDs",
+                legacy.Params.Output.Count == 5
+                && legacy.Params.Output[0].InstanceGuid == savedGeometry
+                && legacy.Params.Output[3].InstanceGuid == savedMessage, "");
+            IGH_Param attributes = legacy.Params.Output[4];
+            Check("migrated Attributes is a text list output",
+                attributes is Param_String && attributes.Access == GH_ParamAccess.list
+                && attributes.NickName == "A" && !string.IsNullOrEmpty(attributes.Description),
+                attributes.GetType().Name + " access=" + attributes.Access);
 
             var da = new FakeDa(legacy);
-            da.Inputs["Key"] = key;
+            da.Inputs["Key"] = "";
             da.Inputs["Enabled"] = true;
             legacy.Run(da);
+            Check("migrated Stage In writes Attributes during solve",
+                Output(da, "Status") == "No key"
+                && Output(da, "Message").Length > 0
+                && da.Outputs.ContainsKey("Attributes"),
+                "status=" + Output(da, "Status") + " outputs="
+                + string.Join(",", new List<string>(da.Outputs.Keys).ToArray()));
 
-            Check("a legacy Stage In without Attributes still solves",
-                Output(da, "Status") == "waiting", "status=" + Output(da, "Status"));
-            Check("a legacy Stage In does not write the missing output",
-                !da.Outputs.ContainsKey("Attributes"), "");
-
-            // The registered component still writes it; the guard is per
-            // instance, not a global capability switch.
-            var current = new FakeDa(registered);
-            current.Inputs["Key"] = key;
-            current.Inputs["Enabled"] = true;
-            registered.Run(current);
-            Check("the registered Stage In still writes Attributes",
-                current.Outputs.ContainsKey("Attributes"), "");
+            // The current registered component keeps its full output list too.
+            Check("current Stage In has the same declared outputs",
+                registered.Params.Output.Count == 5, "");
         }
 
         private static void RunStageInLateWrite(FakeServer server)
@@ -2033,6 +2060,112 @@ namespace Stageloom.Tests.Console
             }
         }
 
+        /// <summary>Read migration handles arbitrary inserted declarations,
+        /// keeps saved parameter IDs/data, and gives new parameters the current
+        /// declaration metadata and default data. Dynamic Param lists keep
+        /// their saved optional visibility state.</summary>
+        private static void RunComponentMigrationTests()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("component Read migration");
+
+            var legacy = new LegacyMigrationComponent();
+            ((Param_String)legacy.Params.Input[0]).PersistentData.Append(new GH_String("kept"));
+            ((Param_Number)legacy.Params.Input[1]).PersistentData.Append(new GH_Number(7.0));
+            Guid firstId = legacy.Params.Input[0].InstanceGuid;
+            Guid lastId = legacy.Params.Input[1].InstanceGuid;
+            Guid resultId = legacy.Params.Output[0].InstanceGuid;
+            var archive = new GH_Archive();
+            Check("migration archive serializes", archive.AppendObject(legacy, "Component"), "");
+
+            var current = new CurrentMigrationComponent();
+            Check("migration archive reads",
+                archive.ExtractObject(current, "Component"), "");
+            Check("migration emits no archive corrupt note",
+                archive.MessageCount() == 0, "messages=" + archive.MessageCount());
+            Check("migration inserts the new input in declaration order",
+                InputNames(current) == "First,Middle,Last", InputNames(current));
+            Check("migration keeps saved input IDs and data",
+                current.Params.Input[0].InstanceGuid == firstId
+                && current.Params.Input[2].InstanceGuid == lastId
+                && PersistentText(current.Params.Input[0]) == "kept"
+                && PersistentText(current.Params.Input[2]) == "7",
+                "first=" + PersistentText(current.Params.Input[0])
+                + " last=" + PersistentText(current.Params.Input[2]));
+            IGH_Param middle = current.Params.Input[1];
+            Check("migrated input carries its declaration default",
+                middle is Param_Number && middle.Optional
+                && PersistentText(middle) == "5.5"
+                && middle.NickName == "M",
+                middle.GetType().Name + " optional=" + middle.Optional
+                + " default=" + PersistentText(middle));
+            var outputs = new List<string>();
+            foreach (IGH_Param output in current.Params.Output) outputs.Add(output.Name);
+            Check("migration appends the new output",
+                string.Join(",", outputs.ToArray()) == "Result,Extra"
+                && current.Params.Output[0].InstanceGuid == resultId
+                && current.Params.Output[1] is Param_String
+                && current.Params.Output[1].Access == GH_ParamAccess.list,
+                string.Join(",", outputs.ToArray()));
+
+            // Saving the migrated component and reading it again must preserve
+            // every declaration (including the new ones) and their saved IDs.
+            Guid newInputId = current.Params.Input[1].InstanceGuid;
+            Guid newOutputId = current.Params.Output[1].InstanceGuid;
+            var saved = new GH_Archive();
+            Check("migrated component serializes", saved.AppendObject(current, "Component"), "");
+            var again = new CurrentMigrationComponent();
+            Check("migrated component reads again", saved.ExtractObject(again, "Component"), "");
+            Check("migrated parameters round-trip with their IDs",
+                InputNames(again) == "First,Middle,Last"
+                && again.Params.Input[1].InstanceGuid == newInputId
+                && again.Params.Output[1].InstanceGuid == newOutputId
+                && PersistentText(again.Params.Input[0]) == "kept"
+                && PersistentText(again.Params.Input[2]) == "7", "");
+
+            // Param's optional inputs are saved visibility state. Reconciling a
+            // collapsed old list restores only the fixed Key/Label/Type prefix,
+            // while a loaded expanded list stays expanded.
+            var collapsed = new ParamHarness();
+            for (int i = collapsed.Params.Input.Count - 1; i >= 3; i--)
+                collapsed.Params.UnregisterInputParameter(collapsed.Params.Input[i], false);
+            collapsed.Params.UnregisterInputParameter(collapsed.Params.Input[2], false);
+            ((Param_String)collapsed.Params.Input[0]).PersistentData.Clear();
+            ((Param_String)collapsed.Params.Input[0]).PersistentData.Append(new GH_String("param-key"));
+            collapsed.Reconcile();
+            Check("Param migration restores only fixed inputs",
+                InputNames(collapsed) == "Key,Label,Type", InputNames(collapsed));
+            Check("Param migration preserves saved fixed data and declaration default",
+                PersistentText(collapsed.Params.Input[0]) == "param-key"
+                && collapsed.Params.Input[2] is Param_Integer
+                && PersistentText(collapsed.Params.Input[2]) == "0",
+                PersistentText(collapsed.Params.Input[0]) + "/"
+                + PersistentText(collapsed.Params.Input[2]));
+            var expanded = new ParamHarness();
+            expanded.Reconcile();
+            Check("Param migration keeps an expanded saved list",
+                expanded.Params.Input.Count == 9
+                && InputNames(expanded) == "Key,Label,Type,Default,Min,Max,Step,Values,Group",
+                InputNames(expanded));
+        }
+
+        private static string PersistentText(IGH_Param param)
+        {
+            var text = param as Param_String;
+            if (text != null && text.PersistentDataCount > 0)
+                return text.PersistentData.get_FirstItem(false).ScriptVariable().ToString();
+            var number = param as Param_Number;
+            if (number != null && number.PersistentDataCount > 0)
+                return number.PersistentData.get_FirstItem(false).ScriptVariable().ToString();
+            var boolean = param as Param_Boolean;
+            if (boolean != null && boolean.PersistentDataCount > 0)
+                return boolean.PersistentData.get_FirstItem(false).ScriptVariable().ToString();
+            var integer = param as Param_Integer;
+            if (integer != null && integer.PersistentDataCount > 0)
+                return integer.PersistentData.get_FirstItem(false).ScriptVariable().ToString();
+            return "";
+        }
+
         private static Dictionary<string, object> ParamDeclaration(string id)
         {
             var declaration = new Dictionary<string, object>();
@@ -2439,6 +2572,98 @@ namespace Stageloom.Tests.Console
             public void Run(IGH_DataAccess da) { SolveInstance(da); }
             public void Add(GH_Document document) { AddedToDocument(document); }
             public void Remove(GH_Document document) { RemovedFromDocument(document); }
+            public void Reconcile() { ReconcileLoadedParameters(); }
+        }
+
+        /// <summary>The 0.7/0.8 Stage In declaration before Attributes existed.</summary>
+        private sealed class LegacyStageIn : GH_Component
+        {
+            public LegacyStageIn()
+                : base("Stage In", "Stage In",
+                       "Receives geometry from Blender for one stage key.",
+                       "Stageloom", "Stack")
+            {
+            }
+
+            public override Guid ComponentGuid
+            {
+                get { return new Guid("a1f0c2d4-1b2e-4c3a-9d4f-5e6a7b8c9d01"); }
+            }
+
+            protected override void RegisterInputParams(GH_InputParamManager p)
+            {
+                p.AddTextParameter("Key", "K", "Stage key", GH_ParamAccess.item);
+                p.AddBooleanParameter("Enabled", "On", "Report", GH_ParamAccess.item);
+            }
+
+            protected override void RegisterOutputParams(GH_OutputParamManager p)
+            {
+                p.AddGenericParameter("Geometry", "G", "Geometry", GH_ParamAccess.list);
+                p.AddTextParameter("Request ID", "R", "Rid", GH_ParamAccess.item);
+                p.AddTextParameter("Status", "S", "Status", GH_ParamAccess.item);
+                p.AddTextParameter("Message", "M", "Message", GH_ParamAccess.item);
+            }
+
+            protected override void SolveInstance(IGH_DataAccess da) { }
+        }
+
+        /// <summary>An old fixed-declaration layout with First and Last inputs
+        /// and a Result output; the current declaration adds Middle between
+        /// them and Extra after Result to exercise insertion and defaults.</summary>
+        private sealed class LegacyMigrationComponent : GH_Component
+        {
+            public LegacyMigrationComponent()
+                : base("Migrate", "Migrate", "Migration source", "Tests", "Migration")
+            {
+            }
+
+            public override Guid ComponentGuid
+            {
+                get { return new Guid("7a000001-0000-4000-8000-000000000001"); }
+            }
+
+            protected override void RegisterInputParams(GH_InputParamManager p)
+            {
+                p.AddTextParameter("First", "F", "First", GH_ParamAccess.item);
+                p.AddNumberParameter("Last", "L", "Last", GH_ParamAccess.item);
+            }
+
+            protected override void RegisterOutputParams(GH_OutputParamManager p)
+            {
+                p.AddTextParameter("Result", "R", "Result", GH_ParamAccess.item);
+            }
+
+            protected override void SolveInstance(IGH_DataAccess da) { }
+        }
+
+        private sealed class CurrentMigrationComponent : MigratingComponentBase
+        {
+            public CurrentMigrationComponent()
+                : base("Migrate", "Migrate", "Migration target", "Tests", "Migration")
+            {
+            }
+
+            public override Guid ComponentGuid
+            {
+                get { return new Guid("7a000002-0000-4000-8000-000000000002"); }
+            }
+
+            protected override void RegisterInputParams(GH_InputParamManager p)
+            {
+                p.AddTextParameter("First", "F", "First", GH_ParamAccess.item);
+                p.AddNumberParameter("Middle", "M", "Middle", GH_ParamAccess.item);
+                p.AddNumberParameter("Last", "L", "Last", GH_ParamAccess.item);
+                p[1].Optional = true;
+                ((Param_Number)p[1]).PersistentData.Append(new GH_Number(5.5));
+            }
+
+            protected override void RegisterOutputParams(GH_OutputParamManager p)
+            {
+                p.AddTextParameter("Result", "R", "Result", GH_ParamAccess.item);
+                p.AddTextParameter("Extra", "E", "Extra", GH_ParamAccess.list);
+            }
+
+            protected override void SolveInstance(IGH_DataAccess da) { }
         }
 
         private sealed class ConnectionHarness : ConnectionComponent

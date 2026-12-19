@@ -33,3 +33,4 @@ Short records of decisions that shape the project. Format: context, decision, co
 | [0027](0027-atomic-response-apply.md) | Response application is atomic | Accepted |
 | [0028](0028-generic-attributes-carry-raw-numeric-values.md) | Generic attributes carry raw typed numeric values | Accepted |
 | [0029](0029-version-handshake-and-protocol-v1.md) | Version handshake; pre-launch protocol renumbered to v1 | Accepted |
+| [0030](0030-component-read-parameter-migration.md) | Grasshopper component `Read()` parameter migration | Accepted |

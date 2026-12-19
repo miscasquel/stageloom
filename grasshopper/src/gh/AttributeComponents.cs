@@ -247,7 +247,7 @@ namespace Stageloom
 
     // ------------------------------------------------------------------- Get
 
-    public class AttributeGetComponent : GH_Component
+    public class AttributeGetComponent : MigratingComponentBase
     {
         public AttributeGetComponent()
             : base("Attribute Get", "Attr Get",
@@ -329,7 +329,7 @@ namespace Stageloom
 
     // ------------------------------------------------------------------- Set
 
-    public class AttributeSetComponent : GH_Component
+    public class AttributeSetComponent : MigratingComponentBase
     {
         public AttributeSetComponent()
             : base("Attribute Set", "Attr Set",
