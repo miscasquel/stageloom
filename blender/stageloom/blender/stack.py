@@ -80,10 +80,19 @@ def rest_state(stage):
     return STATE_IDLE
 
 
+def _stage_slug(text):
+    slug = "".join(
+        c for c in text.lower().replace(" ", "-")
+        if c in string.ascii_lowercase + "-0123456789"
+    )
+    return (slug or "stage")[:12].strip("-") or "stage"
+
+
 def new_stage_key(label="stage"):
-    slug = "".join(c for c in label.lower().replace(" ", "-") if c in string.ascii_lowercase + "-0123456789")
-    slug = (slug or "stage")[:12].strip("-") or "stage"
-    return "%s-%s" % (slug, "".join(secrets.choice("0123456789abcdef") for _ in range(STAGE_KEY_LENGTH)))
+    return "%s-%s" % (
+        _stage_slug(label),
+        "".join(secrets.choice("0123456789abcdef") for _ in range(STAGE_KEY_LENGTH)),
+    )
 
 
 def unique_stage_label(obj, base="Stage"):
@@ -112,8 +121,7 @@ def duplicate_stage_key(stage_key, object_name):
     this name: a load or undo that cannot prove the original is a strict
     conflict, and the user's resolution uses a random key instead.
     """
-    slug = stage_key.rsplit("-", 1)[0] if "-" in stage_key else stage_key
-    slug = (slug or "stage")[:12].strip("-") or "stage"
+    slug = _stage_slug(stage_key.rsplit("-", 1)[0] if "-" in stage_key else stage_key)
     digest = hashlib.sha256(("%s|%s" % (stage_key, object_name)).encode("utf-8")).hexdigest()
     return "%s-%s" % (slug, digest[:STAGE_KEY_LENGTH])
 

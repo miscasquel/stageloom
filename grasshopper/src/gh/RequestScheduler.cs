@@ -246,13 +246,6 @@ namespace Stageloom
             }
         }
 
-        private static Guid FirstPendingDocumentLocked()
-        {
-            foreach (KeyValuePair<string, PendingRequest> pair in PendingRequests)
-                return pair.Value.DocumentId;
-            return Guid.Empty;
-        }
-
         private static List<GH_Component> BeginRequestSolve(Guid documentId, LinkWorker worker)
         {
             lock (LinkSync.State)

@@ -480,18 +480,6 @@ def _definition_collection(stack_obj, stage_key, index):
     return coll
 
 
-def ensure_definition(stack_obj, stage_key, index):
-    """One definition's prototype collection plus its per-kind helper objects.
-    Returns ``(collection, {kind: object})`` — the original single-part shape.
-
-    The collection lives in the stage scene (hidden by flag, never excluded
-    from a view layer: an excluded collection is not evaluated, and Collection
-    Info once read them as empty).
-    """
-    coll, parts = ensure_definition_parts(stack_obj, stage_key, index, 1)
-    return coll, parts[0]
-
-
 def ensure_definition_parts(stack_obj, stage_key, index, parts):
     """One definition's collection plus one per-kind helper per part.
 

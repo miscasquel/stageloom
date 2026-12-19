@@ -20,6 +20,13 @@ namespace Stageloom
 
     internal static partial class RequestScheduler
     {
+        private static Guid FirstPendingDocumentLocked()
+        {
+            foreach (System.Collections.Generic.KeyValuePair<string, PendingRequest> pair in PendingRequests)
+                return pair.Value.DocumentId;
+            return Guid.Empty;
+        }
+
         internal static bool BeginRequestSolveForTest()
         {
             Guid documentId;

@@ -1692,7 +1692,7 @@ class InstanceApplyTests(unittest.TestCase):
             user_scene.collection.children.link(coll)
 
         helpers.ensure_helpers(obj, stage.key)
-        helpers.ensure_definition(obj, stage.key, 0)
+        helpers.ensure_definition_parts(obj, stage.key, 0, 1)
         for coll in [bpy.data.collections[helpers.COLLECTION_NAME], definitions[0]]:
             self.assertNotIn(coll.name, [c.name for c in user_scene.collection.children])
             self.assertIn(coll.name, [c.name for c in stage_scene.collection.children])

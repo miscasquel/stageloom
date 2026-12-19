@@ -418,11 +418,6 @@ def post_incoming(header, sections, session_id=None):
     return try_post_incoming(header, sections, session_id)
 
 
-def incoming_usage():
-    """Current incoming queue ``(items, bytes)`` for diagnostics/tests."""
-    return INCOMING.usage()
-
-
 def drain_incoming():
     """All queued (header, sections[, session_id]) items, oldest first."""
     items = []

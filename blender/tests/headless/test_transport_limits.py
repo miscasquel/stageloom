@@ -47,11 +47,11 @@ class IncomingQueueBudgetTests(unittest.TestCase):
             self.assertTrue(bridge.try_post_incoming(header, {}))
             self.assertTrue(bridge.try_post_incoming(header, {}))
             self.assertFalse(bridge.try_post_incoming(header, {}))
-            items, nbytes = bridge.incoming_usage()
+            items, nbytes = bridge.INCOMING.usage()
             self.assertEqual(items, 2)
             self.assertGreater(nbytes, 0)
             self.assertEqual(len(bridge.drain_incoming()), 2)
-            self.assertEqual(bridge.incoming_usage(), (0, 0))
+            self.assertEqual(bridge.INCOMING.usage(), (0, 0))
             self.assertTrue(bridge.try_post_incoming(header, {}))
 
     def test_byte_budget_refuses_and_releases_on_get_and_clear(self):
@@ -75,10 +75,10 @@ class IncomingQueueBudgetTests(unittest.TestCase):
             item = bridge.INCOMING.get(timeout=0.2)
             self.assertEqual(item[0], header)
             self.assertEqual(list(item[1]["mesh.verts"]), list(values))
-            self.assertEqual(bridge.incoming_usage(), (0, 0))
+            self.assertEqual(bridge.INCOMING.usage(), (0, 0))
             self.assertTrue(bridge.post_incoming(header, sections))
             self.assertEqual(bridge.clear_incoming(), 1)
-            self.assertEqual(bridge.incoming_usage(), (0, 0))
+            self.assertEqual(bridge.INCOMING.usage(), (0, 0))
 
     def test_empty_queue_admits_one_legal_frame_over_the_steady_budget(self):
         header = {"type": "response", "stage": "s", "sections": [
@@ -89,7 +89,7 @@ class IncomingQueueBudgetTests(unittest.TestCase):
             self.assertTrue(bridge.try_post_incoming(header, values))
             self.assertFalse(bridge.try_post_incoming(header, values))
             bridge.clear_incoming()
-            self.assertEqual(bridge.incoming_usage(), (0, 0))
+            self.assertEqual(bridge.INCOMING.usage(), (0, 0))
             self.assertTrue(bridge.try_post_incoming(header, values))
             bridge.clear_incoming()
 
@@ -101,7 +101,7 @@ class IncomingQueueBudgetTests(unittest.TestCase):
         self.assertGreater(bridge.INCOMING.buffered_bytes, 0)
         bridge.INCOMING.get(timeout=0.2)
         bridge.INCOMING.get(timeout=0.2)
-        self.assertEqual(bridge.incoming_usage(), (0, 0))
+        self.assertEqual(bridge.INCOMING.usage(), (0, 0))
         with self.assertRaises(queue.Empty):
             bridge.INCOMING.get(timeout=0.01)
 

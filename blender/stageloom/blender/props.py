@@ -102,6 +102,22 @@ def _typed_default(entry):
     return raw or ""
 
 
+def _signature(param_id, label, type_name, group, min_value, max_value, step, values):
+    """The declaration fields shared by stored and incoming schemas."""
+    return (
+        param_id,
+        label,
+        type_name,
+        group,
+        min_value is not None,
+        min_value,
+        max_value is not None,
+        max_value,
+        round(step, 6),
+        values,
+    )
+
+
 def schema_signature(stage):
     """What the stage currently holds, for comparison with an incoming schema.
 
@@ -113,16 +129,14 @@ def schema_signature(stage):
     because those are real declaration changes.
     """
     return [
-        (
+        _signature(
             e.param_id,
             e.label,
             e.type,
             e.group,
-            e.has_min,
             round(e.min, 6) if e.has_min else None,
-            e.has_max,
             round(e.max, 6) if e.has_max else None,
-            round(e.step, 6),
+            e.step,
             e.values,
         )
         for e in stage.params
@@ -147,26 +161,19 @@ def _unique_params(params):
 
 def incoming_signature(params):
     """The same shape, built from a schema message, without the default."""
-    out = []
-    for param in _unique_params(params):
-        values = param.get("values") or []
-        min_value = _signature_bound(param, "min")
-        max_value = _signature_bound(param, "max")
-        out.append(
-            (
-                param.get("id", ""),
-                param.get("label") or param.get("id", ""),
-                param.get("type", "float"),
-                param.get("group") or "",
-                min_value is not None,
-                min_value,
-                max_value is not None,
-                max_value,
-                round(_schema_step(param), 6),
-                "\n".join(str(c) for c in values),
-            )
+    return [
+        _signature(
+            param.get("id", ""),
+            param.get("label") or param.get("id", ""),
+            param.get("type", "float"),
+            param.get("group") or "",
+            _signature_bound(param, "min"),
+            _signature_bound(param, "max"),
+            _schema_step(param),
+            "\n".join(str(c) for c in (param.get("values") or [])),
         )
-    return out
+        for param in _unique_params(params)
+    ]
 
 
 def _apply_bounds(entry, stage_key, param):
