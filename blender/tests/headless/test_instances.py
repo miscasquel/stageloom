@@ -612,10 +612,10 @@ class InstanceReadTests(unittest.TestCase):
         self.assertEqual(list(by_name["idef.1.inst.ref_def"]), [2])
         self.assertEqual(list(by_name["inst.ref_def"]), [0])
 
-    def test_child_collection_members_become_nested_rows(self):
-        # A child collection inside the instanced one: Blender instances both
-        # as one thing; each member crosses as a placement row with its own
-        # definition, so nothing is dropped and transforms apply.
+    def test_child_collection_becomes_a_nested_definition(self):
+        # A child collection inside the instanced one keeps its own definition
+        # and identity placement row, so the block hierarchy mirrors Blender's
+        # collection hierarchy instead of flattening into the parent.
         child = bpy.data.collections.new("nest-child-coll")
         bpy.context.scene.collection.children.link(child)
         cube = _quad("nest-child-cube")
@@ -632,12 +632,109 @@ class InstanceReadTests(unittest.TestCase):
 
         self.assertEqual(
             [entry["name"] for entry in definitions],
-            ["nest-parent-coll", "nest-child-cube"],
+            ["nest-parent-coll", "nest-child-coll", "nest-child-cube"],
         )
-        self.assertIn("idef.1.mesh.verts", by_name)
+        self.assertIn("idef.2.mesh.verts", by_name)
+        self.assertEqual(list(by_name["inst.ref_def"]), [0])
         self.assertEqual(list(by_name["idef.0.inst.ref_def"]), [1])
-        row = by_name["idef.0.inst.transforms"].reshape(4, 4)
+        self.assertEqual(list(by_name["idef.1.inst.ref_def"]), [2])
+        np.testing.assert_allclose(
+            by_name["idef.0.inst.transforms"].reshape(4, 4), np.eye(4), atol=1e-6
+        )
+        row = by_name["idef.1.inst.transforms"].reshape(4, 4)
         self.assertEqual([row[0][3], row[1][3], row[2][3]], [4.0, 0.0, 0.0])
+
+    def test_sibling_child_collections_keep_their_own_level(self):
+        # The live hierarchy: one instanced collection whose children group
+        # the mesh objects. Each child collection is its own nested definition,
+        # and the mesh objects sit beneath it, not directly under the root.
+        root = bpy.data.collections.new("Estat Actual")
+        bpy.context.scene.collection.children.link(root)
+        walls = bpy.data.collections.new("Walls")
+        fusteries = bpy.data.collections.new("Fusteries")
+        root.children.link(walls)
+        root.children.link(fusteries)
+        wall = _quad("wall-mesh")
+        wall.location.x = 1.0
+        fusterie = _quad("fusterie-mesh")
+        fusterie.location.x = 2.0
+        walls.objects.link(wall)
+        fusteries.objects.link(fusterie)
+        points = _points("category-points", [(0, 0, 0)])
+        holder = _instance_holder("category-holder", points, root, "collection")
+
+        sections, _attributes, definitions = _serialize(holder)
+        by_name = _by_name(sections)
+        index = {entry["name"]: position for position, entry in enumerate(definitions)}
+
+        self.assertEqual(
+            set(index),
+            {"Estat Actual", "Walls", "Fusteries", "wall-mesh", "fusterie-mesh"},
+        )
+        self.assertEqual(len(definitions), 5)
+        self.assertEqual(list(by_name["inst.ref_def"]), [index["Estat Actual"]])
+        root_def = "idef.%d." % index["Estat Actual"]
+        self.assertEqual(
+            sorted(int(value) for value in by_name[root_def + "inst.ref_def"]),
+            sorted([index["Walls"], index["Fusteries"]]),
+        )
+        walls_def = "idef.%d." % index["Walls"]
+        fusteries_def = "idef.%d." % index["Fusteries"]
+        self.assertEqual(
+            list(by_name[walls_def + "inst.ref_def"]), [index["wall-mesh"]]
+        )
+        self.assertEqual(
+            list(by_name[fusteries_def + "inst.ref_def"]),
+            [index["fusterie-mesh"]],
+        )
+        self.assertNotIn(root_def + "mesh.verts", by_name)
+        root_rows = by_name[root_def + "inst.transforms"].reshape(-1, 4, 4)
+        np.testing.assert_allclose(
+            root_rows, np.broadcast_to(np.eye(4), root_rows.shape), atol=1e-6
+        )
+        wall_row = by_name[walls_def + "inst.transforms"].reshape(4, 4)
+        fusterie_row = by_name[fusteries_def + "inst.transforms"].reshape(4, 4)
+        self.assertEqual([wall_row[0][3], wall_row[1][3], wall_row[2][3]], [1.0, 0.0, 0.0])
+        self.assertEqual(
+            [fusterie_row[0][3], fusterie_row[1][3], fusterie_row[2][3]],
+            [2.0, 0.0, 0.0],
+        )
+        self.assertIn("idef.%d.mesh.verts" % index["wall-mesh"], by_name)
+        self.assertIn("idef.%d.mesh.verts" % index["fusterie-mesh"], by_name)
+
+    def test_direct_object_and_child_collection_keep_their_levels(self):
+        # A direct mesh member stays directly under the parent collection; a
+        # child collection with its own mesh remains one level below it.
+        child = bpy.data.collections.new("mixed-level-child")
+        bpy.context.scene.collection.children.link(child)
+        cube = _quad("mixed-level-cube")
+        child.objects.link(cube)
+        parent = bpy.data.collections.new("mixed-level-parent")
+        bpy.context.scene.collection.children.link(parent)
+        parent.children.link(child)
+        quad = _quad("mixed-level-quad")
+        parent.objects.link(quad)
+        points = _points("mixed-level-points", [(0, 0, 0)])
+        holder = _instance_holder("mixed-level-holder", points, parent, "collection")
+
+        sections, _attributes, definitions = _serialize(holder)
+        by_name = _by_name(sections)
+        index = {entry["name"]: position for position, entry in enumerate(definitions)}
+
+        self.assertEqual(
+            set(index),
+            {"mixed-level-parent", "mixed-level-quad",
+             "mixed-level-child", "mixed-level-cube"},
+        )
+        parent_def = "idef.%d." % index["mixed-level-parent"]
+        child_def = "idef.%d." % index["mixed-level-child"]
+        self.assertEqual(
+            sorted(int(value) for value in by_name[parent_def + "inst.ref_def"]),
+            sorted([index["mixed-level-quad"], index["mixed-level-child"]]),
+        )
+        self.assertEqual(
+            list(by_name[child_def + "inst.ref_def"]), [index["mixed-level-cube"]]
+        )
 
     def test_separate_children_does_not_apply_the_empty_twice(self):
         # With Separate Children on, Blender bakes the child's world transform

@@ -217,12 +217,14 @@ def _depth_exceeded(notes):
 def _reference_parts(reference, depth, notes=None):
     """A raw Collection or Object reference as ``(units, rows)``.
 
-    A **collection** contributes one placement row per member — Blender applies
-    a member's own transform when a collection is instanced — plus its child
-    collections, recursively. An **object** contributes its evaluated geometry;
-    an empty that instances a collection contributes that collection's content
-    (the row already carries the empty's placement, so it is not applied
-    twice)."""
+    A **collection** contributes one placement row per direct member — Blender
+    applies a member's own transform when a collection is instanced — and one
+    identity placement per child collection. The child collection stays its
+    own definition, so the block hierarchy mirrors Blender's collections
+    instead of flattening nested collections into their parent. An **object**
+    contributes its evaluated geometry; an empty that instances a collection
+    contributes that collection's content (the row already carries the empty's
+    placement, so it is not applied twice)."""
     import bpy
 
     if reference is None:
@@ -252,9 +254,7 @@ def _reference_parts(reference, depth, notes=None):
                     "collection member had no usable geometry and was skipped",
                     "collection members had no usable geometry and were skipped")
         for child in getattr(evaluated, "children", None) or ():
-            child_units, child_rows = _reference_parts(child, depth + 1, notes=notes)
-            units += child_units
-            rows += child_rows
+            rows.append((child, _IDENTITY))
         return units, rows
     return _object_parts(evaluated, depth, notes=notes)
 

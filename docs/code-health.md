@@ -577,7 +577,7 @@ Source-derived counts; this is not a claim about how many tests a run executed. 
 | Blender headless | blender/tests/headless/test_geometry_io.py | 18 | test_* functions |
 | Blender headless | blender/tests/headless/test_geometry_io_edges.py | 19 | test_* functions |
 | Blender headless | blender/tests/headless/test_geometry_kinds.py | 34 | test_* functions |
-| Blender headless | blender/tests/headless/test_instances.py | 56 | test_* functions |
+| Blender headless | blender/tests/headless/test_instances.py | 58 | test_* functions |
 | Blender headless | blender/tests/headless/test_lifecycle.py | 9 | test_* functions |
 | Blender headless | blender/tests/headless/test_live_generators.py | 12 | test_* functions |
 | Blender headless | blender/tests/headless/test_live_sync.py | 30 | test_* functions |
