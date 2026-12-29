@@ -65,3 +65,20 @@ Expected on a correct build:
 ```text
 PASS: units matrix (mm/cm/m/in/ft, mesh/curve/points, block placements)
 ```
+
+## `BadGeometryCheck.cs`
+
+Exercises the invalid-geometry carrier with a face whose two corners share the
+same single-precision location (the Boolean-debris case). Blender accepts that
+mesh, while Rhino's single-precision `ON_MeshFace::IsValid` rejects it. Stage In
+must emit a Grasshopper warning naming the block definition, keep the block
+valid through the double-precision carrier with the original f32 vertices, and
+Stage Out must return the exact original sections with a `geometry_invalid`
+warning.
+
+Expected on the fixed build:
+
+```text
+PASS: bad geometry carried (Stage In warning, valid block, exact Stage Out
+round trip with geometry_invalid warning)
+```

@@ -27,7 +27,17 @@ namespace Stageloom
                                  List<Dictionary<string, object>> attributes,
                                  List<IGH_Goo> geometry, Action<string> note)
         {
-            InstanceBuild.Build(frame, scale, attributes, geometry, note);
+            InstanceBuild.Build(frame, scale, attributes, geometry, note, note);
+        }
+
+        /// <summary>Append instances with a separate warning channel for
+        /// geometry whose original float locations fail Rhino's validity check.</summary>
+        public static void Build(DecodedFrame frame, double scale,
+                                 List<Dictionary<string, object>> attributes,
+                                 List<IGH_Goo> geometry, Action<string> note,
+                                 Action<string> warning)
+        {
+            InstanceBuild.Build(frame, scale, attributes, geometry, note, warning);
         }
 
         /// <summary>Write GH_InstanceReference items into a response.</summary>

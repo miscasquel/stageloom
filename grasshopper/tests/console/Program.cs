@@ -348,6 +348,7 @@ namespace Stageloom.Tests.Console
             warningValues.Add("CurveDeviation", WarningCodes.CurveDeviation);
             warningValues.Add("CurveSampled", WarningCodes.CurveSampled);
             warningValues.Add("CurveSkipped", WarningCodes.CurveSkipped);
+            warningValues.Add("GeometryInvalid", WarningCodes.GeometryInvalid);
             warningValues.Add("InstanceSkipped", WarningCodes.InstanceSkipped);
             warningValues.Add("InstanceSplit", WarningCodes.InstanceSplit);
             warningValues.Add("NgonHoles", WarningCodes.NgonHoles);
@@ -360,6 +361,7 @@ namespace Stageloom.Tests.Console
                 new string[] { "CurveDeviation", "curve_deviation" },
                 new string[] { "CurveSampled", "curve_sampled" },
                 new string[] { "CurveSkipped", "curve_skipped" },
+                new string[] { "GeometryInvalid", "geometry_invalid" },
                 new string[] { "InstanceSkipped", "instance_skipped" },
                 new string[] { "InstanceSplit", "instance_split" },
                 new string[] { "NgonHoles", "ngon_holes" },

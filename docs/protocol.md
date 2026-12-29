@@ -161,6 +161,7 @@ Sent after `hello`, and again whenever a Param component's declaration changes.
 - `attributes` (optional) lists the attribute sections the response carries (§5.1), exactly like a request's.
 - `warnings` carries every loss or approximation, each with a code and a message. Blender shows them in the stage status and logs them.
 - An n-gon with holes or slits cannot travel as one wire polygon; the sender emits its underlying faces and reports an `ngon_holes` warning instead of dropping the inner boundary.
+- A mesh with coincident single-precision corner locations (common Boolean debris Blender accepts) is carried through unchanged rather than dropped. On Stage In a double-precision Rhino carrier preserves the single-precision coordinates and keeps the block definition usable while a Grasshopper component warning names the affected mesh; Stage Out reports a `geometry_invalid` warning.
 - A sender skips a null curve, or a curve with neither a polyline nor a NURBS representation, and reports it as `curve_skipped`; `curve_sampled` is only for a curve that was actually sent as a sampled polyline.
 
 ### 4.5 `ping` / `pong`

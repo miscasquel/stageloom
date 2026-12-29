@@ -104,6 +104,7 @@ namespace Stageloom.Core
         public const string CurveDeviation = "curve_deviation";
         public const string CurveSampled = "curve_sampled";
         public const string CurveSkipped = "curve_skipped";
+        public const string GeometryInvalid = "geometry_invalid";
         public const string InstanceSkipped = "instance_skipped";
         public const string InstanceSplit = "instance_split";
         public const string NgonHoles = "ngon_holes";

@@ -131,6 +131,10 @@ namespace Stageloom
                             delegate(string note)
                             {
                                 AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, note);
+                            },
+                            delegate(string warning)
+                            {
+                                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, warning);
                             });
                     }, out error))
                 {
@@ -266,6 +270,15 @@ namespace Stageloom
             var geom = new Dictionary<string, object>();
             geom["topology"] = topology;
             return geom;
+        }
+
+        /// <summary>Invalid geometry carried through the bridge gets a visible
+        /// component warning; lossy-conversion notes stay remarks.</summary>
+        internal static GH_RuntimeMessageLevel RuntimeLevelFor(WireWarning warning)
+        {
+            return warning != null && warning.Code == WarningCodes.GeometryInvalid
+                ? GH_RuntimeMessageLevel.Warning
+                : GH_RuntimeMessageLevel.Remark;
         }
 
         protected override void SolveInstance(IGH_DataAccess da)
@@ -421,7 +434,7 @@ namespace Stageloom
                         // the newer request's waiting state.
                         GhLink.SetOutStatusIfCurrent(slot, input, "ok", "");
                         foreach (WireWarning warning in warnings)
-                            AddRuntimeMessage(GH_RuntimeMessageLevel.Remark, warning.Message);
+                            AddRuntimeMessage(RuntimeLevelFor(warning), warning.Message);
                     }
                     else
                     {

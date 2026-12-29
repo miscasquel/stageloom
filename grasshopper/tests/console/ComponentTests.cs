@@ -60,6 +60,7 @@ namespace Stageloom.Tests.Console
                 RunStageOutDependentAnswer(server, stageOut);
                 RunSolveSnapshotComponents(server, stageIn, stageOut);
                 RunStageOutTopologyToken(server, stageOut);
+                RunWarningLevels();
                 RunEmptyFrame(server, stageIn);
                 RunOneWayTests(server);
                 RunRemovedKeyTests(server);
@@ -909,6 +910,22 @@ namespace Stageloom.Tests.Console
                 Json.Get(errorResponse, "geom") == null,
                 "geom=" + Json.WriteCanonical(Json.Get(errorResponse, "geom")));
             RequestScheduler.EndRequestSolveForTest();
+        }
+
+        private static void RunWarningLevels()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("geometry warning levels");
+            Check("geometry_invalid is a component warning",
+                StageOutComponent.RuntimeLevelFor(
+                    new WireWarning(WarningCodes.GeometryInvalid, "bad mesh"))
+                    == GH_RuntimeMessageLevel.Warning, "");
+            Check("conversion losses stay remarks",
+                StageOutComponent.RuntimeLevelFor(
+                    new WireWarning(WarningCodes.NgonHoles, "holey n-gon"))
+                    == GH_RuntimeMessageLevel.Remark, "");
+            Check("an absent warning code is a remark",
+                StageOutComponent.RuntimeLevelFor(null) == GH_RuntimeMessageLevel.Remark, "");
         }
 
         private static List<Section> TopologySections(uint[] indices)

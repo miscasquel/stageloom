@@ -92,9 +92,19 @@ namespace Stageloom
                                  List<Dictionary<string, object>> attributes,
                                  List<IGH_Goo> geometry, Action<string> note)
         {
+            Build(frame, scale, attributes, geometry, note, note);
+        }
+
+        /// <summary>Append instances with a separate warning channel for raw
+        /// geometry whose original float locations fail Rhino's validity check.</summary>
+        public static void Build(DecodedFrame frame, double scale,
+                                 List<Dictionary<string, object>> attributes,
+                                 List<IGH_Goo> geometry, Action<string> note,
+                                 Action<string> warning)
+        {
             if (Json.Get(frame.Header, "definitions") == null) return;
 
-            var builder = new DefinitionBuilder(frame, scale, attributes, note);
+            var builder = new DefinitionBuilder(frame, scale, attributes, note, warning);
             long[] refDef;
             List<Transform> transforms;
             if (!ReadRows(frame, "", scale, out refDef, out transforms, note))
@@ -123,7 +133,9 @@ namespace Stageloom
         private readonly double _scale;
         private readonly List<Dictionary<string, object>> _attributes;
         private readonly Action<string> _note;
+        private readonly Action<string> _warning;
         private readonly DefinitionPlanner _planner;
+        private readonly HashSet<long> _invalidDefinitions = new HashSet<long>();
         private readonly Dictionary<long, ModelInstanceDefinition> _done =
             new Dictionary<long, ModelInstanceDefinition>();
         private readonly Dictionary<long, Guid> _referenceIds = new Dictionary<long, Guid>();
@@ -140,11 +152,19 @@ namespace Stageloom
         public DefinitionBuilder(DecodedFrame frame, double scale,
                                  List<Dictionary<string, object>> attributes,
                                  Action<string> note)
+            : this(frame, scale, attributes, note, note)
+        {
+        }
+
+        public DefinitionBuilder(DecodedFrame frame, double scale,
+                                 List<Dictionary<string, object>> attributes,
+                                 Action<string> note, Action<string> warning)
         {
             _frame = frame;
             _scale = scale;
             _attributes = attributes;
             _note = note;
+            _warning = warning;
             _planner = new DefinitionPlanner(frame, Note);
             ValidateDescriptors();
         }
@@ -189,6 +209,7 @@ namespace Stageloom
                 for (int i = 0; i < plan.Parts.Count; i++)
                     BuildPart(objects, plan, plan.Parts[i]);
 
+                bool nestedInvalid = false;
                 long[] nested;
                 List<Transform> nestedTransforms;
                 if (InstanceBuild.ReadRows(_frame, plan.NestedPrefix, _scale,
@@ -197,12 +218,14 @@ namespace Stageloom
                     for (int row = 0; row < nested.Length; row++)
                     {
                         if (IsBlocked(index, row)) continue;
-                        ModelInstanceDefinition child = Definition(nested[row]);
+                        long childIndex = nested[row];
+                        ModelInstanceDefinition child = Definition(childIndex);
                         if (child == null) continue;
+                        if (_invalidDefinitions.Contains(childIndex)) nestedInvalid = true;
                         var nestedGoo = new GH_InstanceReference(new InstanceReferenceGeometry(
-                            ReferenceId(nested[row]), nestedTransforms[row]));
+                            ReferenceId(childIndex), nestedTransforms[row]));
                         nestedGoo.InstanceDefinition = child;
-                        AddObject(objects, nestedGoo, "definition " + index + " nested block");
+                        AddObject(objects, nestedGoo, "definition " + index + " nested block", index);
                     }
                 }
 
@@ -221,8 +244,14 @@ namespace Stageloom
                 var definition = new ModelInstanceDefinition(definitionAttributes);
                 if (!definition.IsValid)
                 {
-                    Note("definition " + index + " (" + definitionAttributes.Name + ") came back invalid");
-                    return null;
+                    // Raw bad geometry was already warned at its leaf. Keep an
+                    // otherwise rejected definition in the graph and warn once
+                    // for the definition itself when no child explained it.
+                    if (!_invalidDefinitions.Contains(index) && !nestedInvalid)
+                        Warn("Block definition \"" + definitionAttributes.Name + "\" (index "
+                            + index + ") is not valid in Rhino and was carried through "
+                            + "unchanged: " + CarriedGeometry.WhyInvalid(definition));
+                    _invalidDefinitions.Add(index);
                 }
 
                 _done[index] = definition;
@@ -245,6 +274,13 @@ namespace Stageloom
             string label = plan.PartCount > 1
                 ? "definition " + plan.Index + " part " + part.Part
                 : "definition " + plan.Index;
+            string blockName = string.IsNullOrEmpty(plan.Name)
+                ? DefinitionIdentity.Prefix + plan.Index
+                : plan.Name;
+            string owner = plan.PartCount > 1
+                ? "Block definition \"" + blockName + "\" (index " + plan.Index
+                    + ", part " + part.Part + ") "
+                : "Block definition \"" + blockName + "\" (index " + plan.Index + ") ";
             long? partFilter = part.Part >= 0 ? (long?)part.Part : null;
 
             Conversion.MeshGroup group = Conversion.SelectMeshGroup(_frame, prefix);
@@ -254,7 +290,8 @@ namespace Stageloom
                 string attributeGroup = group != null && group.Kind == "subd" ? "subd" : "mesh";
                 AttributeStore.Attach(mesh, attributeGroup, PartDescriptors(plan, part),
                                       _frame.Sections, plan.Index, _note, partFilter);
-                AddObject(objects, new GH_Mesh(mesh), label + " mesh");
+                GH_Mesh meshGoo = CarriedGeometry.Mesh(mesh, owner + "mesh", _warning);
+                AddObject(objects, meshGoo, label + " mesh", plan.Index);
             }
 
             var curves = Conversion.CurvesFromSections(_frame, _scale, prefix);
@@ -265,7 +302,7 @@ namespace Stageloom
                 AttributeStore.AttachCurves(curves, counts, PartDescriptors(plan, part),
                                             _frame.Sections, plan.Index, _note, partFilter);
                 foreach (Curve curve in curves)
-                    AddObject(objects, new GH_Curve(curve), label + " curve");
+                    AddObject(objects, new GH_Curve(curve), label + " curve", plan.Index);
             }
 
             PointCloud cloud = Conversion.PointCloudFromSections(_frame, _scale, prefix);
@@ -273,17 +310,29 @@ namespace Stageloom
             {
                 AttributeStore.Attach(cloud, "pts", PartDescriptors(plan, part),
                                       _frame.Sections, plan.Index, _note, partFilter);
-                AddObject(objects, new GH_PointCloud(cloud), label + " point cloud");
+                AddObject(objects, new GH_PointCloud(cloud), label + " point cloud", plan.Index);
             }
         }
 
-        private bool AddObject(List<ModelObject> objects, IGH_Goo goo, string label)
+        private bool AddObject(List<ModelObject> objects, IGH_Goo goo, string label,
+                               long definitionIndex)
         {
             ModelObject modelObject = ModelObject.Cast(goo);
-            if (modelObject == null || !modelObject.IsValid)
+            if (modelObject == null)
             {
                 Note("a " + label + " object has no model form and was skipped");
                 return false;
+            }
+            if (!modelObject.IsValid)
+            {
+                // Keep invalid geometry in the graph and warn instead of
+                // silently shrinking the block definition. Invalid meshes were
+                // already reported with their detailed reason by
+                // CarriedGeometry.Mesh.
+                if (!(goo is GH_Mesh))
+                    Warn(label + " is not valid in Rhino and was carried through unchanged: "
+                        + CarriedGeometry.WhyInvalid(goo));
+                _invalidDefinitions.Add(definitionIndex);
             }
             objects.Add(modelObject);
             return true;
@@ -539,6 +588,12 @@ namespace Stageloom
         {
             if (_note == null || string.IsNullOrEmpty(message)) return;
             if (_reported.Add(message)) _note(message);
+        }
+
+        private void Warn(string message)
+        {
+            if (_warning == null || string.IsNullOrEmpty(message)) return;
+            if (_reported.Add(message)) _warning(message);
         }
     }
 }

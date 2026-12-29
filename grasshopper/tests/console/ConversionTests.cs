@@ -32,6 +32,7 @@ namespace Stageloom.Tests.Console
 
             CheckValidMeshData();
             CheckMeshRoundTrip();
+            CheckCoincidentVertexSeparation();
             CheckMeshGroupSelection();
             CheckMalformedMeshSections();
             CheckValidCurveData();
@@ -45,6 +46,7 @@ namespace Stageloom.Tests.Console
                 CheckNativeMeshRoundTrip();
                 CheckNativeNgonFallback();
                 CheckNativeConcaveNgon();
+                CheckNativeCoincidentCornerMesh();
                 CheckNativeCurveRoundTrip();
                 CheckNativeUnrepresentableCurve();
                 CheckNativePointCloudColors();
@@ -183,6 +185,38 @@ namespace Stageloom.Tests.Console
                 Check("mesh round trip: " + (string)c[0] + " is byte-identical",
                     diff == null, diff ?? "");
             }
+        }
+
+        private static void CheckCoincidentVertexSeparation()
+        {
+            float[] positions = new float[]
+            {
+                1, 2, 3,
+                1, 2, 3,
+                -0f, 0, 0,
+                0f, 0, 0,
+                float.MaxValue, 1, 1,
+                float.MaxValue, 1, 1,
+            };
+            double[] xs, ys, zs;
+            Conversion.SeparateCoincidentVertices(positions, 1.0, out xs, out ys, out zs);
+            bool exact = xs != null && xs.Length == 6;
+            for (int i = 0; exact && i < 6; i++)
+            {
+                exact = (float)xs[i] == positions[i * 3]
+                    && (float)ys[i] == positions[i * 3 + 1]
+                    && (float)zs[i] == positions[i * 3 + 2];
+            }
+            bool distinct = true;
+            for (int pair = 0; pair < 6; pair += 2)
+                distinct = distinct && (xs[pair] != xs[pair + 1]
+                    || ys[pair] != ys[pair + 1] || zs[pair] != zs[pair + 1]);
+            bool negativeZero = xs != null && xs.Length == 6
+                && BitConverter.ToInt32(BitConverter.GetBytes((float)xs[2]), 0) < 0;
+            Check("mesh: coincident float locations get distinct exact doubles",
+                exact && distinct && negativeZero,
+                "exact=" + exact + " distinct=" + distinct
+                + " negativeZero=" + negativeZero);
         }
 
         private static void CheckMeshGroupSelection()
@@ -997,6 +1031,68 @@ namespace Stageloom.Tests.Console
                 && Same(data.FaceIndices, ToInts(indices))
                 && WarningMessage(warnings, WarningCodes.NgonHoles) == null,
                 Describe(data) + " warnings " + WarningText(warnings));
+        }
+
+        private static void CheckNativeCoincidentCornerMesh()
+        {
+            // Blender accepts distinct vertices at one location in a face; an
+            // ON_Mesh single-precision validity check rejects it. The double
+            // precision carrier keeps the wire floats exact and makes the mesh
+            // valid so Rhino/ModelObject can carry the wall instead of dropping
+            // the whole block definition.
+            float[] positions = new float[]
+            {
+                0, 0, 0,
+                1, 0, 0,
+                1, 0, 0,
+                1, 1, 0,
+            };
+            uint[] counts = new uint[] { 3, 3 };
+            uint[] indices = new uint[] { 0, 1, 2, 1, 3, 2 };
+            List<Section> input = MeshSections(positions, counts, indices);
+            Mesh mesh = Conversion.MeshFromSections(Frame(input), 1.0);
+            Check("native mesh: coincident corners get a valid double carrier",
+                mesh != null && mesh.IsValid
+                && Conversion.MeshHasCoincidentFloatCorners(mesh)
+                && Conversion.MeshGeometryReason(mesh) != null,
+                mesh == null ? "null mesh"
+                    : "valid=" + mesh.IsValid + " coincident="
+                        + Conversion.MeshHasCoincidentFloatCorners(mesh)
+                        + " reason=" + Conversion.MeshGeometryReason(mesh));
+
+            var warnings = new List<WireWarning>();
+            List<Section> encoded = Conversion.SectionsFromMesh(mesh, 1.0, warnings);
+            string diff = SectionDiff(input, encoded);
+            Check("native mesh: coincident corners round-trip as the original bytes",
+                diff == null
+                && WarningMessage(warnings, WarningCodes.GeometryInvalid) != null,
+                diff ?? ("warnings " + WarningText(warnings)));
+
+            // A degenerate n-gon (coincident corners) must not defeat Rhino's
+            // tessellator either: the mesh stays valid at double precision and
+            // keeps one n-gon boundary.
+            float[] ngonPositions = new float[]
+            {
+                0, 0, 0,
+                4, 0, 0,
+                4, 1, 0,
+                4, 1, 0,
+                2, 1, 0,
+                2, 2, 0,
+                4, 2, 0,
+                4, 3, 0,
+                0, 3, 0,
+            };
+            Mesh ngonMesh = Conversion.MeshFromSections(Frame(MeshSections(
+                ngonPositions, new uint[] { 9 },
+                new uint[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 })), 1.0);
+            Check("native mesh: a coincident-corner n-gon keeps a valid carrier",
+                ngonMesh != null && ngonMesh.IsValid && ngonMesh.Ngons.Count == 1
+                && ngonMesh.Faces.Count == 7
+                && Conversion.MeshHasCoincidentFloatCorners(ngonMesh),
+                ngonMesh == null ? "null mesh"
+                    : "valid=" + ngonMesh.IsValid + " faces=" + ngonMesh.Faces.Count
+                        + " ngons=" + ngonMesh.Ngons.Count);
         }
 
         private static double TriangleArea(Point3f a, Point3f b, Point3f c)

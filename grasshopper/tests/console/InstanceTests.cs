@@ -56,6 +56,7 @@ namespace Stageloom.Tests.Console
             if (CanBuildRhinoGeometry())
             {
                 CheckNativeBuild(root);
+                CheckNativeInvalidMeshBlock();
                 CheckNativeEmit();
                 CheckLegacyRootKey();
             }
@@ -1561,6 +1562,66 @@ namespace Stageloom.Tests.Console
                         ? "null objects"
                         : empty.InstanceDefinition.Objects.Count + " objects")
                 + "; notes: " + Notes(notes));
+        }
+
+        private static void CheckNativeInvalidMeshBlock()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("native invalid mesh block");
+
+            var bad = new List<Section>
+            {
+                Section.Floats("idef.0.mesh.verts", new float[]
+                {
+                    0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0,
+                }),
+                Section.U32("idef.0.mesh.face_counts", new uint[] { 3, 3 }),
+                Section.U32("idef.0.mesh.face_indices", new uint[] { 0, 1, 2, 1, 3, 2 }),
+            };
+            var sections = new List<Section>(bad);
+            Rows(sections, "", 0);
+            DecodedFrame frame = Frame(new List<object> { Def("BadWall") }, sections);
+            var geometry = new List<IGH_Goo>();
+            var notes = new List<string>();
+            var warnings = new List<string>();
+            Instances.Build(frame, 1.0, null, geometry,
+                delegate(string text) { notes.Add(text); },
+                delegate(string text) { warnings.Add(text); });
+            var top = geometry.Count == 1 ? geometry[0] as GH_InstanceReference : null;
+            ModelObject child = top != null && top.InstanceDefinition != null
+                && top.InstanceDefinition.Objects != null
+                && top.InstanceDefinition.Objects.Count == 1
+                ? top.InstanceDefinition.Objects[0] : null;
+            Mesh mesh = null;
+            if (child != null) child.CastTo<Mesh>(out mesh);
+            Check("native block: a coincident-corner mesh definition is still emitted",
+                geometry.Count == 1 && top != null && top.IsValid
+                && top.InstanceDefinition.DisplayName == "BadWall"
+                && child != null && child.IsValid
+                && mesh != null && mesh.IsValid
+                && Conversion.MeshHasCoincidentFloatCorners(mesh)
+                && notes.Count == 0 && warnings.Count == 1
+                && warnings[0].IndexOf("BadWall", StringComparison.Ordinal) >= 0
+                && warnings[0].IndexOf("coincident", StringComparison.Ordinal) >= 0,
+                "geometry=" + geometry.Count + " notes=" + Notes(notes)
+                + " warnings=" + string.Join(" | ", warnings.ToArray()));
+
+            var emitted = new List<Section>();
+            var attributes = new List<Dictionary<string, object>>();
+            var definitions = new List<Dictionary<string, object>>();
+            var emitWarnings = new List<WireWarning>();
+            if (top != null)
+                Instances.Emit(new List<GH_InstanceReference> { top }, 1.0, emitted,
+                    attributes, definitions, emitWarnings, true);
+            bool warned = false;
+            foreach (WireWarning warning in emitWarnings)
+                if (warning.Code == WarningCodes.GeometryInvalid) warned = true;
+            bool named = definitions.Count == 1
+                && Json.GetString(definitions[0], "name") == "BadWall";
+            Check("native block: Stage Out carries the same bad geometry back with a warning",
+                named && SameSections(emitted, bad) && warned,
+                "definitions=" + definitions.Count + " warnings "
+                + Notes(WireNotes(emitWarnings)) + " sections " + SectionNames(emitted));
         }
 
         private static void CheckNativeEmit()

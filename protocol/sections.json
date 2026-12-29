@@ -221,6 +221,10 @@
       "value": "curve_skipped"
     },
     {
+      "name": "GeometryInvalid",
+      "value": "geometry_invalid"
+    },
+    {
       "name": "InstanceSkipped",
       "value": "instance_skipped"
     },

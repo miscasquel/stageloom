@@ -197,16 +197,17 @@ namespace Stageloom.Core
             MeshData data = ReadMeshData(group);
 
             var mesh = new Mesh();
+            mesh.Vertices.UseDoublePrecisionVertices = true;
+            double[] xs, ys, zs;
+            SeparateCoincidentVertices(data.Positions, scale, out xs, out ys, out zs);
             // Vertices.AddVertices(IEnumerable<Point3f>) does not resolve with the
             // Mono profile mcs compiles against (its metadata mentions
             // IReadOnlyList, absent from the 4.0-api mscorlib mcs loads), so the
-            // loop is deliberate; the benchmarks measure its cost.
-            for (int i = 0; i < data.Positions.Length; i += 3)
-            {
-                Point3d point = FromWire(data.Positions[i], data.Positions[i + 1],
-                                         data.Positions[i + 2], scale);
-                mesh.Vertices.Add((float)point.X, (float)point.Y, (float)point.Z);
-            }
+            // loop is deliberate; the benchmarks measure its cost. Double
+            // precision keeps every float location exact while letting
+            // coincident corners stay distinct for ON_Mesh validity.
+            for (int i = 0; i < xs.Length; i++)
+                mesh.Vertices.Add(xs[i], ys[i], zs[i]);
 
             AddFaces(mesh, new FaceTable(data.FaceSizes, data.FaceIndices));
 
@@ -218,7 +219,131 @@ namespace Stageloom.Core
             // make the geometry disappear. The exporter now sends wire meshes
             // as curves, but another sender can still reach this path.
             if (mesh.Faces.Count > 0) mesh.Compact();
+            // A zero-area face can leave isolated vertex normals at zero,
+            // which ON_Mesh::IsValid rejects even when the faces are valid.
+            // Renderers compute normals on demand, so drop the stale cache
+            // before carrying the mesh through Stage In.
+            if (!mesh.IsValid) mesh.Normals.Clear();
             return mesh;
+        }
+
+        /// <summary>Keep every vertex at its single-precision location, but
+        /// give vertices that share one distinct double-precision locations
+        /// inside the same float rounding bin. Blender allows distinct vertices
+        /// with identical coordinates in one face; ON_MeshFace::IsValid rejects
+        /// equal float corner locations, while its double-precision path accepts
+        /// these sub-float-ULP differences. Stage Out still reads the original
+        /// float coordinates.</summary>
+        internal static void SeparateCoincidentVertices(float[] positions, double scale,
+                                                        out double[] xs, out double[] ys,
+                                                        out double[] zs)
+        {
+            int count = positions.Length / 3;
+            xs = new double[count];
+            ys = new double[count];
+            zs = new double[count];
+            var groups = new Dictionary<VertexKey, List<int>>();
+            for (int i = 0; i < count; i++)
+            {
+                Point3d wire = FromWire(positions[i * 3], positions[i * 3 + 1],
+                                        positions[i * 3 + 2], scale);
+                float x = (float)wire.X;
+                float y = (float)wire.Y;
+                float z = (float)wire.Z;
+                xs[i] = (double)x;
+                ys[i] = (double)y;
+                zs[i] = (double)z;
+                var key = new VertexKey(FloatBits(x), FloatBits(y), FloatBits(z));
+                List<int> group;
+                if (!groups.TryGetValue(key, out group))
+                {
+                    group = new List<int>();
+                    groups.Add(key, group);
+                }
+                group.Add(i);
+            }
+            foreach (KeyValuePair<VertexKey, List<int>> pair in groups)
+            {
+                List<int> group = pair.Value;
+                if (group.Count < 2) continue;
+                int n = group.Count;
+                for (int j = 0; j < n; j++)
+                {
+                    int vertex = group[j];
+                    double fraction = 0.25 * (j + 0.5) / n;
+                    xs[vertex] += FloatBinOffset((float)xs[vertex], fraction);
+                }
+            }
+        }
+
+        private static int FloatBits(float value)
+        {
+            if (value == 0f) value = 0f; // canonicalize -0.0 to 0.0
+            return BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
+        }
+
+        private static float FloatFromBits(int bits)
+        {
+            return BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
+        }
+
+        private struct VertexKey : IEquatable<VertexKey>
+        {
+            private readonly int _x;
+            private readonly int _y;
+            private readonly int _z;
+
+            public VertexKey(int x, int y, int z)
+            {
+                _x = x;
+                _y = y;
+                _z = z;
+            }
+
+            public bool Equals(VertexKey other)
+            {
+                return _x == other._x && _y == other._y && _z == other._z;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is VertexKey && Equals((VertexKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = _x;
+                    hash = (hash * 397) ^ _y;
+                    hash = (hash * 397) ^ _z;
+                    return hash;
+                }
+            }
+        }
+
+        /// <summary>Offset from a finite float's value to its neighbor on a
+        /// side that has one, scaled by <paramref name="fraction"/> (at most
+        /// one quarter). Adding it to the double location stays inside the
+        /// float's rounding bin, so casting back returns the same float.</summary>
+        private static double FloatBinOffset(float wire, double fraction)
+        {
+            if (fraction <= 0.0 || float.IsNaN(wire) || float.IsInfinity(wire)) return 0.0;
+            int rawBits = BitConverter.ToInt32(BitConverter.GetBytes(wire), 0);
+            if (wire == 0f)
+            {
+                double offset = fraction * (double)float.Epsilon;
+                return rawBits < 0 ? -offset : offset;
+            }
+            int bits = FloatBits(wire);
+            bool positive = wire > 0f;
+            float up = FloatFromBits(positive ? bits + 1 : bits - 1);
+            if (!float.IsNaN(up) && !float.IsInfinity(up))
+                return fraction * Math.Abs((double)up - (double)wire);
+            float down = FloatFromBits(positive ? bits - 1 : bits + 1);
+            if (!float.IsNaN(down) && !float.IsInfinity(down))
+                return -fraction * Math.Abs((double)wire - (double)down);
+            return 0.0;
         }
 
         /// <summary>The validated face stream: vertex indices and per-face
@@ -337,30 +462,62 @@ namespace Stageloom.Core
                         for (int k = 0; k < n; k++)
                         {
                             boundary[k] = indices[at + k];
-                            Point3f p = mesh.Vertices[boundary[k]];
-                            polyline.Add(new Point3d(p.X, p.Y, p.Z));
+                            polyline.Add(mesh.Vertices.Point3dAt(boundary[k]));
                         }
-                        Point3f first = mesh.Vertices[boundary[0]];
-                        polyline.Add(new Point3d(first.X, first.Y, first.Z));
-                        MeshFace[] triangles = polyline.TriangulateClosedPolyline();
-                        if (triangles == null || triangles.Length != n - 2)
-                            throw new FrameException("bad_frame",
-                                "face " + f + " could not be tessellated as an n-gon");
-                        var fan = new List<int>();
-                        for (int k = 0; k < triangles.Length; k++)
+                        polyline.Add(mesh.Vertices.Point3dAt(boundary[0]));
+                        MeshFace[] triangles = null;
+                        try
                         {
-                            MeshFace tri = triangles[k];
-                            int a = ClosedBoundaryIndex(tri.A, n);
-                            int b = ClosedBoundaryIndex(tri.B, n);
-                            int c = ClosedBoundaryIndex(tri.C, n);
-                            if (!tri.IsTriangle
-                                || a < 0 || b < 0 || c < 0
-                                || a == b || b == c || c == a)
-                                throw new FrameException("bad_frame",
-                                    "face " + f + " produced an invalid triangle while "
-                                    + "tessellating an n-gon");
+                            triangles = polyline.TriangulateClosedPolyline();
+                        }
+                        catch (Exception)
+                        {
+                            // Degenerate boundary points can make Rhino's
+                            // tessellator throw; the constant-vertex fan below
+                            // keeps the raw Blender topology instead of dropping
+                            // the whole definition.
+                            triangles = null;
+                        }
+                        var triples = new List<int[]>();
+                        bool tessellated = triangles != null && triangles.Length == n - 2;
+                        if (tessellated)
+                        {
+                            for (int k = 0; k < triangles.Length; k++)
+                            {
+                                MeshFace tri = triangles[k];
+                                int a = ClosedBoundaryIndex(tri.A, n);
+                                int b = ClosedBoundaryIndex(tri.B, n);
+                                int c = ClosedBoundaryIndex(tri.C, n);
+                                if (!tri.IsTriangle
+                                    || a < 0 || b < 0 || c < 0
+                                    || a == b || b == c || c == a)
+                                {
+                                    tessellated = false;
+                                    break;
+                                }
+                                triples.Add(new int[] { a, b, c });
+                            }
+                        }
+                        if (!tessellated)
+                        {
+                            // A geometrically degenerate n-gon (coincident
+                            // corners from Blender's Boolean output) can defeat
+                            // Rhino's tessellator. Preserve Blender's raw
+                            // topology with the constant-vertex fan; the
+                            // double-precision carrier keeps it valid in Rhino
+                            // and the sender warns about its float corners
+                            // instead of dropping the definition.
+                            triples.Clear();
+                            for (int k = 1; k + 1 < n; k++)
+                                triples.Add(new int[] { 0, k, k + 1 });
+                        }
+                        var fan = new List<int>();
+                        for (int k = 0; k < triples.Count; k++)
+                        {
+                            int[] triple = triples[k];
                             int faceIndex = mesh.Faces.Count;
-                            mesh.Faces.AddFace(boundary[a], boundary[b], boundary[c]);
+                            mesh.Faces.AddFace(boundary[triple[0]], boundary[triple[1]],
+                                               boundary[triple[2]]);
                             fan.Add(faceIndex);
                         }
                         MeshNgon ngon = MeshNgon.Create(boundary, fan);
@@ -476,10 +633,143 @@ namespace Stageloom.Core
             return MeshSections(mesh, scale, "mesh", true, warnings);
         }
 
+        /// <summary>One-line Rhino validity report for an invalid mesh. The
+        /// detailed native log can list every degenerate face; keep the first
+        /// reason and a count so a Stage In/Out warning stays readable.</summary>
+        private static string MeshValidityReason(Mesh mesh)
+        {
+            if (mesh == null) return "the mesh is null";
+            string log = null;
+            try
+            {
+                mesh.IsValidWithLog(out log);
+            }
+            catch (Exception)
+            {
+                log = null;
+            }
+            return OneLineReason(log, "the mesh failed Rhino's validity check");
+        }
+
+        /// <summary>First line of a native validity log, capped for a Grasshopper
+        /// message, with the remaining line count.</summary>
+        internal static string OneLineReason(string why, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(why)) return fallback;
+            var lines = new List<string>();
+            foreach (string raw in why.Split(new char[] { '\r', '\n' },
+                                             StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = raw.Trim();
+                if (line.Length > 0) lines.Add(line);
+            }
+            if (lines.Count == 0) return fallback;
+            string reason = lines[0];
+            if (lines.Count > 1) reason += " (+" + (lines.Count - 1) + " more)";
+            if (reason.Length > 240) reason = reason.Substring(0, 237) + "...";
+            return reason;
+        }
+
+        /// <summary>Whether any face (n-gon boundary included) has two corners
+        /// at the same single-precision location. This is the Blender-valid /
+        /// Rhino-invalid condition carried through the double-precision mesh
+        /// carrier; it is also reported on Stage Out before re-encoding.</summary>
+        internal static bool MeshHasCoincidentFloatCorners(Mesh mesh)
+        {
+            return mesh != null && mesh.Faces.Count > 0
+                && MeshHasCoincidentFloatCorners(mesh, mesh.Vertices.ToPoint3fArray());
+        }
+
+        private static bool MeshHasCoincidentFloatCorners(Mesh mesh, Point3f[] points)
+        {
+            bool[] inNgon = null;
+            if (mesh.Ngons.Count > 0)
+            {
+                inNgon = new bool[mesh.Faces.Count];
+                for (int i = 0; i < mesh.Ngons.Count; i++)
+                {
+                    MeshNgon ngon = mesh.Ngons.GetNgon(i);
+                    foreach (uint faceIndex in ngon.FaceIndexList())
+                    {
+                        if (faceIndex < (uint)inNgon.Length) inNgon[(int)faceIndex] = true;
+                    }
+                    uint[] boundary = ngon.BoundaryVertexIndexList();
+                    if (boundary == null) continue;
+                    for (int a = 0; a < boundary.Length; a++)
+                    {
+                        if (boundary[a] >= (uint)points.Length) continue;
+                        for (int b = a + 1; b < boundary.Length; b++)
+                        {
+                            if (boundary[b] < (uint)points.Length
+                                && SameFloatPoint(points[(int)boundary[a]], points[(int)boundary[b]]))
+                                return true;
+                        }
+                    }
+                }
+            }
+            for (int f = 0; f < mesh.Faces.Count; f++)
+            {
+                if (inNgon != null && inNgon[f]) continue;
+                MeshFace face = mesh.Faces[f];
+                if (face.A < 0 || face.B < 0 || face.C < 0
+                    || face.A >= points.Length || face.B >= points.Length
+                    || face.C >= points.Length) continue;
+                if (SameFloatPoint(points[face.A], points[face.B])
+                    || SameFloatPoint(points[face.B], points[face.C])
+                    || SameFloatPoint(points[face.C], points[face.A])) return true;
+                if (face.IsQuad)
+                {
+                    if (face.D < 0 || face.D >= points.Length) continue;
+                    if (SameFloatPoint(points[face.A], points[face.D])
+                        || SameFloatPoint(points[face.B], points[face.D])
+                        || SameFloatPoint(points[face.C], points[face.D])) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool SameFloatPoint(Point3f a, Point3f b)
+        {
+            return a.X == b.X && a.Y == b.Y && a.Z == b.Z;
+        }
+
+        /// <summary>One reason an input mesh is carried through with a warning,
+        /// or null when it is ordinary valid geometry. A carrier made valid at
+        /// double precision still reports its coincident single-precision
+        /// corners so the wire geometry is visibly flagged.</summary>
+        internal static string MeshGeometryReason(Mesh mesh)
+        {
+            return mesh == null ? "the mesh is null"
+                : MeshGeometryReason(mesh, mesh.Vertices.ToPoint3fArray());
+        }
+
+        private static string MeshGeometryReason(Mesh mesh, Point3f[] points)
+        {
+            if (!mesh.IsValid) return MeshValidityReason(mesh);
+            if (MeshHasCoincidentFloatCorners(mesh, points))
+                return "faces have coincident corner vertices";
+            return null;
+        }
+
+        /// <summary>The one user-facing wording for invalid geometry carried
+        /// through Stage In or Stage Out.</summary>
+        internal static string InvalidGeometryMessage(string subject, string reason)
+        {
+            return subject + " contains invalid geometry and was carried through unchanged: "
+                + reason;
+        }
+
         private static List<Section> MeshSections(Mesh mesh, double scale, string prefix,
                                                   bool includeColors, List<WireWarning> warnings)
         {
             Point3f[] points = mesh.Vertices.ToPoint3fArray();
+            if (warnings != null)
+            {
+                string invalidReason = MeshGeometryReason(mesh, points);
+                if (invalidReason != null)
+                    warnings.Add(new WireWarning(WarningCodes.GeometryInvalid,
+                        InvalidGeometryMessage("Mesh", invalidReason)));
+            }
             var positions = new float[points.Length * 3];
             for (int i = 0; i < points.Length; i++)
                 WriteWire(positions, i * 3, new Point3d(points[i]), scale);

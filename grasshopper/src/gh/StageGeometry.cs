@@ -27,6 +27,17 @@ namespace Stageloom
                                           List<Dictionary<string, object>> attributes,
                                           Action<string> note)
         {
+            return Build(frame, scale, attributes, note, note);
+        }
+
+        /// <summary>Build with a separate <paramref name="warning"/> channel for
+        /// geometry whose original float locations fail Rhino's single-precision
+        /// validity check (for example a mesh with coincident corners). Structural
+        /// and lossy-conversion remarks keep using <paramref name="note"/>.</summary>
+        public static List<IGH_Goo> Build(DecodedFrame frame, double scale,
+                                          List<Dictionary<string, object>> attributes,
+                                          Action<string> note, Action<string> warning)
+        {
             var geometry = new List<IGH_Goo>();
 
             if (frame.Find("mesh.verts") != null)
@@ -37,7 +48,7 @@ namespace Stageloom
                     if (mesh.Faces.Count == 0 && note != null)
                         note("mesh has no faces; its edges are not carried by the mesh wire");
                     AttributeStore.Attach(mesh, "mesh", attributes, frame.Sections, null, note);
-                    geometry.Add(new GH_Mesh(mesh));
+                    geometry.Add(CarriedGeometry.Mesh(mesh, "Mesh", warning));
                 }
             }
 
@@ -45,8 +56,8 @@ namespace Stageloom
             {
                 var notes = new List<WireWarning>();
                 SubD subd = Conversion.SubDFromSections(frame, scale, notes);
-                foreach (WireWarning warning in notes)
-                    if (note != null) note(warning.Message);
+                foreach (WireWarning conversionWarning in notes)
+                    if (note != null) note(conversionWarning.Message);
                 if (subd != null)
                 {
                     AttributeStore.Attach(subd, "subd", attributes, frame.Sections, null, note);
@@ -77,7 +88,7 @@ namespace Stageloom
 
             // Blocks last: the document definitions they need are built from the
             // frame's definition groups, and each row becomes a reference goo.
-            Instances.Build(frame, scale, attributes, geometry, note);
+            Instances.Build(frame, scale, attributes, geometry, note, warning);
 
             return geometry;
         }

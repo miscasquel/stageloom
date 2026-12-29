@@ -91,6 +91,12 @@ native-parity claim.
   notches; concave wall faces now use Rhino's own
   `Polyline.TriangulateClosedPolyline`, so openings stay empty and the n-gon
   boundary still round-trips exactly to Blender.
+- **Invalid meshes no longer drop Stage In blocks.** Meshes with coincident
+  corner vertices (common Boolean debris Blender accepts) now cross both ways
+  unchanged with a Grasshopper `Warning` on Stage In and a
+  `geometry_invalid` response warning from Stage Out. The double-precision
+  Rhino carrier keeps blocks valid for Model Object and Content Cache while
+  Stage Out still re-encodes the same single-precision geometry and topology.
 
 ### Tests
 
