@@ -328,16 +328,39 @@ namespace Stageloom.Core
                     }
                     else
                     {
-                        // Rhino keeps n-gons as a boundary over triangles. Fan the
-                        // boundary, remember those face indexes, then register the
-                        // ngon over them.
-                        var boundary = new List<int>();
-                        var fan = new List<int>();
-                        for (int k = 0; k < n; k++) boundary.Add(indices[at + k]);
-                        for (int k = 1; k + 1 < n; k++)
+                        // Let Rhino tessellate the boundary. A constant-vertex fan
+                        // cuts across doorway/window notches on concave polygons;
+                        // TriangulateClosedPolyline adds interior faces that stay
+                        // inside the boundary, then the n-gon is registered over them.
+                        var boundary = new int[n];
+                        var polyline = new Polyline(n + 1);
+                        for (int k = 0; k < n; k++)
                         {
+                            boundary[k] = indices[at + k];
+                            Point3f p = mesh.Vertices[boundary[k]];
+                            polyline.Add(new Point3d(p.X, p.Y, p.Z));
+                        }
+                        Point3f first = mesh.Vertices[boundary[0]];
+                        polyline.Add(new Point3d(first.X, first.Y, first.Z));
+                        MeshFace[] triangles = polyline.TriangulateClosedPolyline();
+                        if (triangles == null || triangles.Length != n - 2)
+                            throw new FrameException("bad_frame",
+                                "face " + f + " could not be tessellated as an n-gon");
+                        var fan = new List<int>();
+                        for (int k = 0; k < triangles.Length; k++)
+                        {
+                            MeshFace tri = triangles[k];
+                            int a = ClosedBoundaryIndex(tri.A, n);
+                            int b = ClosedBoundaryIndex(tri.B, n);
+                            int c = ClosedBoundaryIndex(tri.C, n);
+                            if (!tri.IsTriangle
+                                || a < 0 || b < 0 || c < 0
+                                || a == b || b == c || c == a)
+                                throw new FrameException("bad_frame",
+                                    "face " + f + " produced an invalid triangle while "
+                                    + "tessellating an n-gon");
                             int faceIndex = mesh.Faces.Count;
-                            mesh.Faces.AddFace(boundary[0], boundary[k], boundary[k + 1]);
+                            mesh.Faces.AddFace(boundary[a], boundary[b], boundary[c]);
                             fan.Add(faceIndex);
                         }
                         MeshNgon ngon = MeshNgon.Create(boundary, fan);
@@ -354,6 +377,15 @@ namespace Stageloom.Core
                 throw new FrameException("bad_frame",
                     "mesh face geometry was rejected: " + ex.Message);
             }
+        }
+
+        /// <summary>Map a triangulation index onto the polygon's boundary list.
+        /// The closed polyline repeats vertex 0 at index n; either spelling
+        /// names that boundary vertex.</summary>
+        private static int ClosedBoundaryIndex(int index, int n)
+        {
+            if (index == n) return 0;
+            return index >= 0 && index < n ? index : -1;
         }
 
         private static byte[] ReadMeshColorBytes(Section colors, int vertexCount)

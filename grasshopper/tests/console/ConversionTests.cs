@@ -44,6 +44,7 @@ namespace Stageloom.Tests.Console
             {
                 CheckNativeMeshRoundTrip();
                 CheckNativeNgonFallback();
+                CheckNativeConcaveNgon();
                 CheckNativeCurveRoundTrip();
                 CheckNativeUnrepresentableCurve();
                 CheckNativePointCloudColors();
@@ -928,6 +929,102 @@ namespace Stageloom.Tests.Console
             {
                 Conversion.SectionsFromMesh(mesh, 1.0);
             });
+        }
+
+        private static void CheckNativeConcaveNgon()
+        {
+            // A C-shaped wall face with a doorway-like notch on its right side.
+            // A constant-vertex fan from vertex 0 cuts across the notch; Rhino's
+            // own tessellation must keep every triangle inside the polygon.
+            float[] positions = new float[]
+            {
+                0, 0, 0,
+                4, 0, 0,
+                4, 1, 0,
+                2, 1, 0,
+                2, 2, 0,
+                4, 2, 0,
+                4, 3, 0,
+                0, 3, 0,
+            };
+            uint[] counts = new uint[] { 8 };
+            uint[] indices = new uint[] { 0, 1, 2, 3, 4, 5, 6, 7 };
+            Mesh mesh = Conversion.MeshFromSections(
+                Frame(MeshSections(positions, counts, indices)), 1.0);
+
+            bool allTriangles = mesh != null && mesh.Faces.Count == 6;
+            double faceArea = 0;
+            bool coversNotch = false;
+            if (mesh != null)
+            {
+                for (int i = 0; i < mesh.Faces.Count; i++)
+                {
+                    MeshFace face = mesh.Faces[i];
+                    if (!face.IsTriangle)
+                    {
+                        allTriangles = false;
+                        continue;
+                    }
+                    Point3f a = mesh.Vertices[face.A];
+                    Point3f b = mesh.Vertices[face.B];
+                    Point3f c = mesh.Vertices[face.C];
+                    faceArea += TriangleArea(a, b, c);
+                    if (PointInTriangle(3.0, 1.5, a, b, c)) coversNotch = true;
+                }
+            }
+            uint[] boundary = mesh != null && mesh.Ngons.Count == 1
+                ? mesh.Ngons.GetNgon(0).BoundaryVertexIndexList()
+                : null;
+            bool boundaryExact = boundary != null && boundary.Length == 8;
+            for (int i = 0; boundaryExact && i < 8; i++)
+                boundaryExact = boundary[i] == indices[i];
+            Check("native mesh: a concave n-gon tessellates inside its boundary",
+                mesh != null && mesh.IsValid && allTriangles
+                && Math.Abs(faceArea - 10.0) < 1e-4 && !coversNotch,
+                mesh == null ? "null mesh"
+                    : "valid " + mesh.IsValid + ", " + mesh.Faces.Count
+                    + " faces, area " + faceArea + ", covers notch " + coversNotch);
+            Check("native mesh: a concave n-gon keeps its boundary",
+                mesh != null && mesh.Ngons.Count == 1 && boundaryExact,
+                boundary == null ? "no n-gon" : JoinU32(boundary));
+
+            if (mesh == null) return;
+            var warnings = new List<WireWarning>();
+            List<Section> encoded = Conversion.SectionsFromMesh(mesh, 1.0, warnings);
+            Conversion.MeshData data = ReadMesh(encoded);
+            Check("native mesh: a concave n-gon round-trips as one n-gon",
+                data.FaceSizes.Length == 1 && data.FaceSizes[0] == 8
+                && Same(data.FaceIndices, ToInts(indices))
+                && WarningMessage(warnings, WarningCodes.NgonHoles) == null,
+                Describe(data) + " warnings " + WarningText(warnings));
+        }
+
+        private static double TriangleArea(Point3f a, Point3f b, Point3f c)
+        {
+            double ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
+            double vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+            double cx = uy * vz - uz * vy;
+            double cy = uz * vx - ux * vz;
+            double cz = ux * vy - uy * vx;
+            return 0.5 * Math.Sqrt(cx * cx + cy * cy + cz * cz);
+        }
+
+        private static bool PointInTriangle(double px, double py,
+                                            Point3f a, Point3f b, Point3f c)
+        {
+            double d1 = (px - b.X) * (a.Y - b.Y) - (a.X - b.X) * (py - b.Y);
+            double d2 = (px - c.X) * (b.Y - c.Y) - (b.X - c.X) * (py - c.Y);
+            double d3 = (px - a.X) * (c.Y - a.Y) - (c.X - a.X) * (py - a.Y);
+            bool neg = d1 < -1e-9 || d2 < -1e-9 || d3 < -1e-9;
+            bool pos = d1 > 1e-9 || d2 > 1e-9 || d3 > 1e-9;
+            return !(neg && pos);
+        }
+
+        private static string JoinU32(uint[] values)
+        {
+            var parts = new List<string>();
+            for (int i = 0; i < values.Length; i++) parts.Add(values[i].ToString());
+            return string.Join(",", parts.ToArray());
         }
 
         private static void CheckNativeCurveRoundTrip()

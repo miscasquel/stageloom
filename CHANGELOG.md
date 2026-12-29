@@ -84,6 +84,14 @@ native-parity claim.
 - **Rhino 9 is the build and deploy target.** Build and deploy scripts default
   to Rhino 9 under wine; Rhino 8 is not a supported target from 0.9 onward.
 
+### Fixed
+
+- **Concave n-gons now tessellate correctly on Stage In.** Rhino mesh
+  conversion used a constant-vertex fan that cut across doorway and window
+  notches; concave wall faces now use Rhino's own
+  `Polyline.TriangulateClosedPolyline`, so openings stay empty and the n-gon
+  boundary still round-trips exactly to Blender.
+
 ### Tests
 
 - **171 core** and **580 Blender headless** tests plus the offline gate,

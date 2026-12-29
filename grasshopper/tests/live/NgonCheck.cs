@@ -1,13 +1,19 @@
-// Live Rhino check: Stage Out must encode an n-gon after a triangulated grid,
-// and must not silently drop the hole of an n-gon that cannot travel as one
-// wire polygon.
+// Live Rhino check: Stage In must tessellate concave n-gons inside their
+// boundary, and Stage Out must encode an n-gon after a triangulated grid and
+// not silently drop the hole of an n-gon that cannot travel as one wire
+// polygon.
 //
 // RhinoCommon's Mesh/ngon types need a live Rhino process, so this cannot run
 // in the wine console harness. Run it through Rhino's C# script editor, or via
 // the Rhino MCP `run_csharp` tool, with the Stageloom .gha loaded.
 //
 // Expected on the fixed build:
-//   PASS: n-gon encoding (pentagon boundary exact, holey n-gon flattened)
+//   PASS: n-gon encoding and tessellation (concave boundary exact, pentagon
+//   boundary exact, holey n-gon flattened)
+//
+// The concave case guards Stage In: the old constant-vertex fan cut across a
+// doorway-like notch; Rhino's own tessellation must keep every triangle inside
+// the polygon and preserve the n-gon boundary.
 //
 // The simple case guards the n-gon boundary: Stage Out must use
 // FaceIndexList(), not the boundary vertex list, or faces above four sides
@@ -20,6 +26,7 @@
 // test (`NgonHasHoles`) and the same fan-face path.
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -33,12 +40,105 @@ public static class NgonCheckScript
 
     public static void Run()
     {
+        CheckConcaveNgonBuild();
         CheckSimplePentagon();
         CheckHoleyNgon();
         if (_failures == 0)
-            Console.WriteLine("PASS: n-gon encoding (pentagon boundary exact, holey n-gon flattened)");
+            Console.WriteLine("PASS: n-gon encoding and tessellation "
+                + "(concave boundary exact, pentagon boundary exact, holey n-gon flattened)");
         else
             Console.WriteLine("FAIL: " + _failures + " n-gon check(s)");
+    }
+
+    private static void CheckConcaveNgonBuild()
+    {
+        Assembly assembly = Stageloom();
+        if (assembly == null) return;
+        Type sectionType = assembly.GetType("Stageloom.Core.Section");
+        if (sectionType == null)
+        {
+            Fail("concave: Stageloom.Core.Section is missing");
+            return;
+        }
+        float[] positions = new float[]
+        {
+            0, 0, 0,
+            4, 0, 0,
+            4, 1, 0,
+            2, 1, 0,
+            2, 2, 0,
+            4, 2, 0,
+            4, 3, 0,
+            0, 3, 0,
+        };
+        uint[] counts = new uint[] { 8 };
+        uint[] indices = new uint[] { 0, 1, 2, 3, 4, 5, 6, 7 };
+        object verts = sectionType.GetMethod("Floats",
+            new[] { typeof(string), typeof(float[]) })
+            .Invoke(null, new object[] { "mesh.verts", positions });
+        object faceCounts = sectionType.GetMethod("U32",
+            new[] { typeof(string), typeof(uint[]) })
+            .Invoke(null, new object[] { "mesh.face_counts", counts });
+        object faceIndices = sectionType.GetMethod("U32",
+            new[] { typeof(string), typeof(uint[]) })
+            .Invoke(null, new object[] { "mesh.face_indices", indices });
+        object frame = Frame(assembly,
+            new List<object> { verts, faceCounts, faceIndices });
+        if (frame == null) return;
+
+        object converted = Invoke(assembly, "Stageloom.Core.Conversion",
+            "MeshFromSections", new object[] { frame, 1.0, "" });
+        Mesh mesh = converted as Mesh;
+        if (mesh == null)
+        {
+            Fail("concave: MeshFromSections returned null");
+            return;
+        }
+
+        double area = 0;
+        bool allTriangles = mesh.Faces.Count == 6;
+        bool coversNotch = false;
+        for (int i = 0; i < mesh.Faces.Count; i++)
+        {
+            MeshFace face = mesh.Faces[i];
+            if (!face.IsTriangle)
+            {
+                allTriangles = false;
+                continue;
+            }
+            Point3f a = mesh.Vertices[face.A];
+            Point3f b = mesh.Vertices[face.B];
+            Point3f c = mesh.Vertices[face.C];
+            area += TriangleArea(a, b, c);
+            if (PointInTriangle(3.0, 1.5, a, b, c)) coversNotch = true;
+        }
+        if (!mesh.IsValid || !allTriangles || Math.Abs(area - 10.0) > 1e-4 || coversNotch)
+            Fail("concave: expected a valid 6-triangle tessellation of area 10 that "
+                + "stays out of the notch; got valid=" + mesh.IsValid
+                + ", " + mesh.Faces.Count + " faces, area " + area
+                + ", covers notch=" + coversNotch);
+
+        uint[] boundary = mesh.Ngons.Count == 1
+            ? mesh.Ngons.GetNgon(0).BoundaryVertexIndexList() : null;
+        bool boundaryExact = boundary != null && boundary.Length == 8;
+        for (int i = 0; boundaryExact && i < 8; i++)
+            boundaryExact = boundary[i] == indices[i];
+        if (mesh.Ngons.Count != 1 || !boundaryExact)
+            Fail("concave: expected one n-gon with boundary 0,1,2,3,4,5,6,7; got "
+                + (boundary == null ? "no n-gon" : Join(boundary, 0, boundary.Length)));
+
+        object sections = InvokeSections(assembly, new object[] { mesh, 1.0 });
+        uint[] outCounts = SectionU32(sections, "mesh.face_counts");
+        uint[] outIndices = SectionU32(sections, "mesh.face_indices");
+        if (outCounts == null || outIndices == null) return;
+        bool roundTrip = outCounts.Length == 1 && outCounts[0] == 8
+            && outIndices.Length == 8;
+        for (int i = 0; roundTrip && i < 8; i++)
+            roundTrip = outIndices[i] == indices[i];
+        if (!roundTrip)
+            Fail("concave: Stage Out did not return the original n-gon boundary; counts="
+                + Join(outCounts, 0, outCounts.Length) + " indices="
+                + Join(outIndices, 0, outIndices.Length));
     }
 
     private static void CheckSimplePentagon()
@@ -224,6 +324,84 @@ public static class NgonCheckScript
             return null;
         }
         return method.Invoke(null, args);
+    }
+
+    private static object Invoke(Assembly assembly, string typeName, string methodName, object[] args)
+    {
+        Type type = assembly.GetType(typeName);
+        MethodInfo method = type == null ? null : type.GetMethods()
+            .FirstOrDefault(m => m.Name == methodName
+                && m.GetParameters().Length == args.Length
+                && ParametersMatch(m.GetParameters(), args));
+        if (method == null)
+        {
+            Fail(typeName + "." + methodName + " with " + args.Length + " arguments is missing");
+            return null;
+        }
+        try
+        {
+            return method.Invoke(null, args);
+        }
+        catch (TargetInvocationException ex)
+        {
+            Exception inner = ex.InnerException ?? ex;
+            Fail(typeName + "." + methodName + ": " + inner.GetType().Name + ": " + inner.Message);
+            return null;
+        }
+    }
+
+    private static object Frame(Assembly assembly, object sections)
+    {
+        Type frameType = assembly.GetType("Stageloom.Core.DecodedFrame");
+        Type sectionType = assembly.GetType("Stageloom.Core.Section");
+        if (frameType == null || sectionType == null)
+        {
+            Fail("the codec frame types are missing");
+            return null;
+        }
+        Type listType = typeof(List<>).MakeGenericType(sectionType);
+        object list = Activator.CreateInstance(listType);
+        foreach (object section in (IEnumerable)sections) ((IList)list).Add(section);
+        return frameType.GetMethod("FromSections").Invoke(null, new object[]
+        {
+            new Dictionary<string, object>(), list,
+        });
+    }
+
+    private static bool ParametersMatch(ParameterInfo[] parameters, object[] args)
+    {
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            if (parameters[i].ParameterType.IsByRef) continue;
+            if (args[i] == null)
+            {
+                if (parameters[i].ParameterType.IsValueType) return false;
+                continue;
+            }
+            if (!parameters[i].ParameterType.IsInstanceOfType(args[i])) return false;
+        }
+        return true;
+    }
+
+    private static double TriangleArea(Point3f a, Point3f b, Point3f c)
+    {
+        double ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
+        double vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+        double cx = uy * vz - uz * vy;
+        double cy = uz * vx - ux * vz;
+        double cz = ux * vy - uy * vx;
+        return 0.5 * Math.Sqrt(cx * cx + cy * cy + cz * cz);
+    }
+
+    private static bool PointInTriangle(double px, double py,
+                                        Point3f a, Point3f b, Point3f c)
+    {
+        double d1 = (px - b.X) * (a.Y - b.Y) - (a.X - b.X) * (py - b.Y);
+        double d2 = (px - c.X) * (b.Y - c.Y) - (b.X - c.X) * (py - c.Y);
+        double d3 = (px - a.X) * (c.Y - a.Y) - (c.X - a.X) * (py - a.Y);
+        bool neg = d1 < -1e-9 || d2 < -1e-9 || d3 < -1e-9;
+        bool pos = d1 > 1e-9 || d2 > 1e-9 || d3 > 1e-9;
+        return !(neg && pos);
     }
 
     private static uint[] SectionU32(object sections, string name)
