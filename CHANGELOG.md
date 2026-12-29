@@ -13,6 +13,60 @@ Notable changes to this project, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-29
+
+This is a correctness patch on top of 0.9.0. It fixes three geometry edge
+cases in the Grasshopper/Blender transfer: concave n-gons now tessellate
+correctly on Stage In, invalid meshes with coincident corners are carried
+instead of dropped, and nested collections keep their hierarchy when sent as
+block definitions. There is no new feature, and protocol v1, the golden
+fixtures and `out_hash` are unchanged.
+
+**Upgrade:** rebuild and redeploy `Stageloom.gha`, then restart Rhino
+(Grasshopper scans `Libraries` only on load), and install the 0.9.1 Blender
+extension. The Blender add-on upgrades in place; existing `.blend` stages,
+parameters, keyframes, helpers and animation are preserved. Protocol v1, the
+fourteen golden fixtures and existing `.blend` files are unchanged: no
+re-bake, re-freeze or migration is needed. 0.9.0 and 0.9.1 peers connect with
+the handshake's version warning. Native Windows/Rhino acceptance remains
+informal and 0.9.1 makes no formal native-parity claim.
+
+### Fixed
+
+- **Concave n-gons now tessellate correctly on Stage In.** Rhino mesh
+  conversion used a constant-vertex fan that cut across doorway and window
+  notches; concave wall faces now use Rhino's own
+  `Polyline.TriangulateClosedPolyline`, so openings stay empty and the n-gon
+  boundary still round-trips exactly to Blender.
+- **Invalid meshes no longer drop Stage In blocks.** Meshes with coincident
+  corner vertices (common Boolean debris Blender accepts) now cross both ways
+  unchanged with a Grasshopper `Warning` on Stage In and a
+  `geometry_invalid` response warning from Stage Out. The double-precision
+  Rhino carrier keeps blocks valid for Model Object and Content Cache while
+  Stage Out still re-encodes the same single-precision geometry and topology.
+- **Nested collections keep their hierarchy in block definitions.** Each child
+  collection of an instanced collection is now carried as its own nested
+  definition with an identity placement instead of being flattened into the
+  parent; sibling child collections keep their own level and mesh objects stay
+  beneath them.
+
+### Tests
+
+- **171 core** and **582 Blender headless** tests plus the offline gate,
+  fourteen golden fixtures, shared validation vectors and **922 C# checks**
+  (plus the ten-case fixture-runner negative proof), including the two
+  fixed-seed 10,000-case frame fuzz campaigns.
+- **Coverage floors:** core **91.84%** (90% floor) and engine/geometry
+  **85.97%** (80% floor).
+- **Full gate:** `scripts/check-all` passed **26/26** (12/12 steps) in
+  **192.8 s** alone with the 2026-11-17 baseline enforced (not rebuilt); all 26
+  gated deltas were improvements (smallest -17.01% p50 on
+  `roundtrip.full.settle_ms`), none above +5%. `scripts/scale` passed 38/38
+  checks in 3.746 s (516.5 MiB peak RSS) and `scripts/soak --quick` passed 39
+  cycles in 20 s; the full one-hour soak evidence remains the 2026-11-19 run.
+- **CI** runs the quality gate on Blender **5.3.0 and 5.2.0** (the declared
+  floor), alongside core Python 3.13 and 3.14.
+
 ## [0.9.0] - 2026-12-19
 
 This is the release candidate for 1.0. It freezes protocol v1, adds a version
@@ -83,20 +137,6 @@ native-parity claim.
   data preserved.
 - **Rhino 9 is the build and deploy target.** Build and deploy scripts default
   to Rhino 9 under wine; Rhino 8 is not a supported target from 0.9 onward.
-
-### Fixed
-
-- **Concave n-gons now tessellate correctly on Stage In.** Rhino mesh
-  conversion used a constant-vertex fan that cut across doorway and window
-  notches; concave wall faces now use Rhino's own
-  `Polyline.TriangulateClosedPolyline`, so openings stay empty and the n-gon
-  boundary still round-trips exactly to Blender.
-- **Invalid meshes no longer drop Stage In blocks.** Meshes with coincident
-  corner vertices (common Boolean debris Blender accepts) now cross both ways
-  unchanged with a Grasshopper `Warning` on Stage In and a
-  `geometry_invalid` response warning from Stage Out. The double-precision
-  Rhino carrier keeps blocks valid for Model Object and Content Cache while
-  Stage Out still re-encodes the same single-precision geometry and topology.
 
 ### Tests
 

@@ -1,7 +1,7 @@
 # Performance ledger
 
-**Status: current through 0.9.0 (2026-12-19), the 1.0 release candidate, and
-the T12 batch-write follow-up.**
+**Status: current through 0.9.1 (2026-12-29), the correctness patch on the 0.9.0
+release candidate, and the T12 batch-write follow-up.**
 Historical task-by-task records remain in git history and the release notes in
 [`../CHANGELOG.md`](../CHANGELOG.md).
 
@@ -17,8 +17,8 @@ Historical task-by-task records remain in git history and the release notes in
 | Stored baseline | `benchmarks/results/2026-11-17-linux.json` (`aggregate: best run`) |
 | Raw evidence | `benchmarks/results/2026-11-17-linux-run1.json`, `…-run2.json`, `…-run3.json` |
 | C# microbench | `benchmarks/results/2026-11-17-linux-csharp-t8.json` |
-| Scale evidence | `benchmarks/results/2026-11-19-scale.json`, `benchmarks/results/2026-11-22-scale.json`, `benchmarks/results/2026-12-19-scale.json` |
-| Soak evidence | `benchmarks/results/2026-11-19-soak.json` (1 h), `benchmarks/results/2026-12-19-soak-quick.json` (smoke) |
+| Scale evidence | `benchmarks/results/2026-11-19-scale.json`, `benchmarks/results/2026-11-22-scale.json`, `benchmarks/results/2026-12-19-scale.json`, `benchmarks/results/2026-12-29-scale.json` |
+| Soak evidence | `benchmarks/results/2026-11-19-soak.json` (1 h), `benchmarks/results/2026-12-19-soak-quick.json` (smoke), `benchmarks/results/2026-12-29-soak-quick.json` (smoke) |
 
 The 2026-11-17 baseline was taken from three clean solo runs; the stored value
 is the fastest per-run p50/p95 for each metric. The per-run values and pooled
@@ -39,6 +39,23 @@ another processor, OS, architecture, Blender or Python prints
 “NOT COMPARABLE” and is not a green claim.
 
 ## Current verification
+
+**0.9.1 full gate (2026-12-29).** The correctness-patch tree passed **26/26**
+with the 2026-11-17 best-of-three baseline enforced and not rebuilt, in
+**192.8 s** (12/12 gate steps). All 26 gated deltas were improvements (the
+smallest was -17.01% p50 on `roundtrip.full.settle_ms`), and no metric exceeded
++5%. The run covered **171 core**, **582 Blender** and **922 C#** checks plus
+the ten-case fixture-runner negative proof, the fourteen golden fixtures,
+shared validation vectors and the two fixed-seed 10,000-case frame fuzz
+campaigns. Coverage measured **91.84%** core (90% floor) and **85.97%**
+engine/geometry (80% floor).
+
+**0.9.1 scale and smoke (2026-12-29).** `scripts/scale` passed **38/38**
+structural checks in **3.746 s** with **516.5 MiB** peak RSS on the release
+tree; the report is `benchmarks/results/2026-12-29-scale.json`.
+`scripts/soak --quick` passed **39 cycles** in 20 s with 371.9 MiB peak RSS
+(`benchmarks/results/2026-12-29-soak-quick.json`); the one-hour soak evidence
+remains the 2026-11-19 run below.
 
 **0.9.0 full gate (2026-12-19).** The 1.0 release-candidate tree passed
 **26/26** with the 2026-11-17 best-of-three baseline enforced and not rebuilt,

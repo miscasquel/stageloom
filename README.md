@@ -22,17 +22,20 @@ Blender                                          Rhino 9 / Grasshopper
 └───────────────────────────┘                    └─────────────────────────────────┘
 ```
 
-**0.9.0 is the current release, the release candidate for 1.0.** It carries the
-full v1 feature scope: meshes, curves, point clouds, SubD cages and Brep
-outputs (meshed, warned) driven by a real Grasshopper definition; named
-attributes and Grasshopper blocks (instances, including nested and multi-part
-definitions) travelling both ways; parameters you can edit and keyframe in
-Blender; packaged as a Blender extension plus a Grasshopper plugin. 0.9.0
-freezes protocol v1, adds the add-on/plugin version handshake and Grasshopper
-component `Read()` migration, makes the stage name the Grasshopper key with
-compact stage cards, and moves the SubD cage toggle to each stage. It is
-published as the 1.0 release candidate so the native Windows/Rhino testing can
-be done. [DEMO.md](DEMO.md) walks through the loop.
+**0.9.1 is the current release, a correctness patch on the 0.9.0 release
+candidate for 1.0.** It carries the full v1 feature scope: meshes, curves,
+point clouds, SubD cages and Brep outputs (meshed, warned) driven by a real
+Grasshopper definition; named attributes and Grasshopper blocks (instances,
+including nested and multi-part definitions) travelling both ways; parameters
+you can edit and keyframe in Blender; packaged as a Blender extension plus a
+Grasshopper plugin. 0.9.0 froze protocol v1, added the add-on/plugin version
+handshake and Grasshopper component `Read()` migration, made the stage name
+the Grasshopper key with compact stage cards, and moved the SubD cage toggle
+to each stage. 0.9.1 fixes concave n-gon tessellation, invalid-mesh carrying
+and nested block collection hierarchy, with no protocol, fixture or `.blend`
+change. It remains published for testing on the native Windows/Rhino route so
+the 1.0 acceptance matrix can be recorded. [DEMO.md](DEMO.md) walks through the
+loop.
 
 ## What works today
 
@@ -126,11 +129,11 @@ be done. [DEMO.md](DEMO.md) walks through the loop.
 ## Install
 
 Download both artifacts from the
-[v0.9.0 release](https://github.com/miscasquel/stageloom/releases/tag/v0.9.0).
+[v0.9.1 release](https://github.com/miscasquel/stageloom/releases/tag/v0.9.1).
 
 **1. Blender 5.2 or newer**
 
-1. Download `stageloom-0.9.0.zip`.
+1. Download `stageloom-0.9.1.zip`.
 2. In Blender, open Preferences > Add-ons and press **Install from Disk**
    (the arrow at the top right), then pick the zip and enable **Stageloom**.
 3. Turn **Online Access** on in Preferences > System. The add-on listens on
@@ -182,12 +185,12 @@ The add-on's logs live in its per-user extension data directory by default; the
   (Preferences > System); with it off the panel says so and nothing listens.
 - **Rhino 9 with Grasshopper 1** to run real definitions. Rhino 8 is not a
   supported target from 0.9 onward (0.8.x builds were also run on Rhino 8).
-  0.9.0 is the 1.0 release candidate published to exercise the native Windows
-  11 + Rhino 9 route; earlier builds were also used natively on Windows 11 with
-  Rhino 8 and Rhino 9 by the maintainer and an external user. The project's own
-  build and test environment runs Rhino under wine on Linux, so the recorded
-  acceptance matrix remains the Linux/wine one and 0.9.0 makes no formal
-  native-parity claim. macOS needs testing.
+  0.9.1 is the current patch release on the 0.9.0 release candidate published to
+  exercise the native Windows 11 + Rhino 9 route; earlier builds were also used
+  natively on Windows 11 with Rhino 8 and Rhino 9 by the maintainer and an
+  external user. The project's own build and test environment runs Rhino under
+  wine on Linux, so the recorded acceptance matrix remains the Linux/wine one
+  and 0.9.1 makes no formal native-parity claim. macOS needs testing.
 - The Grasshopper half is built from this same repository (`grasshopper/`,
   GPL-3.0-or-later), so no closed component is required.
 
@@ -271,8 +274,8 @@ python3 scripts/make-fixtures   # regenerate protocol/fixtures after a protocol 
 `scripts/check-all` is the local gate: docs, protocol-table drift, core,
 Blender headless (plus the offline gate), benchmarks, the installed extension
 round trip, the reproducible-zip and `.gha` checks and the C# suites, with
-per-step timing. The current tree is checked by 133 core tests, **476** Blender
-headless tests, fourteen golden fixtures and the C# suites (689 passing checks
+per-step timing. The current tree is checked by 171 core tests, **582** Blender
+headless tests, fourteen golden fixtures and the C# suites (922 passing checks
 across the codec fixture runner and eight console suites, plus a fixed-seed
 10,000-case frame fuzz; the native Rhino halves skip under wine). The Blender
 headless suite also runs deterministic randomized geometry, attribute, instance
@@ -298,12 +301,12 @@ and preference registration applies that test-only port only while the
 preference is still on the production default `59130`. Saved non-default ports
 and production runs without the variable keep their normal precedence.
 
-Coverage floors: core **93.50%** (90% floor), engine/geometry **89.46%** (80%)
-and pure C# core **93.36%** (80%, with the two RhinoCommon files named as
-exclusions). The 200-stage/100k-triangle/10k-instance scale run passes 38/38
-structural checks in 4.58 s with a 524.0 MiB peak RSS, and the one-hour soak
-completed 10,238 churn cycles with 0 invariant failures and a clean teardown
-([plan.md](docs/plan.md) records both runs).
+Coverage floors: core **91.84%** (90% floor) and engine/geometry **85.97%**
+(80%); the pure C# core floor remains enforced locally by
+`scripts/coverage csharp`. The 200-stage/100k-triangle/10k-instance scale run
+passes 38/38 structural checks in 3.746 s with a 516.5 MiB peak RSS, and the
+one-hour soak completed 10,238 churn cycles with 0 invariant failures and a
+clean teardown ([plan.md](docs/plan.md) records both runs).
 
 ## CI
 
@@ -314,8 +317,9 @@ coverage floor. A second job installs Blender
 ruff, core, Blender headless with the offline gate, the installed-extension
 round trip, the baseline-gate self-test and the two-build extension-zip
 reproducibility check, then the 80% engine/geometry coverage floor. Coverage is
-an additional measurement, not a replacement for the tests; the pure C# core is
-measured locally at 93.36% (80% floor, RhinoCommon files named as exclusions).
+an additional measurement, not a replacement for the tests; the pure C# core
+floor is measured locally with `scripts/coverage csharp` (80% floor,
+RhinoCommon files named as exclusions).
 The timing benchmark is **not** run in CI: the stored 2026-11-17 best-of-three
 baseline is reference-machine-specific, so `scripts/bench-baseline` is a
 local/release check and CI makes no performance claim. That job names and skips
@@ -371,20 +375,21 @@ grasshopper/deploy/deploy.sh     # copy it into the Grasshopper Libraries
 
 ## Status and roadmap
 
-- **0.9.0 (2026-12-19) is the current release, the 1.0 release candidate.** The
-  release tree passed `scripts/check-all` **26/26** (12/12 steps) in **185.4 s**
-  with the 2026-11-17 baseline enforced (not rebuilt); all 26 gated deltas were
-  improvements (smallest -18.18% p50 on `roundtrip.full.settle_ms`), with **171
-  core**, **580 Blender** and **918 C#** checks and coverage **91.84%** core /
-  **85.98%** engine/geometry. `scripts/scale` passed 38/38 checks and `scripts/soak
-  --quick` passed 40 cycles on the tree; the full one-hour soak evidence remains
-  the 2026-11-19 run. The artifacts are `dist/stageloom-0.9.0.zip` (SHA-256
-  `f36245b2…`) and `grasshopper/build/out/Stageloom.gha` (SHA-256 `13fef626…`);
-  both reproduce byte-for-byte, the extension was installed and enabled with
-  its round trip passing, and `scripts/check-deployed` reports the deployed
-  plugin current. It is published for testing on Windows 11 with Rhino 9 and
-  Blender 5.3. Release:
-  [v0.9.0](https://github.com/miscasquel/stageloom/releases/tag/v0.9.0).
+- **0.9.1 (2026-12-29) is the current release, a correctness patch on the 0.9.0
+  release candidate.** The release tree passed `scripts/check-all` **26/26**
+  (12/12 steps) in **192.8 s** with the 2026-11-17 baseline enforced (not
+  rebuilt); all 26 gated deltas were improvements (smallest -17.01% p50 on
+  `roundtrip.full.settle_ms`), with **171 core**, **582 Blender** and **922 C#**
+  checks and coverage **91.84%** core / **85.97%** engine/geometry.
+  `scripts/scale` passed 38/38 checks in 3.746 s with 516.5 MiB peak RSS and
+  `scripts/soak --quick` passed 39 cycles in 20 s on the tree; the full
+  one-hour soak evidence remains the 2026-11-19 run. The artifacts are
+  `dist/stageloom-0.9.1.zip` (SHA-256 `7deb7299…`) and
+  `grasshopper/build/out/Stageloom.gha` (SHA-256 `bc736aae…`); both reproduce
+  byte-for-byte, the extension was installed and enabled with its round trip
+  passing, and `scripts/check-deployed` reports the deployed plugin current. It
+  is published for testing on Windows 11 with Rhino 9 and Blender 5.3. Release:
+  [v0.9.1](https://github.com/miscasquel/stageloom/releases/tag/v0.9.1).
 - **Next: 0.10.0**, final polish before 1.0: slight branding/theming and
   distribution.
 - **Then 1.0.0**, the stability and compatibility release once the supported

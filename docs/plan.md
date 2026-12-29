@@ -1,8 +1,8 @@
 # Stageloom - 1.0 plan
 
-**Status:** 1.0 planning; 0.9.0 is the current release and 1.0 release candidate
-(2026-12-19). Next is 0.10.0 for final polish (branding/theming and
-distribution), then 1.0.0. Baseline: **v0.7.0**.
+**Status:** 1.0 planning; 0.9.0 is the 1.0 release candidate and 0.9.1 is the
+current correctness patch (2026-12-29). Next is 0.10.0 for final polish
+(branding/theming and distribution), then 1.0.0. Baseline: **v0.7.0**.
 **Target:** Blender 5.3. **Compatibility floor:** Blender 5.2.
 **Goal:** ship a stable 1.0 for the declared v1 scope: Grasshopper definitions as
 stackable Blender modifiers, with geometry and parameters flowing both ways,
@@ -16,27 +16,35 @@ the Grasshopper component `Read()` parameter migration
 stage's name its Grasshopper key with compact stage cards, moves the SubD cage
 toggle to each stage, and removes the clipboard permission. Build and deploy
 target Rhino 9. 0.9.0 is published for native Windows 11 / Rhino 9 / Blender 5.3
-testing before 1.0. The release tree passed `scripts/check-all` **26/26** (12/12 steps) in
-**185.4 s** with the 2026-11-17 baseline enforced and not rebuilt: all 26 gated
-deltas were improvements (smallest -18.18% p50 on `roundtrip.full.settle_ms`),
-with **171 core**, **580 Blender** and **918 C#** checks plus the ten-case
-fixture-runner negative proof, validation vectors and the two 10,000-case fuzz
-campaigns. Coverage measured **91.84%** core (90% floor) and **85.98%**
-engine/geometry (80% floor). `scripts/scale` passed 38/38 checks in 3.573 s
-(`benchmarks/results/2026-12-19-scale.json`) and `scripts/soak --quick` passed
-40 cycles (`benchmarks/results/2026-12-19-soak-quick.json`); the full one-hour
-soak evidence remains `benchmarks/results/2026-11-19-soak.json`. Artifact hashes
-and gate details are in [`performance-ledger.md`](performance-ledger.md),
+testing before 1.0.
+
+**0.9.1 patch (2026-12-29).** 0.9.1 is a correctness patch on top of 0.9.0,
+released at <https://github.com/miscasquel/stageloom/releases/tag/v0.9.1>. It
+fixes concave n-gon tessellation on Stage In, carries invalid meshes with
+coincident corners through Stage In and Stage Out, and keeps nested collection
+hierarchy in block definitions. Protocol v1, the fourteen fixtures and
+`out_hash` are unchanged; there is no `.blend` migration. The release tree
+passed `scripts/check-all` **26/26** (12/12 steps) in **192.8 s** with the
+2026-11-17 baseline enforced and not rebuilt: all 26 gated deltas were
+improvements (smallest -17.01% p50 on `roundtrip.full.settle_ms`), with **171
+core**, **582 Blender** and **922 C#** checks plus the ten-case fixture-runner
+negative proof, validation vectors and the two 10,000-case fuzz campaigns.
+Coverage measured **91.84%** core (90% floor) and **85.97%** engine/geometry
+(80% floor). `scripts/scale` passed **38/38** checks in **3.746 s** with
+**516.5 MiB** peak RSS (`benchmarks/results/2026-12-29-scale.json`) and
+`scripts/soak --quick` passed **39 cycles** in **20 s**
+(`benchmarks/results/2026-12-29-soak-quick.json`); the full one-hour soak
+evidence remains `benchmarks/results/2026-11-19-soak.json`. Artifact hashes and
+gate details are in [`performance-ledger.md`](performance-ledger.md),
 [`extensions-compliance.md`](extensions-compliance.md) and
-[`../CHANGELOG.md`](../CHANGELOG.md). Protocol v1 and the file formats are
-frozen; the fourteen fixtures are unchanged.
+[`../CHANGELOG.md`](../CHANGELOG.md).
 
 **Native field use.** The maintainer has run the plugin natively on Windows 11
 with Rhino 9 (earlier builds also ran on Rhino 8), and an external user has also
 run it natively. The recorded acceptance matrix remains the Linux/wine one;
-0.9.0 is the release candidate published to run the native matrix on Windows,
-and 0.9.0 makes no formal native-parity claim until it is recorded. A11 in §7 is
-still the gate that closes this.
+0.9.1 is the current patch release on the candidate published to run the native
+matrix on Windows, and 0.9.1 makes no formal native-parity claim until it is
+recorded. A11 in §7 is still the gate that closes this.
 
 **Constraints.** The `.NET` framework migration is a recorded no-go through 1.0
 ([ADR 0019](decisions/0019-keep-csharp5-mono.md)); C# 5/Mono and the hand-written
@@ -113,7 +121,7 @@ target; preview off is within noise. See
 
 | Gap | Why it blocks 1.0 |
 |---|---|
-| No recorded native Windows Rhino acceptance matrix | Wine is the development environment, not the target user platform. The maintainer has run the plugin natively on Windows 11 with Rhino 9 (earlier builds also on Rhino 8), and an external user has run it natively too, but the recorded matrix is still the Linux/wine one; 0.9.0 is the release candidate published to run that matrix, and neither 0.8.0, 0.8.1, 0.8.2 nor 0.9.0 makes a formal native-parity claim yet. |
+| No recorded native Windows Rhino acceptance matrix | Wine is the development environment, not the target user platform. The maintainer has run the plugin natively on Windows 11 with Rhino 9 (earlier builds also on Rhino 8), and an external user has run it natively too, but the recorded matrix is still the Linux/wine one; 0.9.1 is the current patch on the release candidate published to run that matrix, and neither 0.8.0, 0.8.1, 0.8.2, 0.9.0 nor 0.9.1 makes a formal native-parity claim yet. |
 | GH component migration (closed in 0.9.0) | Old documents kept old parameter/output lists and never gained newer capabilities; 0.9.0 adds the `Read()` migration ([ADR 0030](decisions/0030-component-read-parameter-migration.md)). |
 | No chain-level Windows/Rhino playback/bake proof | Bake stage freezes the upstream chain and triggers plus freezes downstream dependents (ADR 0015); the 0.7.0 acceptance is headless, so a Windows/Rhino chain render is still missing. |
 | Release verification is manual and single-machine | The extension zip and `.gha` are reproducible for the same tree/toolchain and checked, but the C# suite, `.gha` check and full platform matrix remain a local/release gate rather than a stock-runner CI claim. |
@@ -343,6 +351,7 @@ after 0.8 except fixes required by a gate.
 | **0.7** | Quality release: live-only stages, nested/multi-part blocks, bake dependents, codec/geometry hardening, lifecycle/UI/state; custom cache and `Live` removed | Shipped 2026-11-16; full gate green, no known blocker or major from the 2026-11-15 audit |
 | **0.8** | Architecture seams (W7), performance gates (W8), lean/docs/CI (W9), verification (W10), tag-triggered distribution; native Windows/Rhino acceptance deferred beyond 0.8; .NET migration recorded as a no-go ([ADR 0019](decisions/0019-keep-csharp5-mono.md)) | **Shipped 2026-11-19**; every module ≥ 8.5; full gate 26/26 in 181.1 s with the baseline enforced; docs/CI true; reproducible extension zip and `.gha` for the same tree/toolchain; no native-parity or framework-migration claim |
 | **0.9** | Release candidate: freeze protocol v1 and file formats; version handshake; GH component `Read()` migration; compact stage card with name as key and per-stage SubD toggle; published for testing on Windows/Rhino and Blender 5.3 | **Shipped 2026-12-19**; full gate **26/26 in 185.4 s** with baseline enforced; 171 core + 580 Blender + 918 C# checks; coverage 91.84% core / 85.98% engine; scale 38/38 and quick soak 40 cycles; protocol v1 frozen; A11/A12 native acceptance remains open for 0.10/1.0 |
+| **0.9.1** | Correctness patch: concave n-gon tessellation, invalid-mesh carrying, nested block collection hierarchy; no protocol/fixture/`out_hash` change | **Shipped 2026-12-29**; full gate **26/26 in 192.8 s** with baseline enforced; 171 core + 582 Blender + 922 C# checks; coverage 91.84% core / 85.97% engine; scale 38/38 and quick soak 39 cycles; protocol v1, fixtures and `out_hash` unchanged |
 | **0.10** | Final polish: slight branding/theming and distribution; complete the native Windows/Rhino acceptance matrix and chain playback/bake proof begun with 0.9.0 | No open release-blocking defect; all §7 gates pass |
 | **1.0** | Release | Artifacts, notes and hashes published; support matrix signed off |
 
