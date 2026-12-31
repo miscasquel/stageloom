@@ -190,9 +190,24 @@ namespace Stageloom
                 if (full)
                 {
                     var incoming = CopyParams(header);
+                    List<Dictionary<string, object>> objects, collections, materials, indices;
+                    try
+                    {
+                        ObjectMetadata.Validate(header,
+                            HeaderObjects(header, "definitions"),
+                            delegate(string note) { LinkNotes.Add(note); },
+                            out objects, out collections, out materials, out indices);
+                    }
+                    catch (FrameException ex)
+                    {
+                        LinkNotes.Add("objects/1 metadata rejected (" + ex.Code + "): " + ex.Message);
+                        LinkOutbox.Enqueue(ErrorFrame("bad_frame", ex.Message, key, rid));
+                        return;
+                    }
                     slot.AcceptRequest(rid, incoming, new HeldFrame(
                         rid, decoded.Sections, AttributeList(header),
-                        HeaderObjects(header, "definitions"), hash ?? ""));
+                        HeaderObjects(header, "definitions"), hash ?? "",
+                        objects, collections, materials, indices));
                 }
                 else if (slot.CanServeRef(hash))
                 {
@@ -200,7 +215,9 @@ namespace Stageloom
                     HeldFrame current = slot.Frame;
                     slot.AcceptRequest(rid, incoming, new HeldFrame(
                         rid, current.Sections, current.Attributes,
-                        current.Definitions, current.GeometryHash));
+                        current.Definitions, current.GeometryHash,
+                        current.Objects, current.Collections,
+                        current.Materials, current.MaterialIndices));
                 }
                 else if (mode == "ref")
                 {

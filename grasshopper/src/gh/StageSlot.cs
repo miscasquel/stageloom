@@ -24,21 +24,37 @@ namespace Stageloom
         public readonly List<Dictionary<string, object>> Attributes;
         public readonly List<object> Definitions;
         public readonly string GeometryHash;
+        // Optional objects/1 tables and per-element material descriptors.
+        public readonly List<Dictionary<string, object>> Objects;
+        public readonly List<Dictionary<string, object>> Collections;
+        public readonly List<Dictionary<string, object>> Materials;
+        public readonly List<Dictionary<string, object>> MaterialIndices;
 
         public HeldFrame(string rid, List<Section> sections,
                          List<Dictionary<string, object>> attributes,
-                         List<object> definitions, string geometryHash)
+                         List<object> definitions, string geometryHash,
+                         List<Dictionary<string, object>> objects = null,
+                         List<Dictionary<string, object>> collections = null,
+                         List<Dictionary<string, object>> materials = null,
+                         List<Dictionary<string, object>> materialIndices = null)
         {
             Rid = rid ?? "";
             Sections = sections ?? new List<Section>();
             Attributes = attributes ?? new List<Dictionary<string, object>>();
             Definitions = definitions ?? new List<object>();
             GeometryHash = geometryHash ?? "";
+            Objects = objects ?? new List<Dictionary<string, object>>();
+            Collections = collections ?? new List<Dictionary<string, object>>();
+            Materials = materials ?? new List<Dictionary<string, object>>();
+            MaterialIndices = materialIndices ?? new List<Dictionary<string, object>>();
         }
 
         public static readonly HeldFrame Empty = new HeldFrame(
             "", new List<Section>(), new List<Dictionary<string, object>>(),
-            new List<object>(), "");
+            new List<object>(), "", new List<Dictionary<string, object>>(),
+            new List<Dictionary<string, object>>(),
+            new List<Dictionary<string, object>>(),
+            new List<Dictionary<string, object>>());
     }
 
     /// <summary>Immutable inputs for one solve pass: the pinned rid, parameter

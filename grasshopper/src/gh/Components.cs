@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using GH_IO.Serialization;
 using Grasshopper.Kernel;
+using Grasshopper.Kernel.Data;
 using Grasshopper.Kernel.Types;
 using Rhino;
 using Rhino.Geometry;
@@ -66,6 +67,24 @@ namespace Stageloom
             p.AddTextParameter("Attributes", "A",
                 "Attribute names carried with this geometry",
                 GH_ParamAccess.list);
+            p.AddGenericParameter("Objects", "O",
+                "Authored object records keyed by primary collection path",
+                GH_ParamAccess.tree);
+            p.AddGenericParameter("Materials", "Ma",
+                "Material records used by the objects in each branch",
+                GH_ParamAccess.tree);
+        }
+
+        private void SetTreeOutput(IGH_DataAccess da, string name,
+                                   GH_Structure<IGH_Goo> tree)
+        {
+            if (tree == null) tree = new GH_Structure<IGH_Goo>();
+            for (int index = 0; index < Params.Output.Count; index++)
+            {
+                if (Params.Output[index].Name != name) continue;
+                da.SetDataTree(index, (IGH_Structure)tree);
+                return;
+            }
         }
 
         protected override void SolveInstance(IGH_DataAccess da)
@@ -87,6 +106,8 @@ namespace Stageloom
                 da.SetData("Status", "No key");
                 da.SetData("Message", "Connect the stage name from the Stageloom panel in Blender");
                 da.SetDataList("Attributes", new List<string>());
+                SetTreeOutput(da, "Objects", new GH_Structure<IGH_Goo>());
+                SetTreeOutput(da, "Materials", new GH_Structure<IGH_Goo>());
                 return;
             }
             GhLink.PublishStageIn(this, key, enabled);
@@ -205,6 +226,13 @@ namespace Stageloom
             da.SetData("Status", status);
             da.SetData("Message", message);
             da.SetDataList("Attributes", StageGeometry.AttributeNames(held.Attributes));
+            GH_Structure<IGH_Goo> objectTree;
+            GH_Structure<IGH_Goo> materialTree;
+            ObjectRecords.BuildTrees(
+                held.Objects, held.Collections, held.Materials,
+                out objectTree, out materialTree);
+            SetTreeOutput(da, "Objects", objectTree);
+            SetTreeOutput(da, "Materials", materialTree);
             Message = GhLink.Connected ? status : "disconnected";
             // Blocks on the output at a glance: an instance row that never made
             // it into Geometry is otherwise invisible (the live "no instances"
@@ -250,6 +278,14 @@ namespace Stageloom
             p[0].Optional = true;
             p[1].Optional = true;
             ((Grasshopper.Kernel.Parameters.Param_Boolean)p[2]).PersistentData.Append(new GH_Boolean(true));
+            p.AddGenericParameter("Objects", "O",
+                "Optional object records from Stage In; selects the object hierarchy path",
+                GH_ParamAccess.tree);
+            p.AddGenericParameter("Materials", "Ma",
+                "Optional material records from Stage In (may be edited)",
+                GH_ParamAccess.tree);
+            p[3].Optional = true;
+            p[4].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -289,6 +325,14 @@ namespace Stageloom
             da.GetData("Key", ref key);
             da.GetData("Enabled", ref enabled);
             da.GetDataList("Geometry", goos);
+            GH_Structure<IGH_Goo> objectTree = null;
+            GH_Structure<IGH_Goo> materialTree = null;
+            da.GetDataTree<IGH_Goo>("Objects", out objectTree);
+            da.GetDataTree<IGH_Goo>("Materials", out materialTree);
+            var stageObjects = new List<StageObject>();
+            var stageMaterials = new List<StageMaterial>();
+            ObjectRecords.CollectTree(objectTree, stageObjects, stageMaterials);
+            ObjectRecords.CollectTree(materialTree, null, stageMaterials);
             ReportLinkNotes();
             if (string.IsNullOrEmpty(key))
             {
@@ -394,10 +438,56 @@ namespace Stageloom
                         warningList.Add(entry);
                     }
 
+                    List<Dictionary<string, object>> objectTable =
+                        new List<Dictionary<string, object>>();
+                    List<Dictionary<string, object>> collectionTable =
+                        new List<Dictionary<string, object>>();
+                    List<Dictionary<string, object>> materialTable =
+                        new List<Dictionary<string, object>>();
+                    List<Dictionary<string, object>> materialIndices =
+                        new List<Dictionary<string, object>>();
+                    bool useObjects = stageObjects.Count > 0;
+                    if (useObjects)
+                    {
+                        ObjectRecords.EmitTables(stageObjects, stageMaterials,
+                            out objectTable, out collectionTable, out materialTable);
+                        if (!GhLink.PeerSupports(GhLink.Objects1Capability))
+                        {
+                            warnings.Add(new WireWarning("objects_unsupported",
+                                "Blender peer does not advertise objects/1; object, collection and material metadata was not sent"));
+                            objectTable.Clear();
+                            collectionTable.Clear();
+                            materialTable.Clear();
+                            useObjects = false;
+                        }
+                        else
+                        {
+                            HeldFrame heldOut = input.Frame;
+                            if (heldOut != null && heldOut.MaterialIndices.Count > 0)
+                            {
+                                materialIndices = heldOut.MaterialIndices;
+                                foreach (Section section in heldOut.Sections)
+                                {
+                                    if (ObjectRecords.IsMaterialIndexSection(section.Name))
+                                        sections.Add(section);
+                                }
+                            }
+                        }
+                    }
+                    var objectTableJson = objectTable.Count > 0
+                        ? Json.WriteCanonical(objectTable) : null;
+                    var collectionTableJson = collectionTable.Count > 0
+                        ? Json.WriteCanonical(collectionTable) : null;
+                    var materialTableJson = materialTable.Count > 0
+                        ? Json.WriteCanonical(materialTable) : null;
+                    var materialIndicesJson = materialIndices.Count > 0
+                        ? Json.WriteCanonical(materialIndices) : null;
                     outHash = FrameCodec.OutputHash(
                         sections,
                         attributes.Count > 0 ? Json.WriteCanonical(attributes) : null,
-                        definitions.Count > 0 ? Json.WriteCanonical(definitions) : null);
+                        definitions.Count > 0 ? Json.WriteCanonical(definitions) : null,
+                        objectTableJson, collectionTableJson, materialTableJson,
+                        materialIndicesJson);
                     // Additive topology token for Blender's in-place fast path
                     // (protocol §4.4). It is a property of the base mesh/SubD
                     // group only; definitions keep the verified apply path.
@@ -425,6 +515,14 @@ namespace Stageloom
                                 header["attributes"] = attributes;
                             if (definitions.Count > 0)
                                 header["definitions"] = definitions;
+                            if (useObjects)
+                            {
+                                header["objects"] = objectTable;
+                                header["collections"] = collectionTable;
+                                header["materials"] = materialTable;
+                                if (materialIndices.Count > 0)
+                                    header["material_indices"] = materialIndices;
+                            }
                             GhLink.Enqueue(FrameCodec.Encode(header, sections));
                             slot.MarkSent(answerRid, outHash);
                             sent = true;
