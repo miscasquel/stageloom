@@ -25,7 +25,7 @@ framework for everything the add-on mutates.
 import bpy
 import numpy as np
 
-from .. import helpers, nodes
+from .. import helpers, nodes, object_meta
 from ..geometry_io import attributes as geometry_attributes
 
 
@@ -182,12 +182,25 @@ def _capture_mesh_channels(mesh):
     crease = _capture_named_attribute(
         mesh.attributes, geometry_attributes.CREASE_ATTRIBUTE
     )
+    material_index = None
+    material_index_present = mesh.attributes.get("material_index") is not None
+    if material_index_present:
+        try:
+            if len(mesh.polygons):
+                material_index = np.empty(len(mesh.polygons), dtype=np.int32)
+                mesh.polygons.foreach_get("material_index", material_index)
+            else:
+                material_index = np.empty(0, dtype=np.int32)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            material_index = None
     return {
         "positions": positions,
         "color": color,
         "color_active": active_name,
         "crease": crease,
         "generic": _capture_generic_attributes(mesh),
+        "material_index": material_index,
+        "material_index_present": material_index_present,
     }
 
 
@@ -284,6 +297,24 @@ def _restore_mesh_channels(mesh, snapshot):
         _restore_named_attribute(
             mesh.attributes, record["name"], record
         )
+    material_index = snapshot.get("material_index")
+    if snapshot.get("material_index_present"):
+        if material_index is not None:
+            try:
+                if len(mesh.polygons) == len(material_index):
+                    mesh.polygons.foreach_set(
+                        "material_index",
+                        np.asarray(material_index, dtype=np.int32),
+                    )
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                pass
+    else:
+        current = mesh.attributes.get("material_index")
+        if current is not None:
+            try:
+                mesh.attributes.remove(current)
+            except (AttributeError, RuntimeError):
+                pass
     try:
         mesh.update()
     except (ReferenceError, RuntimeError):
@@ -310,10 +341,17 @@ class ApplySnapshot:
         self._group_objects = {}
         self._captured = False
         self._used_backups = set()
+        self._metadata_enabled = False
+        self._meta_prototypes = {}
+        self._meta_collections = {}
+        self._meta_materials = {}
+        self._meta_data_materials = {}
+        self._meta_helper_data_objects = []
+        self._meta_helper_slots = {}
 
     # ---------------------------------------------------------------- capture
 
-    def capture(self, data_targets=None):
+    def capture(self, data_targets=None, metadata=False):
         """Record the stage state before the commit phase starts mutating it.
 
         ``data_targets`` maps object names to ``"full"`` (a datablock backup)
@@ -386,10 +424,114 @@ class ApplySnapshot:
                     for modifier in self.stack_obj.modifiers
                     if getattr(modifier, "node_group", None) == group
                 ]
+            self._metadata_enabled = bool(metadata)
+            if metadata:
+                self._capture_metadata()
             self._captured = True
         except BaseException:
             self._cleanup_dangling()
             raise
+
+    def _capture_metadata(self):
+        """Snapshot the objects/1 helper tree, owned materials and data slots."""
+        for obj in object_meta.owned_prototypes(self.stack_obj, self.stage.key):
+            data = getattr(obj, "data", None)
+            slots = []
+            try:
+                for slot in obj.material_slots:
+                    slots.append((
+                        slot.link,
+                        slot.material.name if slot.material is not None else None,
+                    ))
+            except (AttributeError, ReferenceError):
+                slots = []
+            self._meta_prototypes[obj.as_pointer()] = {
+                "name": obj.name,
+                "pointer": obj.as_pointer(),
+                "type": obj.type,
+                "data_name": getattr(data, "name", None) if data is not None else None,
+                "collections": [coll.name for coll in obj.users_collection],
+                "props": _object_props(obj),
+                "hide_viewport": bool(obj.hide_viewport),
+                "hide_render": bool(obj.hide_render),
+                "display_type": getattr(obj, "display_type", "WIRE"),
+                "material_slots": slots,
+            }
+        for coll in object_meta.owned_stage_collections(
+            self.stack_obj, self.stage.key
+        ):
+            parents = [
+                parent.name for parent in bpy.data.collections
+                if coll.name in parent.children
+            ]
+            scenes = [
+                scene.name for scene in bpy.data.scenes
+                if scene.collection.children.get(coll.name) is not None
+            ]
+            self._meta_collections[coll.as_pointer()] = {
+                "name": coll.name,
+                "pointer": coll.as_pointer(),
+                "props": _collection_props(coll),
+                "parents": parents,
+                "scenes": scenes,
+                "hide_viewport": bool(coll.hide_viewport),
+                "hide_render": bool(coll.hide_render),
+            }
+        for mat in object_meta.owned_materials(self.stack_obj, self.stage.key):
+            self._meta_materials[mat.as_pointer()] = {
+                "name": mat.name,
+                "pointer": mat.as_pointer(),
+                "props": dict(mat.items()),
+                "state": object_meta.material_state(mat),
+            }
+        # Slot placeholders live on the helper data; capture the material list
+        # of every helper/prototype data block this stage can touch.
+        seen = set()
+        candidates = []
+        for kind in helpers.KINDS:
+            helper = helpers.helper_for(self.stack_obj, self.stage.key, kind)
+            if helper is not None:
+                candidates.append(helper)
+        for coll in helpers.definition_collections(self.stack_obj, self.stage.key).values():
+            candidates.extend(list(coll.objects))
+        candidates.extend([
+            bpy.data.objects.get(record["name"])
+            for record in self._meta_prototypes.values()
+        ])
+        seen_objs = set()
+        for obj in candidates:
+            if obj is None:
+                continue
+            if obj.as_pointer() in seen_objs:
+                continue
+            seen_objs.add(obj.as_pointer())
+            try:
+                helper_slots = [
+                    (slot.link, slot.material.name if slot.material is not None else None)
+                    for slot in obj.material_slots
+                ]
+            except (AttributeError, ReferenceError):
+                helper_slots = []
+            self._meta_helper_slots[obj.as_pointer()] = {
+                "name": obj.name,
+                "slots": helper_slots,
+            }
+            data = getattr(obj, "data", None)
+            if data is None or not hasattr(data, "materials"):
+                continue
+            pointer = data.as_pointer()
+            if pointer in seen:
+                continue
+            seen.add(pointer)
+            self._meta_data_materials[pointer] = {
+                "name": data.name,
+                "kind": _data_kind(data),
+                "materials": [
+                    mat.name if mat is not None else None
+                    for mat in data.materials
+                ],
+            }
+            self._meta_helper_data_objects.append(obj.name)
 
     def prepare_group_rebuild(self, group):
         """Snapshot ``group`` when ``nodes.ensure_group`` is about to rebuild it.
@@ -468,6 +610,13 @@ class ApplySnapshot:
         if self._group is not None:
             nodes.discard_group_snapshot(self._group["backup"])
             self._group = None
+        self._meta_prototypes = {}
+        self._meta_collections = {}
+        self._meta_materials = {}
+        self._meta_data_materials = {}
+        self._meta_helper_data_objects = []
+        self._meta_helper_slots = {}
+        self._metadata_enabled = False
         self._captured = False
 
     # --------------------------------------------------------------- rollback
@@ -477,15 +626,29 @@ class ApplySnapshot:
         if not self._captured:
             return
         self._used_backups = set()
+        if self._metadata_enabled:
+            self._rollback_remove_new_metadata()
         self._remove_new_definition_collections()
         self._remove_extra_objects()
         self._restore_containers()
         self._restore_definition_collections()
         self._restore_loose_objects()
         self._restore_definition_objects()
+        if self._metadata_enabled:
+            self._rollback_restore_materials()
+            self._rollback_restore_data_materials()
+            self._rollback_restore_collections()
+            self._rollback_restore_prototypes()
         self._restore_group()
         self._cleanup_created_containers()
         self._cleanup_dangling()
+        self._metadata_enabled = False
+        self._meta_prototypes = {}
+        self._meta_collections = {}
+        self._meta_materials = {}
+        self._meta_data_materials = {}
+        self._meta_helper_data_objects = []
+        self._meta_helper_slots = {}
         self._captured = False
         for record in list(self._base.values()):
             obj = bpy.data.objects.get(record["name"])
@@ -502,6 +665,247 @@ class ApplySnapshot:
                         obj.update_tag()
                     except (ReferenceError, RuntimeError):
                         pass
+
+    def _rollback_remove_new_metadata(self):
+        for obj in list(object_meta.owned_prototypes(self.stack_obj, self.stage.key)):
+            if obj.as_pointer() not in self._meta_prototypes:
+                object_meta._remove_object_raw(obj)
+        for coll in list(object_meta.owned_stage_collections(
+            self.stack_obj, self.stage.key
+        )):
+            if coll.as_pointer() in self._meta_collections:
+                continue
+            try:
+                bpy.data.collections.remove(coll)
+            except (ReferenceError, RuntimeError):
+                pass
+        for mat in list(object_meta.owned_materials(self.stack_obj, self.stage.key)):
+            if mat.as_pointer() in self._meta_materials:
+                continue
+            try:
+                bpy.data.materials.remove(mat, do_unlink=True)
+            except (TypeError, ReferenceError, RuntimeError):
+                try:
+                    if getattr(mat, "users", 0) == 0:
+                        bpy.data.materials.remove(mat)
+                except (ReferenceError, RuntimeError):
+                    pass
+
+    @staticmethod
+    def _find_by_pointer(collection, pointer):
+        for item in collection:
+            try:
+                if item.as_pointer() == pointer:
+                    return item
+            except (ReferenceError, RuntimeError):
+                continue
+        return None
+
+    def _rollback_restore_materials(self):
+        mapping = {}
+        for record in self._meta_materials.values():
+            name = record["name"]
+            mat = self._find_by_pointer(bpy.data.materials, record["pointer"])
+            if mat is None:
+                mat = bpy.data.materials.get(name)
+            if mat is not None and mat.as_pointer() != record["pointer"]:
+                mat = None
+            if mat is None:
+                mat = bpy.data.materials.new(name)
+            try:
+                mat.name = name
+            except (TypeError, RuntimeError):
+                pass
+            for key in list(mat.keys()):
+                try:
+                    del mat[key]
+                except (KeyError, RuntimeError, TypeError):
+                    pass
+            for key, value in record["props"].items():
+                try:
+                    mat[key] = value
+                except (RuntimeError, TypeError, ValueError):
+                    pass
+            object_meta.apply_material_state(mat, record["state"])
+            mapping[record["pointer"]] = mat
+        return mapping
+
+    def _rollback_restore_data_materials(self):
+        for record in self._meta_data_materials.values():
+            kind = record.get("kind")
+            collection = {
+                "mesh": bpy.data.meshes,
+                "curve": bpy.data.curves,
+                "pointcloud": bpy.data.pointclouds,
+            }.get(kind)
+            if collection is None:
+                continue
+            data = collection.get(record["name"])
+            if data is None or not hasattr(data, "materials"):
+                continue
+            try:
+                data.materials.clear()
+                for name in record["materials"]:
+                    data.materials.append(
+                        bpy.data.materials.get(name) if name else None
+                    )
+            except (AttributeError, RuntimeError):
+                continue
+
+    def _rollback_restore_collections(self):
+        for record in self._meta_collections.values():
+            name = record["name"]
+            coll = self._find_by_pointer(bpy.data.collections, record["pointer"])
+            if coll is None:
+                existing = bpy.data.collections.get(name)
+                if existing is not None and existing.as_pointer() not in self._meta_collections:
+                    try:
+                        bpy.data.collections.remove(existing)
+                    except (ReferenceError, RuntimeError):
+                        pass
+                coll = bpy.data.collections.new(name)
+            try:
+                coll.name = name
+            except (TypeError, RuntimeError):
+                pass
+            for key in list(coll.keys()):
+                try:
+                    del coll[key]
+                except (KeyError, RuntimeError, TypeError):
+                    pass
+            for key, value in record["props"].items():
+                try:
+                    coll[key] = value
+                except (RuntimeError, TypeError, ValueError):
+                    pass
+            try:
+                coll.hide_viewport = bool(record["hide_viewport"])
+                coll.hide_render = bool(record["hide_render"])
+            except (AttributeError, ReferenceError, RuntimeError):
+                pass
+            desired_parents = set(record["parents"])
+            for parent in bpy.data.collections:
+                try:
+                    if coll.name in parent.children and parent.name not in desired_parents:
+                        parent.children.unlink(coll)
+                except (AttributeError, ReferenceError, RuntimeError):
+                    continue
+            for parent_name in desired_parents:
+                parent = bpy.data.collections.get(parent_name)
+                if parent is not None:
+                    try:
+                        if coll.name not in parent.children:
+                            parent.children.link(coll)
+                    except (AttributeError, ReferenceError, RuntimeError):
+                        pass
+            desired_scenes = set(record["scenes"])
+            for scene in bpy.data.scenes:
+                try:
+                    linked = scene.collection.children.get(coll.name) is not None
+                    want = scene.name in desired_scenes
+                    if want and not linked:
+                        scene.collection.children.link(coll)
+                    elif linked and not want:
+                        scene.collection.children.unlink(coll)
+                except (AttributeError, ReferenceError, RuntimeError):
+                    continue
+
+    def _restore_data_by_name(self, name, obj_type):
+        if not name:
+            return None
+        if obj_type == "MESH":
+            return bpy.data.meshes.get(name)
+        if obj_type == "CURVE":
+            return bpy.data.curves.get(name)
+        if obj_type == "POINTCLOUD":
+            return bpy.data.pointclouds.get(name)
+        return None
+
+    def _restore_slot_list(self, obj, slots):
+        try:
+            obj_slots = obj.material_slots
+        except (AttributeError, ReferenceError):
+            return
+        for index, (link, material_name) in enumerate(slots):
+            if index >= len(obj_slots):
+                break
+            slot = obj_slots[index]
+            try:
+                slot.link = link
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+            try:
+                slot.material = (
+                    bpy.data.materials.get(material_name)
+                    if material_name else None
+                )
+            except (AttributeError, TypeError, RuntimeError):
+                pass
+
+    def _rollback_restore_prototypes(self):
+        for record in self._meta_prototypes.values():
+            name = record["name"]
+            obj = self._find_by_pointer(bpy.data.objects, record["pointer"])
+            if obj is None:
+                existing = bpy.data.objects.get(name)
+                if existing is not None and existing.as_pointer() not in self._meta_prototypes:
+                    try:
+                        bpy.data.objects.remove(existing, do_unlink=True)
+                    except (ReferenceError, RuntimeError):
+                        pass
+                data = self._restore_data_by_name(record["data_name"], record["type"])
+                obj = bpy.data.objects.new(name, data)
+            try:
+                obj.name = name
+            except (TypeError, RuntimeError):
+                pass
+            if record["type"] != "EMPTY":
+                data = self._restore_data_by_name(record["data_name"], record["type"])
+                if data is not None and obj.data != data:
+                    try:
+                        obj.data = data
+                    except (AttributeError, TypeError, RuntimeError):
+                        pass
+            for key in list(obj.keys()):
+                try:
+                    del obj[key]
+                except (KeyError, RuntimeError, TypeError):
+                    pass
+            for key, value in record["props"].items():
+                try:
+                    obj[key] = value
+                except (RuntimeError, TypeError, ValueError):
+                    pass
+            for attr in ("hide_viewport", "hide_render"):
+                try:
+                    setattr(obj, attr, bool(record[attr]))
+                except (AttributeError, ReferenceError, RuntimeError):
+                    pass
+            try:
+                obj.display_type = record["display_type"]
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                pass
+            desired = set(record["collections"])
+            for coll in list(obj.users_collection):
+                if coll.name not in desired:
+                    try:
+                        coll.objects.unlink(obj)
+                    except (ReferenceError, RuntimeError):
+                        pass
+            for coll_name in desired:
+                coll = bpy.data.collections.get(coll_name)
+                if coll is None:
+                    continue
+                try:
+                    if obj.name not in coll.objects:
+                        coll.objects.link(obj)
+                except (ReferenceError, RuntimeError):
+                    pass
+            self._restore_slot_list(obj, record.get("material_slots") or [])
+        for record in self._meta_helper_slots.values():
+            obj = bpy.data.objects.get(record["name"])
+            if obj is not None:
+                self._restore_slot_list(obj, record.get("slots") or [])
 
     def _remove_new_definition_collections(self):
         current = helpers.definition_collections(
@@ -855,4 +1259,11 @@ class ApplySnapshot:
         if self._group is not None:
             nodes.discard_group_snapshot(self._group["backup"])
             self._group = None
+        self._meta_prototypes = {}
+        self._meta_collections = {}
+        self._meta_materials = {}
+        self._meta_data_materials = {}
+        self._meta_helper_data_objects = []
+        self._meta_helper_slots = {}
+        self._metadata_enabled = False
         self._captured = False

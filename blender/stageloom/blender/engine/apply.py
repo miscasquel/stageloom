@@ -5,8 +5,9 @@ import time
 import bpy
 import numpy as np
 
+from ...core import codec, hashing, objects as core_objects
 from .. import validation
-from .. import geometry_io, helpers, nodes, prefs
+from .. import geometry_io, helpers, nodes, object_apply, prefs
 from ..geometry_io import attributes as geometry_attributes
 from .. import stack as stack_mod
 from .apply_rollback import ApplySnapshot
@@ -235,13 +236,84 @@ def _attribute_plan(sections, attributes, parts_by_index):
     return plan
 
 
-def _response_plan(sections, attributes, definitions, stage_key, log=True):
+def metadata_header(header):
+    """The optional objects/1 header metadata, or None for a legacy frame."""
+    if not isinstance(header, dict):
+        return None
+    keys = ("objects", "collections", "materials")
+    if not any(header.get(key) is not None for key in keys):
+        return None
+    result = {}
+    for key in keys + ("material_indices",):
+        if key in header and header[key] is not None:
+            result[key] = header[key]
+    return result
+
+
+def _validate_metadata(metadata_header_value, table, definitions, sections,
+                       note):
+    if metadata_header_value is None:
+        return None
+    definitions_list = []
+    if isinstance(definitions, list):
+        for index, entry in enumerate(definitions):
+            if isinstance(entry, dict):
+                definitions_list.append({
+                    "name": entry.get("name", ""),
+                    "parts": table.get(index, 1),
+                })
+    else:
+        limit = (max(table) + 1) if table else 0
+        definitions_list = [
+            {"name": "", "parts": table.get(index, 1)} for index in range(limit)
+        ]
+    try:
+        objects, collections, materials, _valid = core_objects.validate_metadata(
+            metadata_header_value, definitions=definitions_list, note=note
+        )
+    except core_objects.MetadataError as exc:
+        raise geometry_io.GeometryIOError(str(exc))
+    valid_indices = validation.validate_material_indices(
+        metadata_header_value.get("material_indices"), table, sections,
+        note=note,
+    )
+    object_count = len(objects)
+    section_map = validation.index_sections(sections)
+    for name, values in section_map.items():
+        prefix = None
+        if name == "inst.object":
+            prefix = ""
+        elif isinstance(name, str) and name.startswith("idef."):
+            index, part, rest = _definition_split(name)
+            if index is not None and part is None and rest == "inst.object":
+                prefix = "idef.%d." % index
+        if prefix is None:
+            continue
+        refs = sections.get(prefix + "inst.ref_def")
+        _count, problem = validation.validate_row_objects(
+            refs, values, object_count,
+            ref_name=prefix + "inst.ref_def", object_name=name,
+        )
+        if problem is not None:
+            raise geometry_io.GeometryIOError(problem)
+    return {
+        "objects": objects,
+        "collections": collections,
+        "materials": materials,
+        "material_indices": valid_indices,
+        "parts_by_index": table,
+    }
+
+
+def _response_plan(sections, attributes, definitions, stage_key, log=True,
+                   metadata_header_value=None):
     """Validate and derive the complete state one response owns.
 
     The plan is the single inventory source: geometry groups, definitions,
-    attributes and instance rows are all derived here, then the full apply
-    writes it and the same-hash repair check compares Blender state against it.
-    All semantic validation happens here, before any Blender data is mutated.
+    attributes, instance rows and optional objects/1 metadata are all derived
+    here, then the full apply writes it and the same-hash repair check compares
+    Blender state against it. All semantic validation happens here, before any
+    Blender data is mutated.
     """
     table, strict = _definition_table(definitions, sections)
     validation.validate_sections(sections, vectorized=True)
@@ -253,6 +325,9 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True):
                 flush=True,
             )
 
+    metadata = _validate_metadata(
+        metadata_header_value, table, definitions, sections, descriptor_note
+    )
     valid_attributes = validation.validate_frame_descriptors(
         attributes, table, sections, note=descriptor_note
     )
@@ -294,6 +369,7 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True):
         "keep": keep,
         "parts_by_index": parts_by_index,
         "attributes": _attribute_plan(sections, valid_attributes, parts_by_index),
+        "metadata": metadata,
     }
 
 
@@ -491,11 +567,14 @@ def _inventory_missing(obj, stage, plan):
     for index, count in nested_expected.items():
         if _row_cloud_missing(nested_clouds[index], count, with_child=True):
             return True
+    if plan.get("metadata") is not None:
+        if object_apply.metadata_missing(obj, stage, plan["metadata"]):
+            return True
     return False
 
 
 def _needs_repair(obj, stage, sections, attributes=None,
-                  definitions=_LEGACY_DEFINITIONS):
+                  definitions=_LEGACY_DEFINITIONS, metadata_header_value=None):
     """Whether a same-hash response owns a channel the helpers no longer hold.
 
     Derived from the same response plan as the full apply; the check reads
@@ -503,7 +582,8 @@ def _needs_repair(obj, stage, sections, attributes=None,
     an intact same-hash answer stays cheap.
     """
     plan = _response_plan(
-        sections, attributes, definitions, stage.key, log=False
+        sections, attributes, definitions, stage.key, log=False,
+        metadata_header_value=metadata_header_value,
     )
     return _inventory_missing(obj, stage, plan)
 
@@ -632,7 +712,7 @@ def _snapshot_data_targets(obj, stage, plan, topology):
 
 
 def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITIONS,
-           topology=None):
+           topology=None, metadata_header_value=None):
     """Write the response geometry into the stage's helpers, one per kind, then
     its attributes into the helpers that can hold them.
 
@@ -663,7 +743,10 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
     # Resolve and validate the whole response first: a bad entry must reject
     # the frame before any helper is touched (atomicity), and legacy direct
     # callers that omit the table infer single-part definitions from names.
-    plan = _response_plan(sections, attributes, definitions, stage.key, log=True)
+    plan = _response_plan(
+        sections, attributes, definitions, stage.key, log=True,
+        metadata_header_value=metadata_header_value,
+    )
     base = plan["base"]
     groups = plan["groups"]
     keep = plan["keep"]
@@ -694,7 +777,10 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
     # captures) and restores the old stage state if a writer raises after an
     # earlier group was already mutated.
     snapshot = ApplySnapshot(obj, stage)
-    snapshot.capture(_snapshot_data_targets(obj, stage, plan, topology))
+    snapshot.capture(
+        _snapshot_data_targets(obj, stage, plan, topology),
+        metadata=plan.get("metadata") is not None,
+    )
     try:
         # A prefix batch built earlier in this pass evaluated the helpers before
         # this write. Only the entries *downstream* of this stage in the modifier
@@ -755,6 +841,13 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
             obj, stage, keep, top_rows, nested_rows,
             prepared_top, prepared_nested,
         )
+        if plan.get("metadata") is not None:
+            notes = []
+            object_apply.apply_metadata(
+                obj, stage, plan["metadata"], sections, notes=notes,
+            )
+            for note in notes:
+                prefs.log("[stageloom] %s: %s" % (stage.key, note), flush=True)
 
         nodes.ensure_group(obj, stage.key, nested_rows, rollback=snapshot)
     except BaseException:
@@ -776,6 +869,82 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
     # here rather than at the callers so every apply path is counted once.
     ENGINE.heartbeat["applied_at"] = time.monotonic()
     return applied_topology
+
+
+def _style_section(name):
+    """Whether a section is objects/1 metadata/style, not geometry."""
+    if not isinstance(name, str):
+        return False
+    if name == "inst.object":
+        return True
+    if name.startswith("idef."):
+        index, _part, rest = validation.split_definition_name(name)
+        if index is None:
+            return False
+        relative = rest
+    else:
+        relative = name
+    if relative == "inst.object":
+        return True
+    return relative.startswith("mat.") and relative.endswith(".indices")
+
+
+def geometry_digest(sections, attributes=None, definitions=None):
+    """Hash of geometry channels only (excludes style-only material sections)."""
+    raw = {
+        name: codec.section_bytes(name, dtype, values)
+        for name, dtype, values in sections
+        if not _style_section(name)
+    }
+    if attributes:
+        raw["attr.descriptors"] = codec.canonical_json(attributes).encode("utf-8")
+    if definitions:
+        raw["definitions"] = codec.canonical_json(definitions).encode("utf-8")
+    return hashing.geometry_hash(raw)
+
+
+def _apply_metadata_only(obj, stage, sections, attributes, definitions,
+                         topology=None, metadata_header_value=None):
+    """Apply a style/name/membership-only metadata change without rewriting geometry."""
+    plan = _response_plan(
+        sections, attributes, definitions, stage.key, log=True,
+        metadata_header_value=metadata_header_value,
+    )
+    metadata = plan.get("metadata")
+    if metadata is None:
+        return None
+    targets = {
+        name: "mesh_channels"
+        for name in object_apply.style_data_targets(obj, stage, metadata)
+    }
+    snapshot = ApplySnapshot(obj, stage)
+    snapshot.capture(targets, metadata=True)
+    try:
+        _invalidate_prefix_batch(obj, stage)
+        _bump_id(stage)
+        notes = []
+        object_apply.apply_metadata(
+            obj, stage, metadata, sections, notes=notes,
+        )
+        for note in notes:
+            prefs.log("[stageloom] %s: %s" % (stage.key, note), flush=True)
+    except BaseException:
+        try:
+            snapshot.rollback()
+        except Exception:
+            prefs.log(
+                "[stageloom] %s: metadata rollback failed; showing the partial state"
+                % stage.key,
+                flush=True,
+            )
+            import traceback
+
+            prefs.log(traceback.format_exc(), flush=True)
+        raise
+    else:
+        snapshot.commit()
+    ENGINE.heartbeat["applied_at"] = time.monotonic()
+    return plan
 
 
 # A part count is an object-allocation factor on the apply side: a malformed

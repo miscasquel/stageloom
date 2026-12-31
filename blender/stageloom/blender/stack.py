@@ -312,6 +312,9 @@ class StageloomStage(bpy.types.PropertyGroup):
     # arrays. Empty means no proven topology: old peers, an error, a rebuilt
     # helper, a load or an undo clear it.
     applied_topology: StringProperty(name="Applied topology", default="")
+    # Geometry-channel digest of the last objects/1 apply. Equal digest with a
+    # changed out_hash means a style/name/membership-only update.
+    applied_geometry_hash: StringProperty(name="Applied geometry hash", default="")
     error: StringProperty(name="Last error", default="")
     warnings: StringProperty(name="Warnings", default="")
     # Outbound conversion losses from this stage's prefix (Catmull-Rom comps,

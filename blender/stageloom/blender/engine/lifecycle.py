@@ -5,7 +5,7 @@ import time
 
 import bpy
 
-from .. import helpers, nodes, prefs, props, server
+from .. import helpers, nodes, object_meta, prefs, props, server
 from .. import stack as stack_mod
 from . import request as request_mod
 from .request import _no_send, _set, _timeout
@@ -193,6 +193,7 @@ def _rekey_stage_data(obj, record, stage, new_key, drop_bake_markers=False):
         _set(stage, "geom_hash", "")
     else:
         helpers.rename_stage_namespace(obj, old_key, new_key)
+        object_meta.rename_stage_objects(obj, old_key, new_key)
         nodes.rename_stage_key(obj, stage, old_key, new_key)
 
     stage.key = new_key
@@ -406,9 +407,18 @@ def _rebuild_index_locked():
         if _clear_conflict_error(stage):
             obj.update_tag()
     # A deleted stack object cannot run its own cleanup: its helpers,
-    # definitions and clouds outlive the record until this sweep names the
-    # stack ids that still exist. Only owned plumbing is removed.
+    # definitions, clouds and objects/1 metadata outlive the record until this
+    # sweep names the stack ids that still exist. Only owned plumbing is removed.
     helpers.sweep_orphans()
+    live_stack_ids = {
+        record.stack_id for _obj, record, _stage in all_claims if record.stack_id
+    }
+    live_stage_ids = {
+        object_meta.stage_owner_id(obj, stage.key, stack_id=record.stack_id)
+        for obj, record, stage in all_claims
+        if stage.key
+    }
+    object_meta.sweep_stage_metadata(live_stack_ids, live_stage_ids)
 
 
 def _index_has_stale_object():
@@ -558,6 +568,7 @@ def _remove_stage_plumbing(obj, keys, exclude=None):
         helpers.remove_helper(obj, key)
         for index in list(helpers.definition_collections(obj, key)):
             helpers.remove_definition(obj, key, index)
+        object_meta.remove_stage_objects(obj, key)
 
 
 def _split_stage(obj, stage, new_key=None):
@@ -714,6 +725,7 @@ def _drop_removed_stages(obj, record):
             helpers.remove_helper(obj, stage.key)
             for definition in list(helpers.definition_collections(obj, stage.key)):
                 helpers.remove_definition(obj, stage.key, definition)
+            object_meta.remove_stage_objects(obj, stage.key)
             nodes.remove_orphan_group(stage.key)
         record.stages.remove(index)
         removed = True

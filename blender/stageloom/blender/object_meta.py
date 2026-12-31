@@ -14,6 +14,7 @@ import bpy
 import numpy as np
 
 from ..core import objects as core_objects
+from . import stack as stack_mod
 
 # Custom properties stamped on stage-created helper objects. They are native
 # Blender storage (not synthetic identity) and let a later Stage In normalize a
@@ -27,6 +28,14 @@ STAGE_ID_PROP = "gh_stageloom_stage_id"
 RECORD_PROP = "gh_stageloom_record"
 
 HELPER_OWNER_PROP = "gh_stageloom_object_helper"
+PROTOTYPE_PROP = "gh_stageloom_object_prototype"
+STACK_ID_PROP = "gh_stageloom_stack_id"
+LOCAL_KEY_PROP = "gh_stageloom_local_key"
+COLLECTION_OWNER_PROP = "gh_stageloom_collection_owner"
+MATERIAL_OWNER_PROP = "gh_stageloom_material_owner"
+MATERIAL_SOURCE_IDS_PROP = "gh_stageloom_material_source_ids"
+MATERIAL_SOURCE_NAME_PROP = "gh_stageloom_material_source_name"
+MATERIAL_SOURCE_KEY_PROP = "gh_stageloom_material_source_key"
 
 _NO_OBJECT = 0xFFFFFFFF
 _MATERIAL_IMAGE_NODES = ("ShaderNodeTexImage", "ShaderNodeTexEnvironment")
@@ -80,7 +89,7 @@ def record_identity(obj):
     """Normalized ``(ids, name, materialized_as, origin)`` for one Blender object."""
     original = getattr(obj, "original", None) or obj
     origin = origin_of(original) or origin_of(obj)
-    materialized = original.name
+    materialized = original.get(MATERIALIZED_AS_PROP) or original.name
     if origin is not None:
         origin_ids, display = origin
         if origin_ids:
@@ -106,7 +115,25 @@ def record_identity(obj):
     )
 
 
-def stamp_helper(obj, record, stage_key="", stage_id=""):
+def stage_owner_id(stack_obj, stage_key, stack_id=None):
+    """Opaque owner token for metadata datablocks of one stage."""
+    if not stack_id:
+        record = stack_mod.stack_of(stack_obj)
+        stack_id = record.stack_id if record is not None else ""
+        if not stack_id:
+            stack_id = getattr(stack_obj, "gh_stack", None)
+            stack_id = stack_id.stack_id if stack_id is not None else ""
+    return "%s:%s" % (stack_id or "", stage_key or "")
+
+
+def owner_stack_id(stage_id):
+    if isinstance(stage_id, str) and ":" in stage_id:
+        return stage_id.split(":", 1)[0]
+    return stage_id or ""
+
+
+def stamp_helper(obj, record, stage_key="", stage_id="", stack_id="",
+                 prototype=False, materialized_as=None, local_key=None):
     """Record provenance on a helper object from one object record."""
     ids = record.get("ids") or {}
     name = record.get("name") or ""
@@ -115,21 +142,330 @@ def stamp_helper(obj, record, stage_key="", stage_id=""):
     obj[DISPLAY_NAME_PROP] = name
     obj[STAGE_KEY_PROP] = stage_key or ""
     obj[STAGE_ID_PROP] = stage_id or ""
+    obj[STACK_ID_PROP] = stack_id or owner_stack_id(stage_id)
     obj[RECORD_PROP] = json.dumps(record, sort_keys=True, separators=(",", ":"))
     obj[HELPER_OWNER_PROP] = True
-    obj[MATERIALIZED_AS_PROP] = obj.name
+    obj[PROTOTYPE_PROP] = bool(prototype)
+    if local_key is not None:
+        obj[LOCAL_KEY_PROP] = json.dumps(local_key, sort_keys=True, separators=(",", ":"))
+    obj[MATERIALIZED_AS_PROP] = materialized_as or obj.name
 
 
 def clear_helper_stamp(obj):
     for key in (
         ORIGIN_IDS_PROP, ORIGIN_NAME_PROP, DISPLAY_NAME_PROP, STAGE_KEY_PROP,
-        STAGE_ID_PROP, RECORD_PROP, HELPER_OWNER_PROP, MATERIALIZED_AS_PROP,
+        STAGE_ID_PROP, STACK_ID_PROP, RECORD_PROP, HELPER_OWNER_PROP,
+        PROTOTYPE_PROP, MATERIALIZED_AS_PROP, LOCAL_KEY_PROP,
     ):
         if key in obj:
             try:
                 del obj[key]
             except (KeyError, TypeError, RuntimeError):
                 pass
+
+
+def record_prop(obj):
+    raw = obj.get(RECORD_PROP)
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def local_key_prop(obj):
+    raw = obj.get(LOCAL_KEY_PROP)
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    if isinstance(value, list) and len(value) == 3:
+        return (tuple(value[0] or ()), value[1] or "", int(value[2]))
+    return None
+
+
+def stamp_owner(id_block, prop, stack_obj, stage, stack_id=None, stage_id=None):
+    if stack_id is None:
+        record = stack_mod.stack_of(stack_obj)
+        stack_id = record.stack_id if record is not None else ""
+    if stage_id is None:
+        stage_id = stage_owner_id(stack_obj, stage.key, stack_id=stack_id)
+    id_block[prop] = True
+    id_block[STAGE_ID_PROP] = stage_id
+    id_block[STAGE_KEY_PROP] = stage.key or ""
+    id_block[STACK_ID_PROP] = stack_id or ""
+    return stage_id
+
+
+def owned_objects(stack_obj, stage_key, prototypes=None):
+    """Stamped helper objects owned by one stage (optionally prototypes only)."""
+    record = stack_mod.stack_of(stack_obj)
+    stack_id = record.stack_id if record is not None else ""
+    stage_id = stage_owner_id(stack_obj, stage_key, stack_id=stack_id)
+    found = []
+    for obj in bpy.data.objects:
+        if not obj.get(HELPER_OWNER_PROP) or obj.get(STAGE_ID_PROP) != stage_id:
+            continue
+        if prototypes is True and not obj.get(PROTOTYPE_PROP):
+            continue
+        if prototypes is False and obj.get(PROTOTYPE_PROP):
+            continue
+        found.append(obj)
+    return found
+
+
+def owned_prototypes(stack_obj, stage_key):
+    return owned_objects(stack_obj, stage_key, prototypes=True)
+
+
+def owned_stage_collections(stack_obj, stage_key):
+    record = stack_mod.stack_of(stack_obj)
+    stack_id = record.stack_id if record is not None else ""
+    stage_id = stage_owner_id(stack_obj, stage_key, stack_id=stack_id)
+    return [
+        coll for coll in bpy.data.collections
+        if coll.get(COLLECTION_OWNER_PROP) and coll.get(STAGE_ID_PROP) == stage_id
+    ]
+
+
+def owned_materials(stack_obj, stage_key):
+    record = stack_mod.stack_of(stack_obj)
+    stack_id = record.stack_id if record is not None else ""
+    stage_id = stage_owner_id(stack_obj, stage_key, stack_id=stack_id)
+    return [
+        mat for mat in bpy.data.materials
+        if mat.get(MATERIAL_OWNER_PROP) and mat.get(STAGE_ID_PROP) == stage_id
+    ]
+
+
+def _remove_object_raw(obj):
+    data = getattr(obj, "data", None)
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if data is not None and getattr(data, "users", 1) == 0:
+        try:
+            if isinstance(data, bpy.types.Mesh):
+                bpy.data.meshes.remove(data)
+            elif isinstance(data, bpy.types.Curve):
+                bpy.data.curves.remove(data)
+            elif isinstance(data, bpy.types.PointCloud):
+                bpy.data.pointclouds.remove(data)
+        except (ReferenceError, RuntimeError):
+            pass
+
+
+def remove_stage_objects(stack_obj, stage_key):
+    """Remove all objects/collections/materials owned by one stage."""
+    for obj in list(owned_prototypes(stack_obj, stage_key)):
+        _remove_object_raw(obj)
+    for obj in list(owned_objects(stack_obj, stage_key, prototypes=False)):
+        clear_helper_stamp(obj)
+    for coll in list(owned_stage_collections(stack_obj, stage_key)):
+        for child in list(coll.objects):
+            try:
+                coll.objects.unlink(child)
+            except (ReferenceError, RuntimeError):
+                pass
+        try:
+            bpy.data.collections.remove(coll)
+        except (ReferenceError, RuntimeError):
+            pass
+    for mat in list(owned_materials(stack_obj, stage_key)):
+        if getattr(mat, "users", 0) == 0:
+            try:
+                bpy.data.materials.remove(mat)
+            except (ReferenceError, RuntimeError):
+                pass
+
+
+def rename_stage_objects(stack_obj, old_key, new_key):
+    """Rename metadata-owned datablocks to the new stage-key suffix in place."""
+    if not old_key or old_key == new_key:
+        return
+    stack_id = ""
+    record = stack_mod.stack_of(stack_obj)
+    if record is not None:
+        stack_id = record.stack_id
+    old_id = stage_owner_id(stack_obj, old_key, stack_id=stack_id)
+    new_id = stage_owner_id(stack_obj, new_key, stack_id=stack_id)
+    for obj in bpy.data.objects:
+        if not obj.get(HELPER_OWNER_PROP) or obj.get(STAGE_ID_PROP) != old_id:
+            continue
+        obj[STAGE_ID_PROP] = new_id
+        obj[STAGE_KEY_PROP] = new_key
+        rec = record_prop(obj) or {}
+        display = rec.get("name") or obj.get(DISPLAY_NAME_PROP) or obj.name
+        base = display if display else obj.name
+        if obj.get(PROTOTYPE_PROP):
+            desired = stage_datablock_name(rec or {"name": base}, new_key)
+            if obj.name != desired:
+                obj.name = desired
+            obj[MATERIALIZED_AS_PROP] = obj.name
+        else:
+            # Internal helpers keep their stable SL name; provenance reports
+            # the owned prototype-style suffixed name for the next stage.
+            obj[MATERIALIZED_AS_PROP] = stage_datablock_name(
+                {"name": rec.get("name") or display} if rec else {"name": display},
+                new_key,
+            )
+    for coll in bpy.data.collections:
+        if coll.get(COLLECTION_OWNER_PROP) and coll.get(STAGE_ID_PROP) == old_id:
+            coll[STAGE_ID_PROP] = new_id
+            coll[STAGE_KEY_PROP] = new_key
+            rec = record_prop(coll) or {}
+            desired = stage_datablock_name(
+                {"name": rec.get("name") or coll.name}, new_key
+            )
+            if coll.name != desired:
+                coll.name = desired
+    for mat in bpy.data.materials:
+        if mat.get(MATERIAL_OWNER_PROP) and mat.get(STAGE_ID_PROP) == old_id:
+            mat[STAGE_ID_PROP] = new_id
+            mat[STAGE_KEY_PROP] = new_key
+            source_name = mat.get(MATERIAL_SOURCE_NAME_PROP) or mat.name
+            suffix = "-%s" % new_key
+            base = source_name
+            if base.endswith("-%s" % old_key):
+                base = base[: -len("-%s" % old_key)]
+            limit = 63 - len(suffix)
+            if limit > 0 and len(base) > limit:
+                base = base[:limit]
+            desired = base + suffix
+            if mat.name != desired:
+                mat.name = desired
+
+
+def sweep_stage_metadata(live_stack_ids, live_stage_ids):
+    """Remove owned metadata datablocks whose stack/stage is gone."""
+    live_stack_ids = set(live_stack_ids or ())
+    live_stage_ids = set(live_stage_ids or ())
+    for obj in list(bpy.data.objects):
+        if not obj.get(HELPER_OWNER_PROP):
+            continue
+        sid = obj.get(STAGE_ID_PROP)
+        if sid and sid not in live_stage_ids and owner_stack_id(sid) not in live_stack_ids:
+            _remove_object_raw(obj)
+    for coll in list(bpy.data.collections):
+        if not coll.get(COLLECTION_OWNER_PROP):
+            continue
+        sid = coll.get(STAGE_ID_PROP)
+        if sid and sid not in live_stage_ids and owner_stack_id(sid) not in live_stack_ids:
+            try:
+                bpy.data.collections.remove(coll)
+            except (ReferenceError, RuntimeError):
+                pass
+    for mat in list(bpy.data.materials):
+        if not mat.get(MATERIAL_OWNER_PROP):
+            continue
+        sid = mat.get(STAGE_ID_PROP)
+        if sid and sid not in live_stage_ids and owner_stack_id(sid) not in live_stack_ids:
+            if getattr(mat, "users", 0) == 0:
+                try:
+                    bpy.data.materials.remove(mat)
+                except (ReferenceError, RuntimeError):
+                    pass
+
+
+def material_state(mat):
+    """Mutable material state for snapshot/restore and equality checks."""
+    viewport = [float(c) for c in mat.diffuse_color]
+    state = {
+        "viewport_color": viewport,
+        "base_color": list(viewport),
+        "metallic": 0.0,
+        "roughness": 0.5,
+        "alpha": 1.0,
+        "emission_color": [0.0, 0.0, 0.0, 1.0],
+        "emission_strength": 0.0,
+    }
+    node = _principled_of(mat)
+    if node is not None:
+        state["base_color"] = _principled_color(node, ("Base Color",), viewport)
+        state["metallic"] = _principled_float(node, ("Metallic",), 0.0)
+        state["roughness"] = _principled_float(node, ("Roughness",), 0.5)
+        state["alpha"] = _principled_float(node, ("Alpha",), 1.0)
+        state["emission_color"] = _principled_color(
+            node, ("Emission Color", "Emission"), state["emission_color"]
+        )
+        state["emission_strength"] = _principled_float(
+            node, ("Emission Strength",), 0.0
+        )
+    passthrough = {}
+    for field in ("use_backface_culling", "surface_render_method", "blend_method"):
+        if hasattr(mat, field):
+            value = getattr(mat, field)
+            if isinstance(value, (bool, int, float, str)):
+                passthrough[field] = value
+    state["passthrough"] = {"blender": passthrough}
+    return state
+
+
+def _socket_set(node, names, value):
+    for name in names:
+        socket = node.inputs.get(name)
+        if socket is None:
+            continue
+        try:
+            if isinstance(value, (list, tuple)):
+                socket.default_value = tuple(value[: len(socket.default_value)])
+            else:
+                socket.default_value = value
+            return True
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return False
+
+
+def apply_material_state(mat, record):
+    """Apply a canonical material record/state to a Blender material."""
+    viewport = record.get("viewport_color") or [0.8, 0.8, 0.8, 1.0]
+    mat.diffuse_color = tuple(float(item) for item in viewport[:4])
+    node = _principled_of(mat)
+    if node is not None:
+        _socket_set(node, ("Base Color",), record.get("base_color") or viewport)
+        _socket_set(node, ("Metallic",), float(record.get("metallic", 0.0)))
+        _socket_set(node, ("Roughness",), float(record.get("roughness", 0.5)))
+        _socket_set(node, ("Alpha",), float(record.get("alpha", 1.0)))
+        _socket_set(
+            node, ("Emission Color", "Emission"),
+            record.get("emission_color") or [0.0, 0.0, 0.0, 1.0],
+        )
+        _socket_set(
+            node, ("Emission Strength",),
+            float(record.get("emission_strength", 0.0)),
+        )
+    passthrough = record.get("passthrough") or {}
+    blender_fields = passthrough.get("blender") if isinstance(passthrough, dict) else None
+    if isinstance(blender_fields, dict):
+        for field, value in blender_fields.items():
+            if field in ("use_backface_culling", "surface_render_method", "blend_method"):
+                if hasattr(mat, field):
+                    try:
+                        setattr(mat, field, value)
+                    except (AttributeError, TypeError, ValueError):
+                        pass
+
+
+def material_matches(mat, record):
+    """Whether a material already carries the record's viewport/PBR subset."""
+    current = material_state(mat)
+    for field in (
+        "viewport_color", "base_color", "emission_color",
+    ):
+        left = current.get(field) or []
+        right = record.get(field) or []
+        if len(left) != len(right):
+            return False
+        for a, b in zip(left, right):
+            if abs(float(a) - float(b)) > 1e-4:
+                return False
+    for field in ("metallic", "roughness", "alpha", "emission_strength"):
+        if abs(float(current.get(field, 0.0)) - float(record.get(field, 0.0))) > 1e-4:
+            return False
+    return True
 
 
 def display_name_for(record, index=0):
@@ -219,9 +555,14 @@ def material_record(material, notes=None):
             value = getattr(material, field)
             if isinstance(value, (bool, int, float, str)):
                 passthrough["blender"][field] = value
-    return {
-        "ids": {"blender": native_id("MATERIAL", material)},
-        "name": material.name,
+    source_ids = _json_prop(material, MATERIAL_SOURCE_IDS_PROP)
+    if not isinstance(source_ids, dict) or not source_ids:
+        source_ids = {"blender": native_id("MATERIAL", material)}
+    source_name = material.get(MATERIAL_SOURCE_NAME_PROP)
+    display = source_name if isinstance(source_name, str) and source_name else material.name
+    result = {
+        "ids": source_ids,
+        "name": display,
         "viewport_color": viewport,
         "base_color": base,
         "metallic": metallic,
@@ -231,6 +572,9 @@ def material_record(material, notes=None):
         "emission_strength": strength,
         "passthrough": passthrough,
     }
+    if material.name != display:
+        result["materialized_as"] = material.name
+    return result
 
 
 def _note(notes, message):

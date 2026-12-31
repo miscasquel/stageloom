@@ -569,26 +569,74 @@ def _handle_response(header, sections):
         # carries the stage's current rid, so rid equality is the permission.
         changed = out_hash != stage.applied_out_hash
         repair = False
+        metadata_header_value = apply_mod.metadata_header(header)
         try:
             # Check the header's declared dtypes against the protocol schema
             # before the plan/apply boundary touches any helper.
             validation.validate_header_sections(header, sections)
-            repair = changed or apply_mod._needs_repair(
-                obj, stage, sections, attributes, definitions
-            )
-            if repair:
-                started = time.monotonic()
-                applied_topology = apply_mod._apply(
-                    obj, stage, sections, attributes,
-                    definitions,
-                    topology=_topology_token(header),
+            if metadata_header_value is None:
+                needs_repair = changed or apply_mod._needs_repair(
+                    obj, stage, sections, attributes, definitions
                 )
+            else:
+                needs_repair = changed or apply_mod._needs_repair(
+                    obj, stage, sections, attributes, definitions,
+                    metadata_header_value=metadata_header_value,
+                )
+            repair = needs_repair
+            geom_digest = None
+            style_only = False
+            if changed and metadata_header_value is not None and stage.applied_geometry_hash:
+                geom_digest = apply_mod.geometry_digest(
+                    sections, attributes, definitions
+                )
+                style_only = (
+                    geom_digest == stage.applied_geometry_hash
+                    and not apply_mod._needs_repair(
+                        obj, stage, sections, attributes, definitions
+                    )
+                )
+            if style_only:
+                started = time.monotonic()
+                apply_mod._apply_metadata_only(
+                    obj, stage, sections, attributes, definitions,
+                    topology=_topology_token(header),
+                    metadata_header_value=metadata_header_value,
+                )
+                ENGINE.record_timing(record, stage, "apply_ms", ENGINE.timed_since(started))
+                ENGINE.stats()["applies"] += 1
+                _set(stage, "applied_out_hash", out_hash)
+                applied = True
+                ENGINE.trace("%s: applied style %s" % (stage.key, (out_hash or "")[-8:]))
+            elif repair:
+                started = time.monotonic()
+                if metadata_header_value is None:
+                    applied_topology = apply_mod._apply(
+                        obj, stage, sections, attributes,
+                        definitions,
+                        topology=_topology_token(header),
+                    )
+                else:
+                    applied_topology = apply_mod._apply(
+                        obj, stage, sections, attributes,
+                        definitions,
+                        topology=_topology_token(header),
+                        metadata_header_value=metadata_header_value,
+                    )
                 ENGINE.record_timing(record, stage, "apply_ms", ENGINE.timed_since(started))
                 ENGINE.stats()["applies"] += 1
                 _set(stage, "applied_out_hash", out_hash)
                 # A frame without a mesh group (or from an old peer) clears the
                 # claim: the helper no longer holds a topology this token names.
                 _set(stage, "applied_topology", applied_topology or "")
+                if metadata_header_value is not None:
+                    if geom_digest is None:
+                        geom_digest = apply_mod.geometry_digest(
+                            sections, attributes, definitions
+                        )
+                    _set(stage, "applied_geometry_hash", geom_digest)
+                else:
+                    _set(stage, "applied_geometry_hash", "")
                 applied = True
                 ENGINE.trace("%s: applied %s" % (stage.key, (out_hash or "")[-8:]))
         except geometry_io.GeometryIOError as exc:
