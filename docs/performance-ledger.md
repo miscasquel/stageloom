@@ -54,8 +54,9 @@ MiB** peak RSS (`benchmarks/results/2026-12-31-scale.json`); `scripts/soak
 (`benchmarks/results/2026-12-31-soak-quick.json`). Core tests are **180** (up
 from 171), Blender headless **593** (up from 582), the golden fixtures are
 **16** (up from 14), and the C# suites include the metadata/colour vectors and
-new component checks. `scripts/bench-baseline` passed **26/26** checks with the stored
-2026-12-31 best-of-three baseline enforced and not rebuilt. Most gated metrics
+new component checks. The full local gate `scripts/check-all` passed **12/12 steps** in **205.2 s**
+with the stored 2026-12-31 best-of-three baseline enforced and not rebuilt;
+`scripts/bench-baseline` passed **26/26** checks. Most gated metrics
 improved (`pipeline.100k.extract_ms` -2.35% p50, `apply_fresh_ms` -1.07% p50,
 `playback.frame_ms` -1.17% p50, `multistage.settle_ms` -0.79% p50); the worst
 positive delta was +4.02% p95 on `instances.13x.apply_repeat_ms`, inside the
