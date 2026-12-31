@@ -7,7 +7,7 @@
 #     scripts/check-all --ci     # full gate, with benchmark and C# steps skipped
 #
 # The bench step runs three sequential benchmarks and compares the fastest
-# p50/p95 of each gated metric against the stored 2026-11-17 best-of-three
+# p50/p95 of each gated metric against the stored 2026-12-31 best-of-three
 # baseline. That baseline is reference-machine-only; another processor,
 # platform, Blender or Python prints "NOT COMPARABLE". CI skips the timing run,
 # C# and the `.gha` reproduction check explicitly because a stock runner cannot
@@ -207,7 +207,7 @@ else
   if [ "$CI" -eq 1 ]; then
     skip_step \
       "bench" \
-      "performance: the stored 2026-11-17 best-of-three baseline is reference-machine-specific. A stock runner is not that machine, so CI skips the 3-run timing gate and makes no performance claim. scripts/bench-baseline is a local/release check."
+      "performance: the stored 2026-12-31 best-of-three baseline is reference-machine-specific. A stock runner is not that machine, so CI skips the 3-run timing gate and makes no performance claim. scripts/bench-baseline is a local/release check."
   else
     # Measure before the long Blender suite: the stored baseline was taken on a
     # quiet machine, and a hot/loaded machine after 85 s of tests moves the p95

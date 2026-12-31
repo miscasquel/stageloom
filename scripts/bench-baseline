@@ -12,7 +12,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-BASELINE="${STAGELOOM_BASELINE:-benchmarks/results/2026-11-17-linux.json}"
+BASELINE="${STAGELOOM_BASELINE:-benchmarks/results/2026-12-31-linux.json}"
 if [ ! -f "$BASELINE" ]; then
   echo "bench-baseline: missing stored baseline: $BASELINE" >&2
   exit 3

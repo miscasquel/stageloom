@@ -196,10 +196,12 @@ claimed.
 
 ## Stored baseline gate
 
-The 0.8.0 reference baseline is `results/2026-11-17-linux.json`, built from
-three solo runs on the reference machine: `results/2026-11-17-linux-run1.json`,
+The current reference baseline is `results/2026-12-31-linux.json`, built from
+three solo runs on the reference machine: `results/2026-12-31-linux-run1.json`,
 `…-run2.json` and `…-run3.json`. The raw reports and their SHA-256 are recorded
-in the baseline, so every aggregate can be recomputed.
+in the baseline, so every aggregate can be recomputed. It supersedes the
+0.8.0 `2026-11-17-linux.json` baseline, which predates the T8/T12 performance
+work; the historical report files remain in `results/` for audit.
 
 The documented best-of-three rule stores the fastest per-run p50/p95 for each
 metric. CPU frequency/core scheduling on the development host moves a single
@@ -209,14 +211,14 @@ still moves every run. The per-run values remain in the baseline for audit.
 
 ```bash
 # one baseline from three sequential runs (never run another gate alongside them)
-scripts/bench --out benchmarks/results/2026-11-17-linux-run1.json
-scripts/bench --out benchmarks/results/2026-11-17-linux-run2.json
-scripts/bench --out benchmarks/results/2026-11-17-linux-run3.json
+scripts/bench --out benchmarks/results/2026-12-31-linux-run1.json
+scripts/bench --out benchmarks/results/2026-12-31-linux-run2.json
+scripts/bench --out benchmarks/results/2026-12-31-linux-run3.json
 python3 benchmarks/baseline.py build \
-  --run benchmarks/results/2026-11-17-linux-run1.json \
-  --run benchmarks/results/2026-11-17-linux-run2.json \
-  --run benchmarks/results/2026-11-17-linux-run3.json \
-  --out benchmarks/results/2026-11-17-linux.json --created 2026-11-17
+  --run benchmarks/results/2026-12-31-linux-run1.json \
+  --run benchmarks/results/2026-12-31-linux-run2.json \
+  --run benchmarks/results/2026-12-31-linux-run3.json \
+  --out benchmarks/results/2026-12-31-linux.json --created 2026-12-31
 ```
 
 The gate is exactly the plan's rule: **a gated metric more than +5% slower than
@@ -273,7 +275,7 @@ timings.
 per-face Python table plus `from_pydata` with one validated bulk
 `vertices`/`loops`/`polygons` write; the metric fell from 77.95/87.13 ms to
 8.96/9.10 ms p50/p95 with the same face order, n-gons and token path. The metric
-set is unchanged, so the 2026-11-17 best-of-three baseline remains the gate
+set is unchanged, so the 2026-12-31 best-of-three baseline remains the gate
 reference; no baseline rebuild was needed.
 
 `playback.frame_ms` is the timer send-to-apply frame. T8 re-measured it without

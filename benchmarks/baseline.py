@@ -5,7 +5,7 @@ measure; the comparison and statistics live here so they can be tested without
 Blender.
 
     python3 benchmarks/baseline.py build --run run1.json --run run2.json \
-        --run run3.json --out benchmarks/results/2026-11-17-linux.json
+        --run run3.json --out benchmarks/results/2026-12-31-linux.json
     python3 benchmarks/baseline.py check --baseline <baseline> --report <run>
     python3 benchmarks/baseline.py summary --baseline <baseline>
 
@@ -33,7 +33,7 @@ from pathlib import Path
 
 FORMAT = "stageloom-bench-baseline/1"
 THRESHOLD_PCT = 5.0
-DEFAULT_BASELINE = "benchmarks/results/2026-11-17-linux.json"
+DEFAULT_BASELINE = "benchmarks/results/2026-12-31-linux.json"
 MACHINE_FIELDS = ("processor", "os", "arch", "blender", "python")
 # Informational fields printed with the identity; not part of the comparison.
 MACHINE_INFO_FIELDS = ("processor", "os", "arch", "platform", "blender", "python")

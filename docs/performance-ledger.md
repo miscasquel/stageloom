@@ -14,15 +14,18 @@ Historical task-by-task records remain in git history and the release notes in
 | Reference Blender | 5.3.0 |
 | Reference Python | 3.13.13 |
 | Gate | `scripts/bench-baseline` (3 sequential runs, fastest p50/p95 per metric) |
-| Stored baseline | `benchmarks/results/2026-11-17-linux.json` (`aggregate: best run`) |
-| Raw evidence | `benchmarks/results/2026-11-17-linux-run1.json`, `…-run2.json`, `…-run3.json` |
+| Stored baseline | `benchmarks/results/2026-12-31-linux.json` (`aggregate: best run`) |
+| Raw evidence | `benchmarks/results/2026-12-31-linux-run1.json`, `…-run2.json`, `…-run3.json` |
+| Superseded baseline | `benchmarks/results/2026-11-17-linux.json` (pre-T8/T12) |
 | C# microbench | `benchmarks/results/2026-11-17-linux-csharp-t8.json` |
 | Scale evidence | `benchmarks/results/2026-11-19-scale.json`, `benchmarks/results/2026-11-22-scale.json`, `benchmarks/results/2026-12-19-scale.json`, `benchmarks/results/2026-12-29-scale.json` |
 | Soak evidence | `benchmarks/results/2026-11-19-soak.json` (1 h), `benchmarks/results/2026-12-19-soak-quick.json` (smoke), `benchmarks/results/2026-12-29-soak-quick.json` (smoke) |
 
-The 2026-11-17 baseline was taken from three clean solo runs; the stored value
-is the fastest per-run p50/p95 for each metric. The per-run values and pooled
-samples are recorded in the baseline for audit.
+The 2026-12-31 baseline was taken from three clean solo runs; the stored value
+is the fastest per-run p50/p95 for each metric. It refreshes the reference
+after the T8/T12 performance work (all 26 gated deltas against the 2026-11-17
+baseline were improvements, ranging from -17.77% to -98.98%). The per-run
+values and pooled samples are recorded in the baseline for audit.
 
 ## Rule
 
