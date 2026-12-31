@@ -40,6 +40,14 @@ namespace Stageloom
             InstanceBuild.Build(frame, scale, attributes, geometry, note, warning);
         }
 
+        public static void Build(DecodedFrame frame, double scale,
+                                 List<Dictionary<string, object>> attributes,
+                                 List<IGH_Goo> geometry, Action<string> note,
+                                 Action<string> warning, StagePayloads payloads)
+        {
+            InstanceBuild.Build(frame, scale, attributes, geometry, note, warning, payloads);
+        }
+
         /// <summary>Write GH_InstanceReference items into a response.</summary>
         public static void Emit(IList<GH_InstanceReference> instances, double scale,
                                 List<Section> sections,

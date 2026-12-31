@@ -106,13 +106,18 @@ namespace Stageloom.Core
 
         internal static MeshGroup SelectSubdGroup(DecodedFrame frame)
         {
-            Section verts = frame.Find("subd.verts");
-            Section counts = frame.Find("subd.face_counts");
-            Section indices = frame.Find("subd.face_indices");
+            return SelectSubdGroup(frame, "");
+        }
+
+        internal static MeshGroup SelectSubdGroup(DecodedFrame frame, string prefix)
+        {
+            Section verts = frame.Find(prefix + "subd.verts");
+            Section counts = frame.Find(prefix + "subd.face_counts");
+            Section indices = frame.Find(prefix + "subd.face_indices");
             if (verts == null && counts == null && indices == null) return null;
             if (verts == null || counts == null || indices == null)
                 throw new FrameException("bad_frame", "subd group is incomplete: "
-                    + MissingSections(verts, counts, indices, "subd."));
+                    + MissingSections(verts, counts, indices, prefix + "subd."));
             return new MeshGroup("subd", verts, counts, indices, null);
         }
 
@@ -130,7 +135,12 @@ namespace Stageloom.Core
         /// its own cage, not the mesh beside it.</summary>
         private static Mesh SubdCageFromSections(DecodedFrame frame, double scale)
         {
-            MeshGroup group = SelectSubdGroup(frame);
+            return SubdCageFromSections(frame, scale, "");
+        }
+
+        private static Mesh SubdCageFromSections(DecodedFrame frame, double scale, string prefix)
+        {
+            MeshGroup group = SelectSubdGroup(frame, prefix);
             if (group == null) return null;
             return BuildMesh(group, scale);
         }
@@ -1774,13 +1784,19 @@ namespace Stageloom.Core
         /// tag and the count of affected edges is warned (D2).</summary>
         public static SubD SubDFromSections(DecodedFrame frame, double scale, List<WireWarning> warnings)
         {
-            Mesh cage = SubdCageFromSections(frame, scale);
+            return SubDFromSections(frame, scale, warnings, "");
+        }
+
+        public static SubD SubDFromSections(DecodedFrame frame, double scale,
+                                            List<WireWarning> warnings, string prefix)
+        {
+            Mesh cage = SubdCageFromSections(frame, scale, prefix);
             if (cage == null || cage.Vertices.Count == 0) return null;
             SubD subd = SubD.CreateFromMesh(cage);
             if (subd == null) return null;
 
-            Section edges = frame.Find("subd.crease_edges");
-            Section values = frame.Find("subd.crease_values");
+            Section edges = frame.Find(prefix + "subd.crease_edges");
+            Section values = frame.Find(prefix + "subd.crease_values");
             if (edges == null || values == null) return subd;
 
             uint[] pairs = edges.ToU32();

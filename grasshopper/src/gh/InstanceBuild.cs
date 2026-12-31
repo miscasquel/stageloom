@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Grasshopper.Kernel.Types;
 using Grasshopper.Rhinoceros.Model;
 using Rhino.Geometry;
@@ -13,6 +14,32 @@ namespace Stageloom
 {
     internal static class InstanceBuild
     {
+        private sealed class DefinitionIndexBox
+        {
+            public long Index;
+        }
+
+        private static readonly ConditionalWeakTable<ModelInstanceDefinition, DefinitionIndexBox>
+            DefinitionIndexes = new ConditionalWeakTable<ModelInstanceDefinition, DefinitionIndexBox>();
+
+        internal static void RegisterDefinition(ModelInstanceDefinition definition, long index)
+        {
+            if (definition == null) return;
+            DefinitionIndexes.Remove(definition);
+            var box = new DefinitionIndexBox();
+            box.Index = index;
+            DefinitionIndexes.Add(definition, box);
+        }
+
+        internal static bool TryDefinitionIndex(ModelInstanceDefinition definition, out long index)
+        {
+            index = -1;
+            if (definition == null) return false;
+            DefinitionIndexBox box;
+            if (!DefinitionIndexes.TryGetValue(definition, out box)) return false;
+            index = box.Index;
+            return true;
+        }
         /// <summary>Definition rows and transforms, decoded; both halves are
         /// all-or-nothing and the wire translation is scaled to document units.</summary>
         public static bool ReadRows(DecodedFrame frame, string prefix, double scale,
@@ -102,9 +129,17 @@ namespace Stageloom
                                  List<IGH_Goo> geometry, Action<string> note,
                                  Action<string> warning)
         {
+            Build(frame, scale, attributes, geometry, note, warning, null);
+        }
+
+        public static void Build(DecodedFrame frame, double scale,
+                                 List<Dictionary<string, object>> attributes,
+                                 List<IGH_Goo> geometry, Action<string> note,
+                                 Action<string> warning, StagePayloads payloads)
+        {
             if (Json.Get(frame.Header, "definitions") == null) return;
 
-            var builder = new DefinitionBuilder(frame, scale, attributes, note, warning);
+            var builder = new DefinitionBuilder(frame, scale, attributes, note, warning, payloads);
             long[] refDef;
             List<Transform> transforms;
             if (!ReadRows(frame, "", scale, out refDef, out transforms, note))
@@ -121,7 +156,9 @@ namespace Stageloom
                 if (definition == null) continue;
                 var reference = new InstanceReferenceGeometry(
                     builder.ReferenceId(refDef[row]), transforms[row]);
-                geometry.Add(new GH_InstanceReference(reference, definition));
+                var goo = new GH_InstanceReference(reference, definition);
+                geometry.Add(goo);
+                if (payloads != null) payloads.TopLevelInstances[row] = goo;
             }
         }
     }
@@ -148,6 +185,7 @@ namespace Stageloom
         private readonly HashSet<string> _reported = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<long, string> _contentHashes = new Dictionary<long, string>();
         private readonly HashSet<long> _hashing = new HashSet<long>();
+        private readonly StagePayloads _payloads;
 
         public DefinitionBuilder(DecodedFrame frame, double scale,
                                  List<Dictionary<string, object>> attributes,
@@ -159,12 +197,21 @@ namespace Stageloom
         public DefinitionBuilder(DecodedFrame frame, double scale,
                                  List<Dictionary<string, object>> attributes,
                                  Action<string> note, Action<string> warning)
+            : this(frame, scale, attributes, note, warning, null)
+        {
+        }
+
+        public DefinitionBuilder(DecodedFrame frame, double scale,
+                                 List<Dictionary<string, object>> attributes,
+                                 Action<string> note, Action<string> warning,
+                                 StagePayloads payloads)
         {
             _frame = frame;
             _scale = scale;
             _attributes = attributes;
             _note = note;
             _warning = warning;
+            _payloads = payloads;
             _planner = new DefinitionPlanner(frame, Note);
             ValidateDescriptors();
         }
@@ -255,6 +302,7 @@ namespace Stageloom
                 }
 
                 _done[index] = definition;
+                InstanceBuild.RegisterDefinition(definition, index);
                 return definition;
             }
             catch (FrameException ex)
@@ -292,6 +340,7 @@ namespace Stageloom
                                       _frame.Sections, plan.Index, _note, partFilter);
                 GH_Mesh meshGoo = CarriedGeometry.Mesh(mesh, owner + "mesh", _warning);
                 AddObject(objects, meshGoo, label + " mesh", plan.Index);
+                if (_payloads != null) _payloads.AddPart(plan.Index, part.Part, meshGoo);
             }
 
             var curves = Conversion.CurvesFromSections(_frame, _scale, prefix);
@@ -302,7 +351,11 @@ namespace Stageloom
                 AttributeStore.AttachCurves(curves, counts, PartDescriptors(plan, part),
                                             _frame.Sections, plan.Index, _note, partFilter);
                 foreach (Curve curve in curves)
-                    AddObject(objects, new GH_Curve(curve), label + " curve", plan.Index);
+                {
+                    var curveGoo = new GH_Curve(curve);
+                    AddObject(objects, curveGoo, label + " curve", plan.Index);
+                    if (_payloads != null) _payloads.AddPart(plan.Index, part.Part, curveGoo);
+                }
             }
 
             PointCloud cloud = Conversion.PointCloudFromSections(_frame, _scale, prefix);
@@ -310,7 +363,9 @@ namespace Stageloom
             {
                 AttributeStore.Attach(cloud, "pts", PartDescriptors(plan, part),
                                       _frame.Sections, plan.Index, _note, partFilter);
-                AddObject(objects, new GH_PointCloud(cloud), label + " point cloud", plan.Index);
+                var cloudGoo = new GH_PointCloud(cloud);
+                AddObject(objects, cloudGoo, label + " point cloud", plan.Index);
+                if (_payloads != null) _payloads.AddPart(plan.Index, part.Part, cloudGoo);
             }
         }
 

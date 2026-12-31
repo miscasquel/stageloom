@@ -122,6 +122,86 @@ namespace Stageloom
             return "name:" + name;
         }
 
+        public static List<List<IGH_Goo>> PayloadsForObjects(
+            DecodedFrame frame, HeldFrame held,
+            List<Dictionary<string, object>> objects, StagePayloads payloads)
+        {
+            var result = new List<List<IGH_Goo>>();
+            if (objects == null) return result;
+            Dictionary<int, int> rowObjects = held == null
+                ? new Dictionary<int, int>()
+                : PlacementRowObjects(held.Sections);
+            for (int index = 0; index < objects.Count; index++)
+            {
+                Dictionary<string, object> record = objects[index];
+                var list = new List<IGH_Goo>();
+                if (payloads != null)
+                {
+                    string kind = Json.GetString(record, "kind") ?? "geometry";
+                    if (kind == "geometry")
+                    {
+                        object geometry = Json.Get(record, "geometry");
+                        var geometryMap = geometry as Dictionary<string, object>;
+                        if (geometryMap == null)
+                        {
+                            list.AddRange(payloads.BaseGeometry);
+                        }
+                        else
+                        {
+                            long definition = Json.GetLong(geometryMap, "definition");
+                            int part = geometryMap.ContainsKey("part")
+                                ? (int)Json.GetLong(geometryMap, "part") : 0;
+                            DefinitionTable.Entry entry;
+                            string problem;
+                            int key = -1;
+                            if (DefinitionTable.TryEntry(frame, definition, out entry, out problem)
+                                && entry.Parts > 1)
+                                key = part;
+                            List<IGH_Goo> partPayloads = payloads.Part(definition, key);
+                            if (partPayloads != null) list.AddRange(partPayloads);
+                        }
+                    }
+                    else
+                    {
+                        int row;
+                        if (rowObjects.TryGetValue(index, out row))
+                        {
+                            GH_InstanceReference reference;
+                            if (payloads.TopLevelInstances.TryGetValue(row, out reference)
+                                && reference != null)
+                                list.Add(reference);
+                        }
+                    }
+                }
+                result.Add(list);
+            }
+            return result;
+        }
+
+        public static HashSet<int> TopLevelObjectIndices(
+            HeldFrame held, List<Dictionary<string, object>> objects)
+        {
+            var result = new HashSet<int>();
+            if (objects == null || objects.Count == 0) return result;
+            if (held != null)
+            {
+                foreach (int index in PlacementRowObjects(held.Sections).Keys)
+                    if (index >= 0 && index < objects.Count) result.Add(index);
+            }
+            for (int index = 0; index < objects.Count; index++)
+            {
+                Dictionary<string, object> record = objects[index];
+                object geometry = Json.Get(record, "geometry");
+                string kind = Json.GetString(record, "kind") ?? "geometry";
+                if (kind == "geometry" && geometry is string
+                    && (string)geometry == "base")
+                    result.Add(index);
+            }
+            if (result.Count == 0)
+                for (int index = 0; index < objects.Count; index++) result.Add(index);
+            return result;
+        }
+
         public static void CollectTree(
             GH_Structure<IGH_Goo> tree,
             List<StageObject> objects,
@@ -135,6 +215,29 @@ namespace Stageloom
                 StageMaterial mat = raw as StageMaterial;
                 if (mat != null && materials != null) materials.Add(mat);
             }
+        }
+
+        public static Dictionary<int, int> PlacementRowObjects(List<Section> sections)
+        {
+            var result = new Dictionary<int, int>();
+            if (sections == null) return result;
+            Section objectsSection = null;
+            foreach (Section section in sections)
+            {
+                if (section != null && section.Name == "inst.object")
+                {
+                    objectsSection = section;
+                    break;
+                }
+            }
+            if (objectsSection == null || objectsSection.Dtype != "u32") return result;
+            uint[] indices = objectsSection.ToU32();
+            for (int row = 0; row < indices.Length; row++)
+            {
+                if (indices[row] != 0xFFFFFFFFu && !result.ContainsKey((int)indices[row]))
+                    result[(int)indices[row]] = row;
+            }
+            return result;
         }
 
         public static bool IsMaterialIndexSection(string name)
@@ -173,6 +276,31 @@ namespace Stageloom
             out GH_Structure<IGH_Goo> objectTree,
             out GH_Structure<IGH_Goo> materialTree)
         {
+            BuildTrees(objects, collections, materials, null, null,
+                out objectTree, out materialTree);
+        }
+
+        public static void BuildTrees(
+            List<Dictionary<string, object>> objects,
+            List<Dictionary<string, object>> collections,
+            List<Dictionary<string, object>> materials,
+            List<List<IGH_Goo>> payloads,
+            out GH_Structure<IGH_Goo> objectTree,
+            out GH_Structure<IGH_Goo> materialTree)
+        {
+            BuildTrees(objects, collections, materials, payloads, null,
+                out objectTree, out materialTree);
+        }
+
+        public static void BuildTrees(
+            List<Dictionary<string, object>> objects,
+            List<Dictionary<string, object>> collections,
+            List<Dictionary<string, object>> materials,
+            List<List<IGH_Goo>> payloads,
+            HashSet<int> topLevelIndices,
+            out GH_Structure<IGH_Goo> objectTree,
+            out GH_Structure<IGH_Goo> materialTree)
+        {
             objectTree = new GH_Structure<IGH_Goo>();
             materialTree = new GH_Structure<IGH_Goo>();
             if (objects == null || objects.Count == 0) return;
@@ -197,6 +325,10 @@ namespace Stageloom
                 string pathKey = objectPaths[index];
                 GH_Path path = branchByKey[pathKey];
                 var goo = new StageObject(record, collections, materials, pathKey, index);
+                if (payloads != null && index < payloads.Count && payloads[index] != null)
+                    goo.SetPayloads(payloads[index]);
+                if (topLevelIndices != null && !topLevelIndices.Contains(index))
+                    goo.TopLevel = false;
                 objectTree.Append(goo, path);
                 HashSet<string> seen;
                 if (!materialBranches.TryGetValue(pathKey, out seen))
@@ -299,6 +431,7 @@ namespace Stageloom
         }
     }
 
+
     /// <summary>One authored object record carried through Grasshopper.</summary>
     public class StageObject : GH_Goo<Dictionary<string, object>>
     {
@@ -307,6 +440,8 @@ namespace Stageloom
         public string PathKey;
         public int Index;
         public IGH_Goo Payload;
+        public List<IGH_Goo> Payloads = new List<IGH_Goo>();
+        public bool TopLevel = true;
 
         public StageObject(Dictionary<string, object> record,
                            List<Dictionary<string, object>> collections,
@@ -318,6 +453,17 @@ namespace Stageloom
             MaterialTable = materials;
             PathKey = pathKey ?? "";
             Index = index;
+        }
+
+        public void SetPayloads(IEnumerable<IGH_Goo> payloads)
+        {
+            Payloads = new List<IGH_Goo>();
+            if (payloads != null)
+            {
+                foreach (IGH_Goo payload in payloads)
+                    if (payload != null) Payloads.Add(payload);
+            }
+            Payload = Payloads.Count > 0 ? Payloads[0] : null;
         }
 
         public Dictionary<string, object> Record { get { return Value; } }
@@ -376,12 +522,13 @@ namespace Stageloom
 
         public StageObject WithRecord(Dictionary<string, object> record)
         {
-            return new StageObject(
+            var updated = new StageObject(
                 record ?? new Dictionary<string, object>(), CollectionsTable,
-                MaterialTable, PathKey, Index)
-            {
-                Payload = Payload,
-            };
+                MaterialTable, PathKey, Index);
+            updated.Payload = Payload;
+            updated.Payloads = new List<IGH_Goo>(Payloads);
+            updated.TopLevel = TopLevel;
+            return updated;
         }
 
         public void EnsureMaterialTable(List<Dictionary<string, object>> table)
@@ -399,12 +546,14 @@ namespace Stageloom
 
         public override IGH_Goo Duplicate()
         {
-            return new StageObject(
+            var duplicate = new StageObject(
                 ObjectRecords.CopyRecord(Record), CollectionsTable, MaterialTable,
-                PathKey, Index)
-            {
-                Payload = Payload == null ? null : Payload.Duplicate(),
-            };
+                PathKey, Index);
+            foreach (IGH_Goo payload in Payloads)
+                if (payload != null) duplicate.Payloads.Add(payload.Duplicate());
+            duplicate.Payload = duplicate.Payloads.Count > 0 ? duplicate.Payloads[0] : null;
+            duplicate.TopLevel = TopLevel;
+            return duplicate;
         }
 
         public override string TypeName { get { return "Stage Object"; } }
@@ -452,6 +601,29 @@ namespace Stageloom
             {
                 target = (T)(object)ToString();
                 return true;
+            }
+            foreach (IGH_Goo payload in Payloads)
+            {
+                if (payload is T)
+                {
+                    target = (T)(object)payload;
+                    return true;
+                }
+                if (typeof(T) == typeof(Grasshopper.Rhinoceros.Model.ModelObject))
+                {
+                    var model = Grasshopper.Rhinoceros.Model.ModelObject.Cast(payload);
+                    if (model != null)
+                    {
+                        target = (T)(object)model;
+                        return true;
+                    }
+                }
+                T cast;
+                if (payload.CastTo<T>(out cast))
+                {
+                    target = cast;
+                    return true;
+                }
             }
             return false;
         }

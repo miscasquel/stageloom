@@ -38,39 +38,75 @@ namespace Stageloom
                                           List<Dictionary<string, object>> attributes,
                                           Action<string> note, Action<string> warning)
         {
-            var geometry = new List<IGH_Goo>();
+            return Build(frame, scale, attributes, note, warning, null);
+        }
 
-            if (frame.Find("mesh.verts") != null)
+        public static List<IGH_Goo> Build(DecodedFrame frame, double scale,
+                                          List<Dictionary<string, object>> attributes,
+                                          Action<string> note, Action<string> warning,
+                                          StagePayloads payloads)
+        {
+            var geometry = new List<IGH_Goo>();
+            BuildPrefix(frame, "", scale, attributes, null, null, note, warning, geometry);
+            if (payloads != null)
+                payloads.BaseGeometry.AddRange(geometry);
+
+            // Blocks last: the document definitions they need are built from the
+            // frame's definition groups, and each row becomes a reference goo.
+            Instances.Build(frame, scale, attributes, geometry, note, warning, payloads);
+
+            return geometry;
+        }
+
+        public static List<IGH_Goo> BuildPrefix(
+            DecodedFrame frame, string prefix, double scale,
+            List<Dictionary<string, object>> attributes, long? definition, long? part,
+            Action<string> note, Action<string> warning)
+        {
+            var geometry = new List<IGH_Goo>();
+            BuildPrefix(frame, prefix, scale, attributes, definition, part, note, warning, geometry);
+            return geometry;
+        }
+
+        private static void BuildPrefix(
+            DecodedFrame frame, string prefix, double scale,
+            List<Dictionary<string, object>> attributes, long? definition, long? part,
+            Action<string> note, Action<string> warning, List<IGH_Goo> geometry)
+        {
+            if (frame.Find(prefix + "mesh.verts") != null)
             {
-                Mesh mesh = Conversion.MeshFromSections(frame, scale);
+                Mesh mesh = Conversion.MeshFromSections(frame, scale, prefix);
                 if (mesh != null && mesh.Vertices.Count > 0)
                 {
                     if (mesh.Faces.Count == 0 && note != null)
                         note("mesh has no faces; its edges are not carried by the mesh wire");
-                    AttributeStore.Attach(mesh, "mesh", attributes, frame.Sections, null, note);
+                    AttributeStore.Attach(mesh, "mesh", attributes, frame.Sections,
+                        definition, note, part);
                     geometry.Add(CarriedGeometry.Mesh(mesh, "Mesh", warning));
                 }
             }
 
-            if (frame.Find("subd.verts") != null)
+            if (frame.Find(prefix + "subd.verts") != null)
             {
                 var notes = new List<WireWarning>();
-                SubD subd = Conversion.SubDFromSections(frame, scale, notes);
+                SubD subd = Conversion.SubDFromSections(frame, scale, notes, prefix);
                 foreach (WireWarning conversionWarning in notes)
                     if (note != null) note(conversionWarning.Message);
                 if (subd != null)
                 {
-                    AttributeStore.Attach(subd, "subd", attributes, frame.Sections, null, note);
+                    AttributeStore.Attach(subd, "subd", attributes, frame.Sections,
+                        definition, note, part);
                     geometry.Add(new GH_SubD(subd));
                 }
             }
 
-            var curves = Conversion.CurvesFromSections(frame, scale);
+            var curves = Conversion.CurvesFromSections(frame, scale, prefix);
             if (curves.Count > 0)
             {
-                Section countsSection = frame.Find("crv.counts");
+                Section countsSection = frame.Find(prefix + "crv.counts");
                 uint[] counts = countsSection != null ? countsSection.ToU32() : null;
-                AttributeStore.AttachCurves(curves, counts, attributes, frame.Sections, null, note);
+                AttributeStore.AttachCurves(curves, counts, attributes, frame.Sections,
+                    definition, note, part);
                 foreach (Curve curve in curves)
                     geometry.Add(new GH_Curve(curve));
             }
@@ -79,18 +115,13 @@ namespace Stageloom
             // Blender sends (`pts.*` is a point cloud), it carries point colours
             // natively, and it is the only point-shaped geometry that can hold
             // attributes (a GH_Point wraps a struct, which cannot).
-            PointCloud cloud = Conversion.PointCloudFromSections(frame, scale);
+            PointCloud cloud = Conversion.PointCloudFromSections(frame, scale, prefix);
             if (cloud != null)
             {
-                AttributeStore.Attach(cloud, "pts", attributes, frame.Sections, null, note);
+                AttributeStore.Attach(cloud, "pts", attributes, frame.Sections,
+                    definition, note, part);
                 geometry.Add(new GH_PointCloud(cloud));
             }
-
-            // Blocks last: the document definitions they need are built from the
-            // frame's definition groups, and each row becomes a reference goo.
-            Instances.Build(frame, scale, attributes, geometry, note, warning);
-
-            return geometry;
         }
 
         /// <summary>The attribute names of a frame's descriptors, in frame order.

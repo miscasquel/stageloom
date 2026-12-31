@@ -128,6 +128,7 @@ namespace Stageloom
             string message = slot.InMessage;
             string requestRid = held.Rid;
             var geometry = new List<IGH_Goo>();
+            var payloads = new StagePayloads();
             // A full request with zero sections is a real frame: Build returns
             // an empty list and the stage reports `ok`. Only the shared Empty
             // sentinel means no frame is held (unpublished or invalidated).
@@ -156,7 +157,7 @@ namespace Stageloom
                             delegate(string warning)
                             {
                                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, warning);
-                            });
+                            }, payloads);
                     }, out error))
                 {
                     // A malformed frame must not escape SolveInstance: Stage In
@@ -228,9 +229,15 @@ namespace Stageloom
             da.SetDataList("Attributes", StageGeometry.AttributeNames(held.Attributes));
             GH_Structure<IGH_Goo> objectTree;
             GH_Structure<IGH_Goo> materialTree;
+            DecodedFrame objectFrame = DecodedFrame.FromSections(
+                new Dictionary<string, object>(), held.Sections);
+            objectFrame.Header["definitions"] = held.Definitions;
+            List<List<IGH_Goo>> objectPayloads = ObjectRecords.PayloadsForObjects(
+                objectFrame, held, held.Objects, payloads);
+            HashSet<int> topLevel = ObjectRecords.TopLevelObjectIndices(held, held.Objects);
             ObjectRecords.BuildTrees(
-                held.Objects, held.Collections, held.Materials,
-                out objectTree, out materialTree);
+                held.Objects, held.Collections, held.Materials, objectPayloads,
+                topLevel, out objectTree, out materialTree);
             SetTreeOutput(da, "Objects", objectTree);
             SetTreeOutput(da, "Materials", materialTree);
             Message = GhLink.Connected ? status : "disconnected";

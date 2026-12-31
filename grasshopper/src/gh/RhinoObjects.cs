@@ -11,6 +11,7 @@ using GH_IO.Serialization;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Data;
 using Grasshopper.Kernel.Types;
+using Grasshopper.Rhinoceros.Model;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -50,13 +51,37 @@ namespace Stageloom
                 if (obj != null) obj.EnsureMaterialTable(materialTable);
 
             var layerIndexByPath = new Dictionary<string, int>(StringComparer.Ordinal);
-            var layerIdByCollection = new Dictionary<string, Guid>();
+            var definitionCache = new Dictionary<ModelInstanceDefinition, int>(
+                ReferenceEqualityComparer<ModelInstanceDefinition>.Instance);
+            var memberships = new Dictionary<int, RhinoObjectAttributes>();
             for (int index = 0; index < objects.Count; index++)
             {
                 StageObject goo = objects[index];
                 if (goo == null) continue;
+                if (!goo.TopLevel)
+                {
+                    // Definition members are placed inside Rhino block
+                    // definitions by the placement that owns them.
+                    projectedObjects.Add(goo);
+                    continue;
+                }
                 Dictionary<string, object> record = ObjectRecords.CopyRecord(goo.Record);
+                var payloads = new List<IGH_Goo>();
+                if (goo.Payloads != null) payloads.AddRange(goo.Payloads);
+                if (payloads.Count == 0 && goo.Payload != null) payloads.Add(goo.Payload);
+                if (payloads.Count == 0 && geometry != null)
+                {
+                    if (geometry.Count == objects.Count) payloads.Add(geometry[index]);
+                    else if (objects.Count == 1 && geometry.Count > 0) payloads.Add(geometry[0]);
+                }
                 List<string> path = goo.PrimaryPath;
+                if (path.Count == 0 && payloads.Count > 0)
+                {
+                    var instancePayload = payloads[0] as GH_InstanceReference;
+                    if (instancePayload != null && instancePayload.InstanceDefinition != null)
+                        path = CollectionPathForName(objects,
+                            ModelDefinitionName(instancePayload.InstanceDefinition));
+                }
                 string pathKey = ObjectRecords.PathKey(path);
                 int layerIndex;
                 if (!layerIndexByPath.TryGetValue(pathKey, out layerIndex))
@@ -67,9 +92,9 @@ namespace Stageloom
                 if (layerIndex < 0)
                 {
                     warnings.Add("object " + goo.Name + " has no usable collection layer");
+                    projectedObjects.Add(goo);
                     continue;
                 }
-                Rhino.DocObjects.Layer layer = doc.Layers[layerIndex];
                 StageMaterial primaryMaterial = PrimaryMaterial(goo, materials, materialTable);
                 int materialIndex = -1;
                 if (primaryMaterial != null)
@@ -83,38 +108,49 @@ namespace Stageloom
                         warnings.Add("object " + goo.Name
                             + " has extra material slots; Rhino projection uses the primary slot");
                 }
-                var attributes = new ObjectAttributes();
-                attributes.Name = goo.Name;
-                attributes.LayerIndex = layerIndex;
-                attributes.SetUserString(SourceIdsTextKey,
-                    ObjectRecords.IdText(goo.Ids, ";"));
-                if (primaryMaterial != null)
-                {
-                    attributes.ColorSource = ObjectColorSource.ColorFromObject;
-                    attributes.ObjectColor = primaryMaterial.ViewportColor;
-                    attributes.MaterialSource = ObjectMaterialSource.MaterialFromObject;
-                    attributes.MaterialIndex = materialIndex;
-                }
-                else
-                {
-                    attributes.ColorSource = ObjectColorSource.ColorFromLayer;
-                    attributes.MaterialSource = ObjectMaterialSource.MaterialFromLayer;
-                }
-                IGH_Goo payload = goo.Payload;
-                if (payload == null && geometry != null)
-                {
-                    if (geometry.Count == objects.Count) payload = geometry[index];
-                    else if (objects.Count == 1 && geometry.Count > 0) payload = geometry[0];
-                }
-                GeometryBase rhinoGeometry = GeometryOf(payload);
-                if (rhinoGeometry == null)
+                if (payloads.Count == 0)
                 {
                     warnings.Add("object " + goo.Name + " has no geometric payload to project");
                     projectedObjects.Add(goo);
                     continue;
                 }
-                Guid objectId = doc.Objects.Add(rhinoGeometry, attributes);
-                if (objectId == Guid.Empty)
+                var objectIds = new List<Guid>();
+                var projectedPayloads = new List<IGH_Goo>();
+                foreach (IGH_Goo payload in payloads)
+                {
+                    if (payload == null) continue;
+                    var reference = payload as GH_InstanceReference;
+                    if (reference != null)
+                    {
+                        ObjectAttributes instanceAttributes = CreateAttributes(
+                            goo, layerIndex, primaryMaterial, materialIndex, goo.Name);
+                        int definitionIndex = EnsureInstanceDefinition(
+                            doc, reference.InstanceDefinition, objects, materials,
+                            materialTable, layerIndexByPath, layerIndex,
+                            definitionCache, warnings);
+                        if (definitionIndex < 0)
+                        {
+                            warnings.Add("object " + goo.Name
+                                + " has no projectable block definition");
+                            continue;
+                        }
+                        Transform transform = reference.Value != null
+                            ? reference.Value.Xform : Transform.Identity;
+                        Guid id = doc.Objects.AddInstanceObject(
+                            definitionIndex, transform, instanceAttributes);
+                        if (id != Guid.Empty) objectIds.Add(id);
+                        projectedPayloads.Add(payload);
+                        continue;
+                    }
+                    GeometryBase rhinoGeometry = GeometryOf(payload);
+                    if (rhinoGeometry == null) continue;
+                    ObjectAttributes attributes = CreateAttributes(
+                        goo, layerIndex, primaryMaterial, materialIndex, goo.Name);
+                    Guid objectId = doc.Objects.Add(rhinoGeometry, attributes);
+                    if (objectId != Guid.Empty) objectIds.Add(objectId);
+                    projectedPayloads.Add(payload);
+                }
+                if (objectIds.Count == 0)
                 {
                     warnings.Add("Rhino refused object " + goo.Name);
                     projectedObjects.Add(goo);
@@ -122,12 +158,294 @@ namespace Stageloom
                 }
                 var ids = (Json.Get(record, "ids") as Dictionary<string, object>)
                     ?? new Dictionary<string, object>();
-                ids["rhino"] = objectId.ToString("D");
+                ids["rhino"] = objectIds[0].ToString("D");
                 record["ids"] = ids;
-                projectedObjects.Add(new StageObject(record, goo.CollectionsTable,
-                    materialTable, pathKey, index));
+                if (objectIds.Count > 1)
+                {
+                    var allIds = new List<object>();
+                    foreach (Guid id in objectIds) allIds.Add(id.ToString("D"));
+                    record["rhino_object_ids"] = allIds;
+                }
+                StageObject projected = goo.WithRecord(record);
+                projected.SetPayloads(projectedPayloads);
+                projectedObjects.Add(projected);
             }
             return warnings;
+        }
+
+        private sealed class RhinoObjectAttributes
+        {
+        }
+
+        private sealed class ReferenceEqualityComparer<T> : IEqualityComparer<T>
+            where T : class
+        {
+            public static readonly ReferenceEqualityComparer<T> Instance =
+                new ReferenceEqualityComparer<T>();
+
+            public bool Equals(T x, T y) { return object.ReferenceEquals(x, y); }
+            public int GetHashCode(T obj)
+            {
+                return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+            }
+        }
+
+        private static ObjectAttributes CreateAttributes(
+            StageObject goo, int layerIndex, StageMaterial primaryMaterial,
+            int materialIndex, string name)
+        {
+            var attributes = new ObjectAttributes();
+            attributes.Name = name ?? "";
+            attributes.LayerIndex = layerIndex;
+            attributes.SetUserString(SourceIdsTextKey, ObjectRecords.IdText(goo.Ids, ";"));
+            if (primaryMaterial != null)
+            {
+                attributes.ColorSource = ObjectColorSource.ColorFromObject;
+                attributes.ObjectColor = primaryMaterial.ViewportColor;
+                attributes.MaterialSource = ObjectMaterialSource.MaterialFromObject;
+                attributes.MaterialIndex = materialIndex;
+            }
+            else
+            {
+                attributes.ColorSource = ObjectColorSource.ColorFromLayer;
+                attributes.MaterialSource = ObjectMaterialSource.MaterialFromLayer;
+            }
+            return attributes;
+        }
+
+        private static int EnsureInstanceDefinition(
+            RhinoDoc doc, ModelInstanceDefinition modelDefinition,
+            List<StageObject> objects, List<StageMaterial> materials,
+            List<Dictionary<string, object>> materialTable,
+            Dictionary<string, int> layerIndexByPath, int fallbackLayer,
+            Dictionary<ModelInstanceDefinition, int> cache, List<string> warnings)
+        {
+            if (modelDefinition == null) return -1;
+            int cached;
+            if (cache.TryGetValue(modelDefinition, out cached)) return cached;
+            long definitionIndex = -1;
+            InstanceBuild.TryDefinitionIndex(modelDefinition, out definitionIndex);
+
+            var memberRecords = new List<StageObject>();
+            if (definitionIndex >= 0)
+            {
+                foreach (StageObject candidate in objects)
+                {
+                    if (candidate == null || candidate.Kind != "geometry") continue;
+                    var geometryRecord = Json.Get(candidate.Record, "geometry")
+                        as Dictionary<string, object>;
+                    if (geometryRecord == null) continue;
+                    object raw;
+                    if (!geometryRecord.TryGetValue("definition", out raw)) continue;
+                    long candidateDefinition = raw is long ? (long)raw
+                        : raw is int ? (int)raw : -1;
+                    if (candidateDefinition == definitionIndex)
+                        memberRecords.Add(candidate);
+                }
+                memberRecords.Sort(delegate(StageObject left, StageObject right)
+                {
+                    return Json.GetLong(Json.Get(left.Record, "geometry") as Dictionary<string, object>, "part")
+                        .CompareTo(Json.GetLong(Json.Get(right.Record, "geometry") as Dictionary<string, object>, "part"));
+                });
+            }
+
+            var geometries = new List<GeometryBase>();
+            var attributes = new List<ObjectAttributes>();
+            int memberCursor = 0;
+            foreach (ModelObject member in modelDefinition.Objects ?? new List<ModelObject>())
+            {
+                if (member == null) continue;
+                GH_InstanceReference nested;
+                if (member.CastTo<GH_InstanceReference>(out nested) && nested != null
+                    && nested.InstanceDefinition != null)
+                {
+                    int childIndex = EnsureInstanceDefinition(
+                        doc, nested.InstanceDefinition, objects, materials,
+                        materialTable, layerIndexByPath, fallbackLayer, cache, warnings);
+                    if (childIndex < 0) continue;
+                    InstanceDefinition child = doc.InstanceDefinitions[childIndex];
+                    if (child == null) continue;
+                    Transform nestedTransform = nested.Value != null
+                        ? nested.Value.Xform : Transform.Identity;
+                    geometries.Add(new InstanceReferenceGeometry(child.Id, nestedTransform));
+                    long childDefinition = -1;
+                    InstanceBuild.TryDefinitionIndex(nested.InstanceDefinition, out childDefinition);
+                    StageObject placementRecord = FindPlacementRecord(objects, childDefinition);
+                    if (placementRecord != null)
+                    {
+                        int childLayer;
+                        string childPath = ObjectRecords.PathKey(placementRecord.Record, placementRecord.CollectionsTable);
+                        if (!layerIndexByPath.TryGetValue(childPath, out childLayer))
+                        {
+                            childLayer = FindOrCreateLayer(doc, placementRecord.PrimaryPath,
+                                placementRecord.CollectionsTable, warnings);
+                            layerIndexByPath[childPath] = childLayer;
+                        }
+                        StageMaterial childMaterial = PrimaryMaterial(
+                            placementRecord, materials, materialTable);
+                        int childMaterialIndex = childMaterial != null
+                            ? FindOrCreateMaterial(doc, childMaterial.Record, warnings) : -1;
+                        attributes.Add(CreateAttributes(placementRecord, childLayer,
+                            childMaterial, childMaterialIndex, placementRecord.Name));
+                    }
+                    else
+                    {
+                        int childLayer = LayerForDefinitionName(doc, objects,
+                            ModelDefinitionName(nested.InstanceDefinition),
+                            layerIndexByPath, warnings);
+                        if (childLayer < 0) childLayer = fallbackLayer;
+                        attributes.Add(CreateAttributes(
+                            new StageObject(new Dictionary<string, object>(),
+                                null, materialTable, "", 0),
+                            childLayer, null, -1, ""));
+                    }
+                    continue;
+                }
+                GeometryBase geometry = GeometryFromModelObject(member);
+                if (geometry == null)
+                {
+                    warnings.Add("a block definition member has no projectable geometry");
+                    continue;
+                }
+                StageObject memberRecord = memberCursor < memberRecords.Count
+                    ? memberRecords[memberCursor++] : null;
+                if (memberRecord != null)
+                {
+                    int memberLayer;
+                    string memberPath = ObjectRecords.PathKey(memberRecord.Record, memberRecord.CollectionsTable);
+                    if (!layerIndexByPath.TryGetValue(memberPath, out memberLayer))
+                    {
+                        memberLayer = FindOrCreateLayer(doc, memberRecord.PrimaryPath,
+                            memberRecord.CollectionsTable, warnings);
+                        layerIndexByPath[memberPath] = memberLayer;
+                    }
+                    StageMaterial memberMaterial = PrimaryMaterial(
+                        memberRecord, materials, materialTable);
+                    int memberMaterialIndex = memberMaterial != null
+                        ? FindOrCreateMaterial(doc, memberMaterial.Record, warnings) : -1;
+                    attributes.Add(CreateAttributes(memberRecord, memberLayer,
+                        memberMaterial, memberMaterialIndex, memberRecord.Name));
+                }
+                else
+                {
+                    attributes.Add(CreateAttributes(
+                        new StageObject(new Dictionary<string, object>(),
+                            null, materialTable, "", 0),
+                        fallbackLayer, null, -1, ""));
+                }
+                geometries.Add(geometry);
+            }
+            if (geometries.Count == 0)
+            {
+                warnings.Add("block definition \"" + ModelDefinitionName(modelDefinition)
+                    + "\" has no projectable members");
+                return -1;
+            }
+            string name = ModelDefinitionName(modelDefinition);
+            InstanceDefinition existingDefinition = doc.InstanceDefinitions.Find(name, true);
+            int existing = existingDefinition == null ? -1 : existingDefinition.Index;
+            int result;
+            if (existing >= 0)
+            {
+                doc.InstanceDefinitions.ModifyGeometry(existing, geometries, attributes);
+                result = existing;
+            }
+            else
+            {
+                result = doc.InstanceDefinitions.Add(name, "Stageloom block definition",
+                    Point3d.Origin, geometries, attributes);
+            }
+            if (result >= 0) cache[modelDefinition] = result;
+            return result;
+        }
+
+        private static StageObject FindPlacementRecord(List<StageObject> objects,
+                                                      long definitionIndex)
+        {
+            if (definitionIndex < 0) return null;
+            foreach (StageObject candidate in objects)
+            {
+                if (candidate == null || candidate.Kind != "instance") continue;
+                var instance = Json.Get(candidate.Record, "instance")
+                    as Dictionary<string, object>;
+                if (instance == null) continue;
+                object raw;
+                if (!instance.TryGetValue("definition", out raw)) continue;
+                long value = raw is long ? (long)raw : raw is int ? (int)raw : -1;
+                if (value == definitionIndex) return candidate;
+            }
+            return null;
+        }
+
+        private static List<string> CollectionPathForName(
+            List<StageObject> objects, string name)
+        {
+            var empty = new List<string>();
+            if (string.IsNullOrEmpty(name) || objects == null) return empty;
+            foreach (StageObject obj in objects)
+            {
+                if (obj == null || obj.CollectionsTable == null) continue;
+                for (int i = 0; i < obj.CollectionsTable.Count; i++)
+                {
+                    if ((Json.GetString(obj.CollectionsTable[i], "name") ?? "") != name)
+                        continue;
+                    var path = new List<string>();
+                    int current = i;
+                    int guard = 0;
+                    while (current >= 0 && current < obj.CollectionsTable.Count && guard++ < 64)
+                    {
+                        Dictionary<string, object> record = obj.CollectionsTable[current];
+                        path.Add(Json.GetString(record, "name") ?? "");
+                        var parents = Json.Get(record, "parents") as List<object>;
+                        current = parents != null && parents.Count > 0 && parents[0] is long
+                            ? (int)(long)parents[0] : -1;
+                    }
+                    path.Reverse();
+                    return path;
+                }
+            }
+            return empty;
+        }
+
+        private static int LayerForDefinitionName(
+            RhinoDoc doc, List<StageObject> objects, string name,
+            Dictionary<string, int> layerIndexByPath, List<string> warnings)
+        {
+            List<string> path = CollectionPathForName(objects, name);
+            if (path.Count == 0) return -1;
+            string pathKey = ObjectRecords.PathKey(path);
+            int layerIndex;
+            if (layerIndexByPath.TryGetValue(pathKey, out layerIndex)) return layerIndex;
+            layerIndex = FindOrCreateLayer(doc, path, null, warnings);
+            layerIndexByPath[pathKey] = layerIndex;
+            return layerIndex;
+        }
+
+        private static string ModelDefinitionName(ModelInstanceDefinition definition)
+        {
+            if (definition == null) return "StageloomBlock";
+            string name = definition.DisplayName;
+            if (string.IsNullOrEmpty(name))
+            {
+                string contentName = definition.Name;
+                if (!string.IsNullOrEmpty(contentName)) name = contentName;
+            }
+            if (string.IsNullOrEmpty(name)) name = "StageloomBlock";
+            return name;
+        }
+
+        private static GeometryBase GeometryFromModelObject(ModelObject member)
+        {
+            if (member == null) return null;
+            Mesh mesh; if (member.CastTo<Mesh>(out mesh) && mesh != null) return mesh;
+            SubD subd; if (member.CastTo<SubD>(out subd) && subd != null) return subd;
+            Curve curve; if (member.CastTo<Curve>(out curve) && curve != null) return curve;
+            Brep brep; if (member.CastTo<Brep>(out brep) && brep != null) return brep;
+            PointCloud cloud; if (member.CastTo<PointCloud>(out cloud) && cloud != null) return cloud;
+            InstanceReferenceGeometry reference;
+            if (member.CastTo<InstanceReferenceGeometry>(out reference) && reference != null)
+                return reference;
+            return null;
         }
 
         private static int FindOrCreateLayer(RhinoDoc doc, List<string> path,
@@ -369,10 +687,12 @@ namespace Stageloom
                     slots.Add((long)existing);
                 }
                 record["slots"] = slots;
+                IGH_Goo geometryGoo = GooOf(obj.Geometry);
                 var goo = new StageObject(record, collectionTable, materialTable,
                     string.Join("/", path.ToArray()), objects.Count);
+                if (geometryGoo != null)
+                    goo.SetPayloads(new List<IGH_Goo> { geometryGoo });
                 objects.Add(goo);
-                IGH_Goo geometryGoo = GooOf(obj.Geometry);
                 if (geometryGoo != null) geometry.Add(geometryGoo);
                 if (collectionIndex >= 0)
                 {
@@ -512,8 +832,14 @@ namespace Stageloom
             {
                 string name = property.Name;
                 if (name != "Id" && name != "ObjectId" && name != "InstanceId") continue;
-                if (property.PropertyType != typeof(Guid)) continue;
-                try { id = (Guid)property.GetValue(source, null); } catch (Exception) { }
+                Type type = property.PropertyType;
+                if (type != typeof(Guid) && type != typeof(Guid?)) continue;
+                try
+                {
+                    object value = property.GetValue(source, null);
+                    if (value is Guid) id = (Guid)value;
+                }
+                catch (Exception) { }
                 if (id != Guid.Empty) break;
             }
             if (id == Guid.Empty) return null;
