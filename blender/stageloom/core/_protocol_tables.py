@@ -43,6 +43,7 @@ HASH_SECTION_ORDER = (
     "pts.colors",
     "inst.ref_def",
     "inst.transforms",
+    "inst.object",
 )
 
 # Blender attribute type -> (wire dtype, components per element).

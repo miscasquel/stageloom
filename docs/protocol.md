@@ -513,6 +513,71 @@ Blender → GH instance builder), not by the generic section codec:
   `blocks/2` in `hello`/`request`; without it the sender falls back as §8
   describes.
 
+### 5.3 Objects, collections and materials (`objects/1`)
+
+Capability `objects/1` (advertised by Grasshopper in `hello` and Blender in
+`request` like `blocks/2`) adds three optional header tables. A sender emits
+them only when its peer advertised the capability; old peers ignore them and
+absent tables mean legacy mode. Unknown keys inside records are preserved on
+round trip.
+
+**Collection record** (`collections[i]`):
+`ids` (platform → native ID map), `name`, ordered `parents`, `children`
+(collection-table indices) and `objects` (object-table indices).
+
+**Object record** (`objects[i]`):
+`ids` (platform → native ID map; empty for GH-created objects), optional
+`origin` (same map shape: provenance), `name`, optional `materialized_as`
+(the actual Blender datablock name), ordered `collections` (collection-table
+indices), derived `primary_path` (ordered collection display names), `kind`
+(`geometry` or `instance`), `geometry` (`"base"` or
+`{"definition": i, "part": p}`), `instance` (`{"definition": i}`), and
+ordered `slots` (material-table indices, `null` for an empty slot).
+
+**Material record** (`materials[i]`):
+`ids`, `name`, `viewport_color` (raw scene-linear RGBA from Blender's
+`Material.diffuse_color`), PBR subset `base_color`, `metallic`, `roughness`,
+`alpha`, `emission_color`, `emission_strength`, and an open `passthrough`
+object. Wire colours are raw linear RGBA; Rhino's byte/sRGB boundary converts
+explicitly.
+
+Blender native IDs are `<TYPE>:<ID.full_name>` (`OBJECT:Chair`,
+`COLLECTION:Furniture`, `MATERIAL:Red`); Rhino uses native GUIDs. Blender's
+`session_uid` is never written on the wire.
+
+**Optional row-object sections.** `inst.object` (u32, one per row) and
+`idef.<i>.inst.object` (u32) align with `inst.ref_def` / `idef.<i>.inst.ref_def`
+and index the `objects` table. A present section is all-or-nothing with its
+row pair: wrong dtype, wrong length or an out-of-table object index is a
+`bad_frame` where the table is consumed. Absent means legacy rows.
+
+**Per-element material assignment.** Optional `mat.<j>.indices` sections
+(scoped as `idef.<i>.<p>.mat.<j>.indices` or
+`idef.<i>.mat.<j>.indices`) carry a u32 material-slot index per element
+(default slot 0) with an optional `material_indices` header list:
+
+```json
+{"group":"mesh","domain":"FACE","count":1,"section":"mat.0.indices"}
+```
+
+A descriptor follows the attribute rules for `definition`/`part` targeting and
+namespace matching. `group` is `mesh`, `subd`, `crv` or `pts`; domain is
+`FACE` for mesh/SubD, `CURVE` for curves and `POINT` for point clouds.
+Malformed individual descriptors are noted and skipped; a namespace mismatch
+is `bad_frame`. These sections and descriptors are only interpreted when
+`objects/1` is in use.
+
+**Primary path.** Collection records form a DAG. The derived primary path of
+an object is the shallowest root path (a collection with no parents), ties
+broken by collection-table traversal order and then native ID. Cycles and
+out-of-range indices are `bad_frame`.
+
+**Stage names.** Blender datablocks a stage creates are named
+`<display name>-<stage key>` with Blender's normal `.001` collision fallback.
+A helper records its `origin`; Stage In normalizes helper provenance back to
+the original authored identity, retaining the actual helper name in
+`materialized_as`.
+
 ## 6. Identifiers, hashes, and apply rules
 
 ### 6.1 Geometry hash (Blender only)
@@ -527,6 +592,15 @@ for section in [sections in the order of §5 table, only those present]:
 Prefixed with `sha256:` and hex-encoded. Computed with numpy on the Blender side. Never a hash of a file.
 
 **Attributes take part.** When the frame carries attributes, their descriptor list (§5.1) is hashed as one extra entry named `attr.descriptors`, holding the canonical JSON of the list. Section names are index-based (`attr.0.values`), so without the descriptors a renamed attribute would hash identically and the stage would silently keep the old name.
+
+**Objects and materials take part.** When present, the `objects`,
+`collections`, `materials` tables and `material_indices` descriptor list hash
+as synthetic entries named `objects`, `collections`, `materials` and
+`mat.descriptors` (canonical JSON, folded with `attr.descriptors` and
+`definitions` in the same sorted-extra position as §6.1's section order), so a
+colour, name, membership or hierarchy edit moves the geometry hash and request
+ID. `inst.object` / `idef.<i>.inst.object` hash in section order beside their
+row pairs.
 
 **Instances take part.** Definition sections (`idef.<i>.*`) hash in definition-
 index order, each definition after the other, so the hash does not depend on
@@ -570,7 +644,7 @@ Prefixed with `sha256:`. GH never computes or validates request IDs. It echoes t
 
 ### 6.3 Output hash (GH only)
 
-SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw bytes. Prefixed with `sha256:`. Blender treats it as an opaque string. Attribute descriptors take part the same way as in the geometry hash: one extra entry named `attr.descriptors` after the sections, holding the canonical JSON of the list. The `definitions` list takes part as one extra entry named `definitions`, canonical JSON, so a renamed definition is not a silent no-op; the JSON includes `parts`, so a changed partition is visible too. Multi-part section names (`idef.<i>.<p>.*`) are hashed exactly as they travel in the header. `caps` is excluded: a capability advertisement must not change an answer's identity.
+SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw bytes. Prefixed with `sha256:`. Blender treats it as an opaque string. Attribute descriptors take part the same way as in the geometry hash: one extra entry named `attr.descriptors` after the sections, holding the canonical JSON of the list. The `definitions` list takes part as one extra entry named `definitions`, canonical JSON, so a renamed definition is not a silent no-op; the JSON includes `parts`, so a changed partition is visible too. The `objects`, `collections` and `materials` tables and `material_indices` descriptor list take part as synthetic entries named `objects`, `collections`, `materials` and `mat.descriptors` (canonical JSON, appended after `definitions` in that order when non-empty). Multi-part section names (`idef.<i>.<p>.*`) are hashed exactly as they travel in the header. `caps` is excluded: a capability advertisement must not change an answer's identity.
 
 ### 6.4 Apply rules (Blender)
 
@@ -643,6 +717,10 @@ sequenceDiagram
   A reader retains the peer's list for the connection; unknown strings are
   ignored, and an absent field means "no capabilities", never "assume the
   newest".
+- **`objects/1`** means the peer reads the `objects`, `collections` and
+  `materials` tables, placement-object rows and the per-element material
+  sections of §5.3. Without it the sender emits legacy geometry only and
+  reports the metadata loss visibly.
 - **`blocks/2`** means the peer reads multi-part `definitions` entries
   (§5.2). A sender emits `parts > 1` only when the peer advertised it. If it
   needs multi-part output but sees no capability, it must split the definition
@@ -831,6 +909,12 @@ frame without it.
   and all-or-nothing instance row pairing without truncation. Shared valid and
   malformed vectors live in `protocol/validation-cases.json` and run in both
   the Python and C# suites (§5).
+- 2026-12-31: `objects/1` adds the optional `objects`, `collections` and
+  `materials` tables, `inst.object` / `idef.<i>.inst.object` row sections,
+  `material_indices` descriptors with `mat.<j>.indices` sections, the derived
+  primary collection path and the matching hash entries (§5.3, §6.1, §6.3,
+  §8, [ADR 0031](decisions/0031-objects-collections-materials-protocol.md)).
+  Additive inside v1; absent tables are legacy frames.
 - 2026-12-19: pre-launch protocol renumbering: the protocol version is now
   `1` across headers, generated tables, golden fixtures and the request-ID
   domain (`gh-stack/rid/v1`); no framing layout changed. The same change adds

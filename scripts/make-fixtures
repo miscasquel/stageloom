@@ -420,16 +420,148 @@ def fixture_error_ref():
     return header, []
 
 
+def fixture_request_objects():
+    """The objects/1 request tables: collection DAG, two objects, two materials,
+    placement-object rows, material slots and per-element material indices."""
+    header = {
+        "type": "request",
+        "stage": "chair-stage",
+        "rid": "sha256:" + "11" * 32,
+        "nonce": 12,
+        "params": {},
+        "geom": {"mode": "full", "hash": "sha256:" + "12" * 32, "subd": False},
+        "units": "m",
+        "space": "stack-local",
+        "caps": ["blocks/2", "objects/1"],
+        "definitions": [{"name": "Chair"}],
+        "collections": [
+            {"ids": {"blender": "COLLECTION:Furniture"}, "name": "Furniture",
+             "parents": [], "children": [1], "objects": []},
+            {"ids": {"blender": "COLLECTION:Chairs"}, "name": "Chairs",
+             "parents": [0], "children": [], "objects": [0]},
+        ],
+        "objects": [
+            {"ids": {"blender": "OBJECT:Chair"}, "name": "Chair",
+             "materialized_as": "Chair-stage.000",
+             "collections": [1], "primary_path": ["Furniture", "Chairs"],
+             "kind": "geometry",
+             "geometry": {"definition": 0, "part": 0},
+             "slots": [0, 1]},
+        ],
+        "materials": [
+            {"ids": {"blender": "MATERIAL:Wood"}, "name": "Wood",
+             "viewport_color": [0.6, 0.4, 0.2, 1.0],
+             "base_color": [0.5, 0.25, 0.1, 1.0],
+             "metallic": 0.0, "roughness": 0.6, "alpha": 1.0,
+             "emission_color": [0.0, 0.0, 0.0, 1.0],
+             "emission_strength": 0.0,
+             "passthrough": {"blender": {"use_nodes": True}}},
+            {"ids": {"blender": "MATERIAL:Steel"}, "name": "Steel",
+             "viewport_color": [0.5, 0.5, 0.5, 1.0],
+             "base_color": [0.7, 0.7, 0.7, 1.0],
+             "metallic": 1.0, "roughness": 0.25, "alpha": 1.0,
+             "emission_color": [0.0, 0.0, 0.0, 1.0],
+             "emission_strength": 0.0,
+             "passthrough": {}},
+        ],
+        "material_indices": [
+            {"group": "mesh", "domain": "FACE", "count": 1,
+             "definition": 0, "part": 0, "section": "idef.0.0.mat.0.indices"},
+        ],
+        "attributes": [
+            {"group": "mesh", "name": "panel_id", "domain": "FACE", "type": "INT",
+             "components": 1, "count": 1, "definition": 0, "part": 0,
+             "section": "idef.0.0.attr.0.values"},
+        ],
+    }
+    sections = [
+        ("idef.0.0.mesh.verts", "f32", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]),
+        ("idef.0.0.mesh.face_counts", "u32", [4]),
+        ("idef.0.0.mesh.face_indices", "u32", [0, 1, 2, 3]),
+        ("idef.0.0.attr.0.values", "i32", [7]),
+        ("idef.0.0.mat.0.indices", "u32", [1]),
+        ("inst.ref_def", "u32", [0]),
+        ("inst.transforms", "f32", [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]),
+        ("inst.object", "u32", [0]),
+    ]
+    return header, sections
+
+
+def fixture_response_objects():
+    """The objects/1 response direction: object hierarchy, material slots and
+    per-element indices over a shared definition placement."""
+    header = {
+        "type": "response",
+        "stage": "chair-stage",
+        "rid": "sha256:" + "13" * 32,
+        "out_hash": "sha256:" + "14" * 32,
+        "status": "ok",
+        "error": None,
+        "warnings": [],
+        "counts": {"meshes": 1, "subd": 0, "curves": 0, "points": 0,
+                   "approximated_curves": 0, "definitions": 1, "instances": 1},
+        "definitions": [{"name": "Chair"}],
+        "collections": [
+            {"ids": {"blender": "COLLECTION:Furniture"}, "name": "Furniture",
+             "parents": [], "children": [1], "objects": []},
+            {"ids": {"blender": "COLLECTION:Chairs"}, "name": "Chairs",
+             "parents": [0], "children": [], "objects": [0]},
+        ],
+        "objects": [
+            {"ids": {"blender": "OBJECT:Chair"}, "name": "Chair",
+             "collections": [1], "primary_path": ["Furniture", "Chairs"],
+             "kind": "geometry",
+             "geometry": {"definition": 0, "part": 0},
+             "slots": [0]},
+        ],
+        "materials": [
+            {"ids": {"blender": "MATERIAL:Wood"}, "name": "Wood",
+             "viewport_color": [0.6, 0.4, 0.2, 1.0],
+             "base_color": [0.5, 0.25, 0.1, 1.0],
+             "metallic": 0.0, "roughness": 0.6, "alpha": 1.0,
+             "emission_color": [0.0, 0.0, 0.0, 1.0],
+             "emission_strength": 0.0,
+             "passthrough": {}},
+        ],
+        "material_indices": [
+            {"group": "mesh", "domain": "FACE", "count": 1,
+             "definition": 0, "part": 0, "section": "idef.0.0.mat.0.indices"},
+        ],
+    }
+    sections = [
+        ("idef.0.0.mesh.verts", "f32", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]),
+        ("idef.0.0.mesh.face_counts", "u32", [4]),
+        ("idef.0.0.mesh.face_indices", "u32", [0, 1, 2, 3]),
+        ("idef.0.0.mat.0.indices", "u32", [0]),
+        ("inst.ref_def", "u32", [0]),
+        ("inst.transforms", "f32", [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ]),
+        ("inst.object", "u32", [0]),
+    ]
+    return header, sections
+
+
 FIXTURES = {
     "ping": fixture_ping,
     "hello": fixture_hello,
     "schema": fixture_schema,
     "request-ref": fixture_request_ref,
     "request-mesh": fixture_request_mesh,
+    "request-objects": fixture_request_objects,
     "request-subd": fixture_subd,
     "request-instances": fixture_request_instances,
     "request-instances-multipart": fixture_request_instances_multipart,
     "response-mesh": fixture_response_mesh,
+    "response-objects": fixture_response_objects,
     "response-mixed": fixture_response_mixed,
     "response-attributes": fixture_response_attributes,
     "response-instances-multipart": fixture_response_instances_multipart,

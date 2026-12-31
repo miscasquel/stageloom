@@ -52,6 +52,7 @@ namespace Stageloom.Core
             "pts.colors",
             "inst.ref_def",
             "inst.transforms",
+            "inst.object",
         };
 
         public static readonly ProtocolAttributeType[] AttributeTypes =

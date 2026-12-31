@@ -1,0 +1,235 @@
+{
+  "frame_bytes": 1800,
+  "frame_sha256": "sha256:44e6ea5a4179404ea1088cd2b396e30fbe04e92174c6f573d7d72b2c5526d62c",
+  "header": {
+    "collections": [
+      {
+        "children": [
+          1
+        ],
+        "ids": {
+          "blender": "COLLECTION:Furniture"
+        },
+        "name": "Furniture",
+        "objects": [],
+        "parents": []
+      },
+      {
+        "children": [],
+        "ids": {
+          "blender": "COLLECTION:Chairs"
+        },
+        "name": "Chairs",
+        "objects": [
+          0
+        ],
+        "parents": [
+          0
+        ]
+      }
+    ],
+    "counts": {
+      "approximated_curves": 0,
+      "curves": 0,
+      "definitions": 1,
+      "instances": 1,
+      "meshes": 1,
+      "points": 0,
+      "subd": 0
+    },
+    "definitions": [
+      {
+        "name": "Chair"
+      }
+    ],
+    "error": null,
+    "material_indices": [
+      {
+        "count": 1,
+        "definition": 0,
+        "domain": "FACE",
+        "group": "mesh",
+        "part": 0,
+        "section": "idef.0.0.mat.0.indices"
+      }
+    ],
+    "materials": [
+      {
+        "alpha": 1.0,
+        "base_color": [
+          0.5,
+          0.25,
+          0.1,
+          1.0
+        ],
+        "emission_color": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "emission_strength": 0.0,
+        "ids": {
+          "blender": "MATERIAL:Wood"
+        },
+        "metallic": 0.0,
+        "name": "Wood",
+        "passthrough": {},
+        "roughness": 0.6,
+        "viewport_color": [
+          0.6,
+          0.4,
+          0.2,
+          1.0
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "collections": [
+          1
+        ],
+        "geometry": {
+          "definition": 0,
+          "part": 0
+        },
+        "ids": {
+          "blender": "OBJECT:Chair"
+        },
+        "kind": "geometry",
+        "name": "Chair",
+        "primary_path": [
+          "Furniture",
+          "Chairs"
+        ],
+        "slots": [
+          0
+        ]
+      }
+    ],
+    "out_hash": "sha256:1414141414141414141414141414141414141414141414141414141414141414",
+    "rid": "sha256:1313131313131313131313131313131313131313131313131313131313131313",
+    "sections": [
+      {
+        "bytes": 48,
+        "dtype": "f32",
+        "name": "idef.0.0.mesh.verts",
+        "shape": [
+          12
+        ]
+      },
+      {
+        "bytes": 4,
+        "dtype": "u32",
+        "name": "idef.0.0.mesh.face_counts",
+        "shape": [
+          1
+        ]
+      },
+      {
+        "bytes": 16,
+        "dtype": "u32",
+        "name": "idef.0.0.mesh.face_indices",
+        "shape": [
+          4
+        ]
+      },
+      {
+        "bytes": 4,
+        "dtype": "u32",
+        "name": "idef.0.0.mat.0.indices",
+        "shape": [
+          1
+        ]
+      },
+      {
+        "bytes": 4,
+        "dtype": "u32",
+        "name": "inst.ref_def",
+        "shape": [
+          1
+        ]
+      },
+      {
+        "bytes": 64,
+        "dtype": "f32",
+        "name": "inst.transforms",
+        "shape": [
+          16
+        ]
+      },
+      {
+        "bytes": 4,
+        "dtype": "u32",
+        "name": "inst.object",
+        "shape": [
+          1
+        ]
+      }
+    ],
+    "stage": "chair-stage",
+    "status": "ok",
+    "type": "response",
+    "v": 1,
+    "warnings": []
+  },
+  "sections": {
+    "idef.0.0.mat.0.indices": {
+      "bytes": 4,
+      "dtype": "u32",
+      "sha256": "sha256:df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+      "shape": [
+        1
+      ]
+    },
+    "idef.0.0.mesh.face_counts": {
+      "bytes": 4,
+      "dtype": "u32",
+      "sha256": "sha256:fb5e512425fc9449316ec95969ebe71e2d576dbab833d61e2a5b9330fd70ee02",
+      "shape": [
+        1
+      ]
+    },
+    "idef.0.0.mesh.face_indices": {
+      "bytes": 16,
+      "dtype": "u32",
+      "sha256": "sha256:baed642339816affb3fe8719792d0e4ce82f12db72b7373d244eaa65445800fe",
+      "shape": [
+        4
+      ]
+    },
+    "idef.0.0.mesh.verts": {
+      "bytes": 48,
+      "dtype": "f32",
+      "sha256": "sha256:38312f51e206e6fbdf6e650b42ce605c35dff6644cc8fefab3c204d69cd762b9",
+      "shape": [
+        12
+      ]
+    },
+    "inst.object": {
+      "bytes": 4,
+      "dtype": "u32",
+      "sha256": "sha256:df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+      "shape": [
+        1
+      ]
+    },
+    "inst.ref_def": {
+      "bytes": 4,
+      "dtype": "u32",
+      "sha256": "sha256:df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+      "shape": [
+        1
+      ]
+    },
+    "inst.transforms": {
+      "bytes": 64,
+      "dtype": "f32",
+      "sha256": "sha256:5998e9d1dd9bf48af6af87a1ef8c7783b818ac8329637ada08cc5fb329042376",
+      "shape": [
+        16
+      ]
+    }
+  },
+  "sections_hash": "sha256:7bfd6e6ed42c59a6c10f0a26b99d0fa4957192169f8ec40d8ee05ca0079d040b"
+}
