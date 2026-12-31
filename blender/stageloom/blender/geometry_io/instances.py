@@ -22,7 +22,8 @@ _IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
              0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
 
-def geometry_set_to_sections(geometry, as_subd=False, notes=None, blocks_2=True):
+def geometry_set_to_sections(geometry, as_subd=False, notes=None, blocks_2=True,
+                             metadata=None):
     """Protocol sections and attribute descriptors for an evaluated
     ``GeometrySet`` (a stage's prefix). Returns ``(sections, attributes,
     definitions)``. ``notes`` collects user-visible conversion losses.
@@ -52,18 +53,23 @@ def geometry_set_to_sections(geometry, as_subd=False, notes=None, blocks_2=True)
     attributes = []
     definitions = []
     _serialize_geometry(
-        geometry, sections, attributes, prefix="", as_subd=as_subd, notes=notes
+        geometry, sections, attributes, prefix="", as_subd=as_subd, notes=notes,
+        metadata=metadata,
     )
     rows = _serialize_instances(
         geometry, sections, attributes, definitions, depth=0, notes=notes,
-        blocks_2=blocks_2,
+        blocks_2=blocks_2, metadata=metadata,
     )
     if rows is not None:
-        ref_def, transforms = rows
+        ref_def, transforms, row_objects = rows
         sections.append(("inst.ref_def", "u32", np.asarray(ref_def, dtype=np.uint32)))
         sections.append(
             ("inst.transforms", "f32", np.asarray(transforms, dtype=np.float32).reshape(-1))
         )
+        if metadata is not None and row_objects is not None:
+            sections.append(
+                ("inst.object", "u32", np.asarray(row_objects, dtype=np.uint32))
+            )
     _reject_duplicate_sections(sections)
     return sections, attributes, definitions
 
@@ -83,7 +89,8 @@ def _reject_duplicate_sections(sections):
         seen.add(name)
 
 
-def _mesh_part(mesh, sections, attributes, prefix, as_subd, definition, part, notes):
+def _mesh_part(mesh, sections, attributes, prefix, as_subd, definition, part, notes,
+               metadata=None):
     """One GeometrySet's mesh component, including its loose wire remainder."""
     if mesh is None or not len(mesh.vertices):
         return
@@ -93,9 +100,15 @@ def _mesh_part(mesh, sections, attributes, prefix, as_subd, definition, part, no
     )
     sections += mesh_sections
     attributes += mesh_attrs
+    if metadata is not None:
+        metadata.mesh_material_indices(
+            mesh, sections, prefix=prefix, definition=definition, part=part,
+            as_subd=as_subd,
+        )
 
 
-def _curves_part(curves, sections, attributes, prefix, as_subd, definition, part, notes):
+def _curves_part(curves, sections, attributes, prefix, as_subd, definition, part, notes,
+                 metadata=None):
     """One GeometrySet's curves component."""
     if curves is None or not len(curves.points):
         return
@@ -107,7 +120,8 @@ def _curves_part(curves, sections, attributes, prefix, as_subd, definition, part
     attributes += curve_attrs
 
 
-def _points_part(cloud, sections, attributes, prefix, as_subd, definition, part, notes):
+def _points_part(cloud, sections, attributes, prefix, as_subd, definition, part, notes,
+                 metadata=None):
     """One GeometrySet's point-cloud component."""
     if cloud is None or not len(cloud.points):
         return
@@ -126,7 +140,7 @@ _GEOMETRY_PARTS = (("mesh", _mesh_part), ("curves", _curves_part),
 
 
 def _serialize_geometry(geometry, sections, attributes, prefix="", as_subd=False,
-                        definition=None, part=None, notes=None):
+                        definition=None, part=None, notes=None, metadata=None):
     """Append one GeometrySet's geometry (mesh, curves, point cloud) to
     ``sections`` / ``attributes``, under an optional definition prefix.
 
@@ -135,7 +149,7 @@ def _serialize_geometry(geometry, sections, attributes, prefix="", as_subd=False
     for member, read in _GEOMETRY_PARTS:
         read(
             getattr(geometry, member), sections, attributes, prefix, as_subd,
-            definition, part, notes,
+            definition, part, notes, metadata,
         )
 
 
@@ -214,7 +228,7 @@ def _depth_exceeded(notes):
     _note(notes, message)
 
 
-def _reference_parts(reference, depth, notes=None):
+def _reference_parts(reference, depth, notes=None, metadata=None):
     """A raw Collection or Object reference as ``(units, rows)``.
 
     A **collection** contributes one placement row per direct member — Blender
@@ -245,7 +259,9 @@ def _reference_parts(reference, depth, notes=None):
         units, rows = [], []
         skipped = 0
         for member in evaluated.objects:
-            member_units, member_rows = _member_parts(member, depth, notes=notes)
+            member_units, member_rows = _member_parts(
+                member, depth, notes=notes, metadata=metadata
+            )
             if not member_units and not member_rows and member.type != "EMPTY":
                 skipped += 1
             units += member_units
@@ -256,10 +272,10 @@ def _reference_parts(reference, depth, notes=None):
         for child in getattr(evaluated, "children", None) or ():
             rows.append((child, _IDENTITY))
         return units, rows
-    return _object_parts(evaluated, depth, notes=notes)
+    return _object_parts(evaluated, depth, notes=notes, metadata=metadata)
 
 
-def _member_parts(obj, depth, notes=None):
+def _member_parts(obj, depth, notes=None, metadata=None):
     """One collection member as ``(units, rows)``: a placement row to the
     member, whose own transform Blender applies. Non-geometry members (cameras,
     lights) and bare empties contribute nothing."""
@@ -267,24 +283,31 @@ def _member_parts(obj, depth, notes=None):
         return [], []
     if obj.type == "EMPTY":
         if _instances_a_collection(obj):
-            return [], [(obj, _matrix_wire(obj.matrix_world))]
+            if metadata is not None:
+                metadata._add_collection(obj.instance_collection)
+            return [], [(obj,_matrix_wire(obj.matrix_world))]
         return [], []
     if obj.type not in _GEOMETRY_MEMBER_TYPES:
         return [], []
     return [], [(obj, _matrix_wire(obj.matrix_world))]
 
 
-def _object_parts(obj, depth, notes=None):
+def _object_parts(obj, depth, notes=None, metadata=None):
     """A direct object reference as ``(units, rows)``: its evaluated geometry,
     or the content of the collection an empty instances."""
     import bpy
 
     if obj.type == "EMPTY":
         if _instances_a_collection(obj):
-            return _reference_parts(obj.instance_collection, depth + 1, notes=notes)
+            return _reference_parts(
+                obj.instance_collection, depth + 1, notes=notes, metadata=metadata
+            )
         return [], []
     try:
-        return [bpy.types.GeometrySet.from_evaluated_object(obj)], []
+        geometry = bpy.types.GeometrySet.from_evaluated_object(obj)
+        if metadata is not None:
+            metadata.bind_source(geometry, obj)
+        return [geometry], []
     except Exception as ex:
         message = "1 instance reference object could not be read and was skipped"
         prefs.log(
@@ -306,7 +329,7 @@ def _matrix_wire(matrix):
     return np.array(matrix, dtype=np.float32).reshape(-1)
 
 
-def _definition_parts(reference, depth, notes=None):
+def _definition_parts(reference, depth, notes=None, metadata=None):
     """Split one instance reference into ``(units, nested_rows)``.
 
     ``units`` are GeometrySet sources whose geometry belongs to the definition
@@ -321,7 +344,7 @@ def _definition_parts(reference, depth, notes=None):
     extra nesting level. Anything else keeps its rows as nested placements.
     """
     if not hasattr(reference, "instance_references"):
-        return _reference_parts(reference, depth, notes=notes)
+        return _reference_parts(reference, depth, notes=notes, metadata=metadata)
 
     if _has_components(reference):
         return [reference], []
@@ -332,7 +355,9 @@ def _definition_parts(reference, depth, notes=None):
         units = []
         nested = []
         for sub_reference, _matrix in rows:
-            sub_units, sub_rows = _definition_parts(sub_reference, depth + 1, notes=notes)
+            sub_units, sub_rows = _definition_parts(
+                sub_reference, depth + 1, notes=notes, metadata=metadata
+            )
             units.extend(sub_units)
             nested.extend(sub_rows)
         return units, nested
@@ -348,7 +373,7 @@ def _definition_prefix(index, part=None):
     return "idef.%d." % index if part is None else "idef.%d.%d." % (index, part)
 
 
-def _append_definition_rows(sections, prefix, ref_def, transforms):
+def _append_definition_rows(sections, prefix, ref_def, transforms, row_objects=None):
     """Append one definition's ``inst.*`` row pair, all-or-nothing."""
     if not ref_def:
         return
@@ -357,10 +382,15 @@ def _append_definition_rows(sections, prefix, ref_def, transforms):
         (prefix + "inst.transforms", "f32",
          np.asarray(transforms, dtype=np.float32).reshape(-1))
     )
+    if row_objects is not None and len(row_objects) == len(ref_def):
+        sections.append(
+            (prefix + "inst.object", "u32",
+             np.asarray(row_objects, dtype=np.uint32))
+        )
 
 
 def _serialize_definition(reference, sections, attributes, definitions, depth,
-                          notes=None, blocks_2=True):
+                          notes=None, blocks_2=True, metadata=None):
     """Serialize one definition into the flat table. Returns its indices.
 
     A definition with one unit (or none) keeps the original single-part
@@ -385,32 +415,43 @@ def _serialize_definition(reference, sections, attributes, definitions, depth,
         _depth_exceeded(notes)
         return [index]
 
-    units, nested = _definition_parts(reference, depth, notes=notes)
+    units, nested = _definition_parts(reference, depth, notes=notes, metadata=metadata)
     parts = len(units)
     split = parts > 1 and not blocks_2
     resolved = {}
 
-    def resolve(child_reference, matrix):
+    def resolve(child_reference, matrix, row_objects):
+        import bpy
         children = resolved.get(id(child_reference))
         if children is None:
             children = _serialize_definition(
                 child_reference, sections, attributes, definitions, depth + 1,
-                notes=notes, blocks_2=blocks_2,
+                notes=notes, blocks_2=blocks_2, metadata=metadata,
             )
             resolved[id(child_reference)] = children
         for child in children:
             ref_def.append(child)
             transforms.extend(matrix)
+            if metadata is not None:
+                if isinstance(child_reference, bpy.types.Collection):
+                    row_objects.append(metadata.record_reference(child_reference))
+                else:
+                    row_objects.append(metadata.record_reference(
+                        child_reference, definition=child, part=None
+                    ))
 
     if not split:
         index = len(definitions)
         definitions.append(
             {"name": name, "parts": parts} if parts > 1 else {"name": name}
         )
+        if metadata is not None:
+            metadata.record_reference(reference, definition=index, part=None)
 
     indices = []
     ref_def = []
     transforms = []
+    row_objects = []
     for part, unit in enumerate(units):
         if split:
             # No `blocks/2` on the peer: one single-part definition per part. An
@@ -419,30 +460,35 @@ def _serialize_definition(reference, sections, attributes, definitions, depth,
             index = len(definitions)
             definitions.append({"name": _split_part_name(name, part, parts)})
             indices.append(index)
+            if metadata is not None:
+                metadata.record_reference(reference, definition=index, part=None)
             ref_def = []
             transforms = []
+            row_objects = []
             unit_part = None
         else:
             unit_part = part if parts > 1 else None
         _serialize_geometry(
             unit, sections, attributes, prefix=_definition_prefix(index, unit_part),
-            definition=index, part=unit_part, notes=notes,
+            definition=index, part=unit_part, notes=notes, metadata=metadata,
         )
         for child_reference, matrix in (_instance_rows(unit, notes=notes) or []):
-            resolve(child_reference, matrix)
+            resolve(child_reference, matrix, row_objects)
         if split:
             if part == 0:
                 for child_reference, matrix in nested:
-                    resolve(child_reference, matrix)
+                    resolve(child_reference, matrix, row_objects)
             _append_definition_rows(
-                sections, _definition_prefix(index), ref_def, transforms
+                sections, _definition_prefix(index), ref_def, transforms,
+                row_objects if metadata is not None else None,
             )
 
     if not split:
         for child_reference, matrix in nested:
-            resolve(child_reference, matrix)
+            resolve(child_reference, matrix, row_objects)
         _append_definition_rows(
-            sections, _definition_prefix(index), ref_def, transforms
+            sections, _definition_prefix(index), ref_def, transforms,
+            row_objects if metadata is not None else None,
         )
         return [index]
 
@@ -467,7 +513,7 @@ def _split_part_name(name, part, parts):
 
 
 def _serialize_instances(geometry, sections, attributes, definitions, depth,
-                         notes=None, blocks_2=True):
+                         notes=None, blocks_2=True, metadata=None):
     """Serialize a GeometrySet's instances component.
 
     Returns ``(ref_def, transforms)`` — the definition index per row and the
@@ -484,21 +530,30 @@ def _serialize_instances(geometry, sections, attributes, definitions, depth,
         _depth_exceeded(notes)
         return None
 
+    import bpy
     local = {}
     ref_def = []
     transforms = []
+    row_objects = []
     for reference, matrix in rows:
         indices = local.get(id(reference))
         if indices is None:
             indices = _serialize_definition(
                 reference, sections, attributes, definitions, depth + 1,
-                notes=notes, blocks_2=blocks_2,
+                notes=notes, blocks_2=blocks_2, metadata=metadata,
             )
             local[id(reference)] = indices
         for index in indices:
             ref_def.append(index)
             transforms.extend(matrix)
-    return ref_def, transforms
+            if metadata is not None:
+                if isinstance(reference, bpy.types.Collection):
+                    row_objects.append(metadata.record_reference(reference))
+                else:
+                    row_objects.append(metadata.record_reference(
+                        reference, definition=index, part=None
+                    ))
+    return ref_def, transforms, (row_objects if metadata is not None else None)
 
 
 def _reference_name(reference):

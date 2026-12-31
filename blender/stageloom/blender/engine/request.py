@@ -6,13 +6,14 @@ import time
 
 import bpy
 
-from ...core import CAP_BLOCKS_2
-from ...core import codec, hashing
+from ...core import CAP_BLOCKS_2, CAP_OBJECTS_1
+from ...core import codec, hashing, objects as core_objects
 from .. import (
     bridge,
     geometry_io,
     helpers,
     nodes,
+    object_meta,
     prefs,
     props,
     server,
@@ -91,6 +92,21 @@ def _peer_blocks_2(stage_key=None):
     return CAP_BLOCKS_2 in caps
 
 
+def _peer_objects_1(stage_key=None):
+    """Whether the stage's owning peer advertised ``objects/1`` (protocol §5.3).
+
+    Without it the legacy geometry-only extraction runs unchanged and a visible
+    note explains the metadata loss.
+    """
+    if stage_key is None:
+        caps = bridge.state.get("caps") or ()
+    else:
+        caps = bridge.stage_caps(stage_key) or ()
+    if not isinstance(caps, (list, tuple, set, frozenset)):
+        return False
+    return CAP_OBJECTS_1 in caps
+
+
 def _stage_connected(stage_key):
     """Whether the stage's owning session can receive a request.
 
@@ -100,16 +116,19 @@ def _stage_connected(stage_key):
 
 
 def _prefix_result(result):
-    """``(sections, attributes, definitions, notes)`` from a prefix read.
+    """``(sections, attributes, definitions, notes, metadata)`` from a prefix read.
 
-    Batch/memo entries written before the notes channel may be three-tuples;
-    treating them as note-less keeps old session state and test fixtures valid.
+    Batch/memo entries written before the notes/metadata channels may be short
+    tuples; treating missing fields as absent keeps old session state and test
+    fixtures valid.
     """
+    if len(result) >= 5:
+        return result[0], result[1], result[2], result[3] or [], result[4]
     if len(result) >= 4:
-        return result[0], result[1], result[2], result[3] or []
+        return result[0], result[1], result[2], result[3] or [], None
     if len(result) >= 3:
-        return result[0], result[1], result[2], []
-    return {}, [], [], []
+        return result[0], result[1], result[2], [], None
+    return {}, [], [], [], None
 
 
 _EMPTY_GEOMETRY_HASH = None
@@ -212,13 +231,15 @@ def _request_inputs(obj, record, stage):
     pass would ask for.
     """
     started = time.monotonic()
-    sections, geom_hash, attributes, definitions = _prefix_sections(obj, record, stage)
+    result = _prefix_sections(obj, record, stage)
+    sections, geom_hash, attributes, definitions = result[:4]
+    metadata = result[4] if len(result) >= 5 else None
     ENGINE.record_timing(record, stage, "prefix_ms", ENGINE.timed_since(started))
     params_json = props.canonical_json(obj, stage)
     rid = hashing.request_id(
         stage.key, params_json, geom_hash, "m", "stack-local", stage.nonce
     )
-    return rid, sections, geom_hash, attributes, definitions
+    return rid, sections, geom_hash, attributes, definitions, metadata
 
 
 def _outstanding_frame_wait(obj, record, stage, token):
@@ -432,7 +453,7 @@ def _process_stage(obj, record, stage):
             _no_send(record, stage, "waiting on rid %s" % sent_rid[-8:])
             return "waiting"
 
-    rid, sections, geom_hash, attributes, definitions = _request_inputs(
+    rid, sections, geom_hash, attributes, definitions, metadata = _request_inputs(
         obj, record, stage
     )
     # A client may have connected or disconnected while the prefix evaluated.
@@ -539,10 +560,10 @@ def _process_stage(obj, record, stage):
         "geom": {"mode": mode, "hash": geom_hash, "subd": bool(stage.subd)},
         "units": "m",
         "space": "stack-local",
-        # This client reads multi-part definition entries. An old GH ignores
-        # the unknown field; a GH that needs blocks/2 and does not see a peer
-        # cap falls back to one definition per part with a warning.
-        "caps": [CAP_BLOCKS_2],
+        # This client reads multi-part definition entries and object metadata.
+        # An old GH ignores unknown fields; senders fall back with a warning
+        # when the peer does not advertise the matching capability.
+        "caps": [CAP_BLOCKS_2, CAP_OBJECTS_1],
     }
     # Descriptors describe the attribute sections, so they travel only with the
     # sections they describe (a `ref` request carries none of either). The
@@ -552,6 +573,8 @@ def _process_stage(obj, record, stage):
         header["attributes"] = attributes
     if mode == "full" and definitions:
         header["definitions"] = definitions
+    if mode == "full" and metadata is not None:
+        header.update(object_meta.metadata_header(metadata))
     started = time.monotonic()
     frame = codec.encode_frame(header, sections if mode == "full" else [])
     ENGINE.record_timing(record, stage, "encode_ms", ENGINE.timed_since(started))
@@ -628,14 +651,22 @@ def _prefix_sections(obj, record, stage):
         _set_input_warnings(stage, [])
         return [], _empty_geometry_hash(), [], []
 
+    emit_metadata = _peer_objects_1(stage.key)
     if obj.type == "SURFACE":
         subd = bool(stage.subd)
         notes = []
         sections, attributes = geometry_io.object_to_sections(
             obj, as_subd=subd, notes=notes
         )
+        metadata = None
+        if emit_metadata:
+            context = object_meta.ExtractionContext(obj, stage.key, notes=notes)
+            metadata = context.finalize()
         _set_input_warnings(stage, notes)
-        return sections, _sections_hash(sections, attributes), attributes, []
+        geom_hash = _sections_hash(sections, attributes, metadata=metadata)
+        if metadata is not None:
+            return sections, geom_hash, attributes, [], metadata
+        return sections, geom_hash, attributes, []
 
     modifier = nodes.modifier_of(obj, stage)
     index = _modifier_index(obj, modifier)
@@ -645,13 +676,21 @@ def _prefix_sections(obj, record, stage):
     memo_key = (obj.as_pointer(), stage.key)
     blocks_2 = _peer_blocks_2(stage.key)
     memo = ENGINE.prefix_memo.get(memo_key)
-    if memo is not None and memo.get("blocks_2") != blocks_2:
-        # A different peer capability changes the definition namespaces this
+    if memo is not None and (
+        memo.get("blocks_2") != blocks_2
+        or bool(memo.get("objects_1")) != bool(emit_metadata)
+    ):
+        # A different peer capability changes the namespaces or metadata this
         # read must produce; the memoized frame belongs to the other peer.
         memo = None
     if memo is not None and memo["revision"] == revision:
         ENGINE.stats()["prefix_memo_hits"] += 1
         _set_input_warnings(stage, memo.get("notes"))
+        if memo.get("metadata") is not None:
+            return (
+                memo["sections"], memo["geom_hash"], memo["attributes"],
+                memo["definitions"], memo["metadata"],
+            )
         return memo["sections"], memo["geom_hash"], memo["attributes"], memo["definitions"]
 
     subd = bool(stage.subd)
@@ -663,12 +702,14 @@ def _prefix_sections(obj, record, stage):
             _build_prefix_batch(obj, record, stage)
             batched = ENGINE.prefix_batch.get((pointer, stage.key))
     if batched is not None:
-        sections, attributes, definitions, notes = _prefix_result(batched)
+        sections, attributes, definitions, notes, metadata = _prefix_result(batched)
     else:
         notes = []
-        sections, attributes, definitions = _clone_prefix(
-            obj, index, subd, stage.key, notes=notes
+        result = _clone_prefix(
+            obj, index, subd, stage.key, notes=notes, metadata=emit_metadata
         )
+        sections, attributes, definitions = result[:3]
+        metadata = result[4] if len(result) >= 5 else None
         ENGINE.stats()["prefix_clones"] += 1
 
     # Generic f32 attribute payloads are canonicalised at the read boundary
@@ -676,24 +717,29 @@ def _prefix_sections(obj, record, stage):
     # identical bytes before hashing and sending. Compare the canonical hash and
     # descriptors exactly: no tolerance, no substitution of old memo bytes. A
     # real change that survives canonicalisation moves the hash and sends.
-    geom_hash = _sections_hash(sections, attributes, definitions)
+    geom_hash = _sections_hash(sections, attributes, definitions, metadata=metadata)
     if (
         memo is not None
         and geom_hash == memo["geom_hash"]
         and attributes == memo["attributes"]
         and definitions == memo["definitions"]
+        and memo.get("metadata") == metadata
     ):
         ENGINE.stats()["prefix_memo_hits"] += 1
     ENGINE.prefix_memo[memo_key] = {
         "revision": revision,
         "blocks_2": blocks_2,
+        "objects_1": emit_metadata,
         "sections": sections,
         "geom_hash": geom_hash,
         "attributes": attributes,
         "definitions": definitions,
+        "metadata": metadata,
         "notes": notes,
     }
     _set_input_warnings(stage, notes)
+    if metadata is not None:
+        return sections, geom_hash, attributes, definitions, metadata
     return sections, geom_hash, attributes, definitions
 
 
@@ -780,13 +826,34 @@ def _clone_prefixes(obj, stages):
                 for stage, clone, _owned_data in clones:
                     geometry = clone.evaluated_get(depsgraph).evaluated_geometry()
                     notes = []
-                    sections, attributes, definitions = (
-                        geometry_io.geometry_set_to_sections(
-                            geometry, as_subd=bool(stage.subd), notes=notes,
-                            blocks_2=_peer_blocks_2(stage.key),
+                    emit_metadata = _peer_objects_1(stage.key)
+                    context = None
+                    if emit_metadata:
+                        context = object_meta.ExtractionContext(
+                            obj, stage.key, notes=notes
                         )
-                    )
-                    results[stage.key] = (sections, attributes, definitions, notes)
+                    if context is not None:
+                        sections, attributes, definitions = (
+                            geometry_io.geometry_set_to_sections(
+                                geometry, as_subd=bool(stage.subd), notes=notes,
+                                blocks_2=_peer_blocks_2(stage.key),
+                                metadata=context,
+                            )
+                        )
+                        results[stage.key] = (
+                            sections, attributes, definitions, notes,
+                            context.finalize(),
+                        )
+                    else:
+                        sections, attributes, definitions = (
+                            geometry_io.geometry_set_to_sections(
+                                geometry, as_subd=bool(stage.subd), notes=notes,
+                                blocks_2=_peer_blocks_2(stage.key),
+                            )
+                        )
+                        results[stage.key] = (
+                            sections, attributes, definitions, notes,
+                        )
             finally:
                 primary_failed = sys.exc_info()[0] is not None
                 try:
@@ -824,7 +891,7 @@ def _clone_prefixes(obj, stages):
     return results
 
 
-def _clone_prefix(obj, index, subd, stage_key=None, notes=None):
+def _clone_prefix(obj, index, subd, stage_key=None, notes=None, metadata=False):
     """The evaluated prefix of one stage: the object just before its modifier.
 
     The copy is linked, evaluated and removed inside the ``_evaluating`` guard:
@@ -862,10 +929,26 @@ def _clone_prefix(obj, index, subd, stage_key=None, notes=None):
                     clone.modifiers.remove(later)
                 depsgraph = bpy.context.evaluated_depsgraph_get()
                 geometry = clone.evaluated_get(depsgraph).evaluated_geometry()
-                sections, attributes, definitions = geometry_io.geometry_set_to_sections(
-                    geometry, as_subd=subd, notes=notes,
-                    blocks_2=_peer_blocks_2(stage_key),
-                )
+                context = None
+                if metadata:
+                    context = object_meta.ExtractionContext(
+                        obj, stage_key or "", notes=notes
+                    )
+                if context is not None:
+                    sections, attributes, definitions = (
+                        geometry_io.geometry_set_to_sections(
+                            geometry, as_subd=subd, notes=notes,
+                            blocks_2=_peer_blocks_2(stage_key),
+                            metadata=context,
+                        )
+                    )
+                else:
+                    sections, attributes, definitions = (
+                        geometry_io.geometry_set_to_sections(
+                            geometry, as_subd=subd, notes=notes,
+                            blocks_2=_peer_blocks_2(stage_key),
+                        )
+                    )
             finally:
                 # The primary failure, if any, is captured before cleanup runs: a
                 # cleanup failure must not mask it, and the guard reset must happen
@@ -880,6 +963,8 @@ def _clone_prefix(obj, index, subd, stage_key=None, notes=None):
                     raise cleanup_failure
     finally:
         ENGINE.evaluating = False
+    if context is not None:
+        return sections, attributes, definitions, notes or [], context.finalize()
     return sections, attributes, definitions
 
 
@@ -943,17 +1028,22 @@ def _drop_owned_data(id_block):
         pass
 
 
-def _sections_hash(sections, attributes=None, definitions=None):
+def _sections_hash(sections, attributes=None, definitions=None, metadata=None):
     """The request's geometry hash. Attribute *descriptors* are hashed as one
-    extra entry, and the instance *definitions* table as another: the section
-    names are index-based, so without them a renamed attribute or definition
-    would produce the same hash and the same request id, and the stage would
-    silently keep the old name."""
+    extra entry, the instance *definitions* table as another and the objects/1
+    metadata tables/descriptors as canonical entries (protocol §6.1): section
+    names are index-based, so without them a rename or style edit would produce
+    the same hash and the same request id."""
     raw = {name: codec.section_bytes(name, dtype, values) for name, dtype, values in sections}
     if attributes:
         raw["attr.descriptors"] = codec.canonical_json(attributes).encode("utf-8")
     if definitions:
         raw["definitions"] = codec.canonical_json(definitions).encode("utf-8")
+    if metadata:
+        for name, encoded in core_objects.metadata_hash_entries(
+            object_meta.metadata_header(metadata)
+        ):
+            raw[name] = encoded
     return hashing.geometry_hash(raw)
 
 
