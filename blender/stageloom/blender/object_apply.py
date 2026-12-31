@@ -55,13 +55,6 @@ def _note(notes, message):
         prefs.log("[stageloom] " + message, flush=True)
 
 
-def _definition_parts(record):
-    geometry = record.get("geometry")
-    if isinstance(geometry, dict):
-        return geometry.get("definition"), geometry.get("part", 0)
-    return None, None
-
-
 def _helper_for_geometry(stack_obj, stage_key, record, parts_by_index):
     """The internal helper object(s) whose data an object record references."""
     if record.get("kind") == "instance":
@@ -333,11 +326,9 @@ def _resolve_materials(stack_obj, stage, materials, notes):
         source = _source_material(ids) if ids else None
         owned = existing_owned.get(source_key)
         if source is not None and object_meta.material_matches(source, record):
+            # The record matches the source: reuse it; any old stage copy is
+            # obsolete and cleaned up after slot assignment.
             chosen = source
-            if owned is not None:
-                # The record returned to the source material: the old copy is
-                # obsolete and cleaned up after slot assignment.
-                pass
         else:
             chosen = owned
             if chosen is None:
@@ -497,7 +488,6 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
     )
     keys = _local_keys(objects)
     prototypes = []
-    internal_targets = []
     for index, obj_record in enumerate(objects):
         kind = obj_record.get("kind", "geometry")
         if kind == "instance":
@@ -529,7 +519,6 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
                 helper = _choose_helper(internal, sections)
             desired_data = getattr(helper, "data", None) if helper is not None else None
             desired_type = helper.type if helper is not None else "EMPTY"
-            internal_targets.append((index, internal, helper))
         prototype = prototype_matches[index]
         desired_name = _desired_prototype_name(obj_record, stage.key, index)
         if prototype is not None and prototype.type != desired_type:
