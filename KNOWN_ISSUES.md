@@ -117,7 +117,7 @@ missing gated or ungated metrics, unknown/duplicate metric keys (duplicate JSON
 keys are rejected on load), non-finite or non-positive stored values, and
 stored p50/p95/per-run statistics or optional min/max/mean/median fields that do
 not match the samples under the shared type-7 percentile definition. The
-2026-11-17 stored reference baseline still validates; the older 2026-11-16
+the 2026-12-31 stored reference baseline validates; the older 2026-11-16
 historical file is rejected as a legacy median-run baseline. Focused coverage is
 in `blender/tests/core/test_bench_baseline.py`, and
 `scripts/test-bench-baseline` now builds its synthetic baseline from three runs
@@ -341,3 +341,28 @@ Decoded sections are compact stdlib `array.array` buffers instead of Python
 tuples, with the wire format unchanged. `test_transport_limits.py` and the core
 codec boundary/fuzz tests cover the caps, overflow isolation, send refusal and
 compact decode.
+
+## objects/1 first-cut edges (2026-12-31)
+
+- **Material image textures are not transferred.** The material wire subset is
+  viewport colour plus base/metallic/roughness/alpha/emission; image nodes warn
+  on Blender extraction and use the fallback colour. Blender-only fields stay
+  in `passthrough`.
+- **Rhino projection uses the primary material slot.** Extra material slots
+  survive in records and Stage In/Out round trips, and the projection warns;
+  splitting one Rhino object per material is a future utility.
+- **Block instance projection members** are carried as object records with
+  placement rows; explicit Rhino projection of block definitions is limited to
+  the declared object hierarchy path and warns when a payload has no direct
+  geometry.
+- **Blender names are the persisted identity.** Reopening a file after renaming
+  an object looks like a new identity; within one live session the prototype
+  and helper names follow renames. Unnamed GH-created duplicate siblings use
+  the documented ordinal reconciliation fallback.
+- **Stage-created material datablocks are copy-on-write.** Editing a shared
+  source material in place across stages is intentionally not supported;
+  changes create `<material>-<stage key>` copies.
+- **Rhino material graphs** outside the declared PBR subset are not transferred
+  and warn/fall back to viewport/diffuse colour. Material-less objects stay
+  material-less on readback and never synthesize a material from a layer
+  colour.

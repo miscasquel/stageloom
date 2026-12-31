@@ -325,9 +325,11 @@ def _response_plan(sections, attributes, definitions, stage_key, log=True,
                 flush=True,
             )
 
-    metadata = _validate_metadata(
-        metadata_header_value, table, definitions, sections, descriptor_note
-    )
+    metadata = None
+    if metadata_header_value is not None:
+        metadata = _validate_metadata(
+            metadata_header_value, table, definitions, sections, descriptor_note
+        )
     valid_attributes = validation.validate_frame_descriptors(
         attributes, table, sections, note=descriptor_note
     )
@@ -776,11 +778,14 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
     # datablock backups (or, for a same-topology mesh fast path, per-channel
     # captures) and restores the old stage state if a writer raises after an
     # earlier group was already mutated.
+    metadata_plan = plan.get("metadata")
     snapshot = ApplySnapshot(obj, stage)
-    snapshot.capture(
-        _snapshot_data_targets(obj, stage, plan, topology),
-        metadata=plan.get("metadata") is not None,
-    )
+    if metadata_plan is not None:
+        snapshot.capture(
+            _snapshot_data_targets(obj, stage, plan, topology), metadata=True
+        )
+    else:
+        snapshot.capture(_snapshot_data_targets(obj, stage, plan, topology))
     try:
         # A prefix batch built earlier in this pass evaluated the helpers before
         # this write. Only the entries *downstream* of this stage in the modifier
@@ -841,10 +846,10 @@ def _apply(obj, stage, sections, attributes=None, definitions=_LEGACY_DEFINITION
             obj, stage, keep, top_rows, nested_rows,
             prepared_top, prepared_nested,
         )
-        if plan.get("metadata") is not None:
+        if metadata_plan is not None:
             notes = []
             object_apply.apply_metadata(
-                obj, stage, plan["metadata"], sections, notes=notes,
+                obj, stage, metadata_plan, sections, notes=notes,
             )
             for note in notes:
                 prefs.log("[stageloom] %s: %s" % (stage.key, note), flush=True)

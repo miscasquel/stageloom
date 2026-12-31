@@ -159,8 +159,12 @@ namespace Stageloom.Core
                 string name = Json.GetString(record, "name");
                 if (name == null) throw new FrameException("bad_frame", where + ".name must be a string");
                 CheckColor(Json.Get(record, "viewport_color"), where + ".viewport_color");
-                CheckColor(Json.Get(record, "base_color"), where + ".base_color");
-                CheckColor(Json.Get(record, "emission_color"), where + ".emission_color");
+                object baseValue;
+                if (record.TryGetValue("base_color", out baseValue) && baseValue != null)
+                    CheckColor(baseValue, where + ".base_color");
+                object emissionValue;
+                if (record.TryGetValue("emission_color", out emissionValue) && emissionValue != null)
+                    CheckColor(emissionValue, where + ".emission_color");
                 materials.Add(record);
             }
 

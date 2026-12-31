@@ -2653,6 +2653,480 @@
           ]
         }
       ]
+    },
+    {
+      "definitions": [
+        {
+          "name": "Chair"
+        }
+      ],
+      "expect": {
+        "reject": false
+      },
+      "header": {
+        "collections": [
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Furniture"
+            },
+            "name": "Furniture",
+            "objects": [],
+            "parents": []
+          },
+          {
+            "children": [],
+            "ids": {
+              "blender": "COLLECTION:Chairs"
+            },
+            "name": "Chairs",
+            "objects": [
+              0
+            ],
+            "parents": [
+              0
+            ]
+          }
+        ],
+        "material_indices": [
+          {
+            "count": 1,
+            "definition": 0,
+            "domain": "FACE",
+            "group": "mesh",
+            "section": "idef.0.mat.0.indices"
+          }
+        ],
+        "materials": [
+          {
+            "ids": {
+              "blender": "MATERIAL:Wood"
+            },
+            "name": "Wood",
+            "viewport_color": [
+              0.6,
+              0.4,
+              0.2,
+              1.0
+            ]
+          }
+        ],
+        "objects": [
+          {
+            "collections": [
+              1
+            ],
+            "geometry": {
+              "definition": 0
+            },
+            "ids": {
+              "blender": "OBJECT:Chair"
+            },
+            "kind": "geometry",
+            "name": "Chair",
+            "slots": [
+              0,
+              null
+            ]
+          }
+        ]
+      },
+      "kind": "metadata",
+      "name": "metadata: valid objects, collections, materials and descriptors"
+    },
+    {
+      "definitions": [
+        {
+          "name": "Chair"
+        }
+      ],
+      "expect": {
+        "reject": true
+      },
+      "header": {
+        "collections": [
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Furniture"
+            },
+            "name": "Furniture",
+            "objects": [],
+            "parents": []
+          },
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Chairs"
+            },
+            "name": "Chairs",
+            "objects": [
+              0
+            ],
+            "parents": [
+              0
+            ]
+          }
+        ],
+        "material_indices": [
+          {
+            "count": 1,
+            "definition": 0,
+            "domain": "FACE",
+            "group": "mesh",
+            "section": "idef.0.mat.0.indices"
+          }
+        ],
+        "materials": [
+          {
+            "ids": {
+              "blender": "MATERIAL:Wood"
+            },
+            "name": "Wood",
+            "viewport_color": [
+              0.6,
+              0.4,
+              0.2,
+              1.0
+            ]
+          }
+        ],
+        "objects": [
+          {
+            "collections": [
+              1
+            ],
+            "geometry": {
+              "definition": 0
+            },
+            "ids": {
+              "blender": "OBJECT:Chair"
+            },
+            "kind": "geometry",
+            "name": "Chair",
+            "slots": [
+              0,
+              null
+            ]
+          }
+        ]
+      },
+      "kind": "metadata",
+      "name": "metadata: collection cycle is rejected"
+    },
+    {
+      "definitions": [
+        {
+          "name": "Chair"
+        }
+      ],
+      "expect": {
+        "reject": true
+      },
+      "header": {
+        "collections": [
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Furniture"
+            },
+            "name": "Furniture",
+            "objects": [],
+            "parents": []
+          },
+          {
+            "children": [],
+            "ids": {
+              "blender": "COLLECTION:Chairs"
+            },
+            "name": "Chairs",
+            "objects": [
+              0
+            ],
+            "parents": [
+              0
+            ]
+          }
+        ],
+        "material_indices": [
+          {
+            "count": 1,
+            "definition": 0,
+            "domain": "FACE",
+            "group": "mesh",
+            "section": "idef.0.mat.0.indices"
+          }
+        ],
+        "materials": [
+          {
+            "ids": {
+              "blender": "MATERIAL:Wood"
+            },
+            "name": "Wood",
+            "viewport_color": [
+              0.6,
+              0.4,
+              0.2,
+              1.0
+            ]
+          }
+        ],
+        "objects": [
+          {
+            "collections": [
+              4
+            ],
+            "geometry": {
+              "definition": 0
+            },
+            "ids": {
+              "blender": "OBJECT:Chair"
+            },
+            "kind": "geometry",
+            "name": "Chair",
+            "slots": [
+              0,
+              null
+            ]
+          }
+        ]
+      },
+      "kind": "metadata",
+      "name": "metadata: object collection index out of range is rejected"
+    },
+    {
+      "definitions": [
+        {
+          "name": "Chair"
+        }
+      ],
+      "expect": {
+        "reject": true
+      },
+      "header": {
+        "collections": [
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Furniture"
+            },
+            "name": "Furniture",
+            "objects": [],
+            "parents": []
+          },
+          {
+            "children": [],
+            "ids": {
+              "blender": "COLLECTION:Chairs"
+            },
+            "name": "Chairs",
+            "objects": [
+              0
+            ],
+            "parents": [
+              0
+            ]
+          }
+        ],
+        "material_indices": [
+          {
+            "count": 1,
+            "definition": 0,
+            "domain": "FACE",
+            "group": "mesh",
+            "section": "idef.0.mat.0.indices"
+          }
+        ],
+        "materials": [
+          {
+            "ids": {
+              "blender": "MATERIAL:Wood"
+            },
+            "name": "Wood",
+            "viewport_color": [
+              0.6,
+              0.4,
+              0.2,
+              1.0
+            ]
+          }
+        ],
+        "objects": [
+          {
+            "collections": [
+              1
+            ],
+            "geometry": {
+              "definition": 0
+            },
+            "ids": {
+              "blender": "OBJECT:Chair"
+            },
+            "kind": "geometry",
+            "name": "Chair",
+            "slots": [
+              3
+            ]
+          }
+        ]
+      },
+      "kind": "metadata",
+      "name": "metadata: object material slot out of range is rejected"
+    },
+    {
+      "definitions": [
+        {
+          "name": "Chair"
+        }
+      ],
+      "expect": {
+        "reject": true
+      },
+      "header": {
+        "collections": [
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Furniture"
+            },
+            "name": "Furniture",
+            "objects": [],
+            "parents": []
+          },
+          {
+            "children": [],
+            "ids": {
+              "blender": "COLLECTION:Chairs"
+            },
+            "name": "Chairs",
+            "objects": [
+              0
+            ],
+            "parents": [
+              0
+            ]
+          }
+        ],
+        "material_indices": [
+          {
+            "count": 1,
+            "definition": 0,
+            "domain": "FACE",
+            "group": "mesh",
+            "section": "mat.0.indices"
+          }
+        ],
+        "materials": [
+          {
+            "ids": {
+              "blender": "MATERIAL:Wood"
+            },
+            "name": "Wood",
+            "viewport_color": [
+              0.6,
+              0.4,
+              0.2,
+              1.0
+            ]
+          }
+        ],
+        "objects": [
+          {
+            "collections": [
+              1
+            ],
+            "geometry": {
+              "definition": 0
+            },
+            "ids": {
+              "blender": "OBJECT:Chair"
+            },
+            "kind": "geometry",
+            "name": "Chair",
+            "slots": [
+              0,
+              null
+            ]
+          }
+        ]
+      },
+      "kind": "metadata",
+      "name": "metadata: material index descriptor namespace mismatch is rejected"
+    },
+    {
+      "definitions": [
+        {
+          "name": "Chair"
+        }
+      ],
+      "expect": {
+        "reject": true
+      },
+      "header": {
+        "collections": [
+          {
+            "children": [
+              1
+            ],
+            "ids": {
+              "blender": "COLLECTION:Furniture"
+            },
+            "name": "Furniture",
+            "objects": [],
+            "parents": []
+          },
+          {
+            "children": [],
+            "ids": {
+              "blender": "COLLECTION:Chairs"
+            },
+            "name": "Chairs",
+            "objects": [
+              0
+            ],
+            "parents": [
+              0
+            ]
+          }
+        ],
+        "material_indices": [
+          {
+            "count": 1,
+            "definition": 0,
+            "domain": "FACE",
+            "group": "mesh",
+            "section": "idef.0.mat.0.indices"
+          }
+        ],
+        "materials": [
+          {
+            "ids": {
+              "blender": "MATERIAL:Wood"
+            },
+            "name": "Wood",
+            "viewport_color": [
+              0.6,
+              0.4,
+              0.2,
+              1.0
+            ]
+          }
+        ]
+      },
+      "kind": "metadata",
+      "name": "metadata: missing objects table makes object indices invalid"
     }
   ],
   "version": 1

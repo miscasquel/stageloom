@@ -1,7 +1,7 @@
 # Performance ledger
 
-**Status: current through 0.9.1 (2026-12-29), the correctness patch on the 0.9.0
-release candidate, and the T12 batch-write follow-up.**
+**Status: current through objects/1 implementation (2026-12-31), including the
+refreshed 2026-12-31 reference baseline.**
 Historical task-by-task records remain in git history and the release notes in
 [`../CHANGELOG.md`](../CHANGELOG.md).
 
@@ -10,7 +10,7 @@ Historical task-by-task records remain in git history and the release notes in
 | Field | Value |
 |---|---|
 | Reference processor | AMD Ryzen 7 7700X 8-Core Processor |
-| Reference platform | Linux-7.3.4-1-cachyos-x86_64-with-glibc2.44 |
+| Reference platform | Linux-7.4.0-6-cachyos-x86_64-with-glibc2.44 |
 | Reference Blender | 5.3.0 |
 | Reference Python | 3.13.13 |
 | Gate | `scripts/bench-baseline` (3 sequential runs, fastest p50/p95 per metric) |
@@ -18,8 +18,8 @@ Historical task-by-task records remain in git history and the release notes in
 | Raw evidence | `benchmarks/results/2026-12-31-linux-run1.json`, `…-run2.json`, `…-run3.json` |
 | Superseded baseline | `benchmarks/results/2026-11-17-linux.json` (pre-T8/T12) |
 | C# microbench | `benchmarks/results/2026-11-17-linux-csharp-t8.json` |
-| Scale evidence | `benchmarks/results/2026-11-19-scale.json`, `benchmarks/results/2026-11-22-scale.json`, `benchmarks/results/2026-12-19-scale.json`, `benchmarks/results/2026-12-29-scale.json` |
-| Soak evidence | `benchmarks/results/2026-11-19-soak.json` (1 h), `benchmarks/results/2026-12-19-soak-quick.json` (smoke), `benchmarks/results/2026-12-29-soak-quick.json` (smoke) |
+| Scale evidence | `benchmarks/results/2026-11-19-scale.json`, `benchmarks/results/2026-11-22-scale.json`, `benchmarks/results/2026-12-19-scale.json`, `benchmarks/results/2026-12-29-scale.json`, `benchmarks/results/2026-12-31-scale.json` |
+| Soak evidence | `benchmarks/results/2026-11-19-soak.json` (1 h), `benchmarks/results/2026-12-19-soak-quick.json` (smoke), `benchmarks/results/2026-12-29-soak-quick.json` (smoke), `benchmarks/results/2026-12-31-soak-quick.json` (smoke) |
 
 The 2026-12-31 baseline was taken from three clean solo runs; the stored value
 is the fastest per-run p50/p95 for each metric. It refreshes the reference
@@ -42,6 +42,25 @@ another processor, OS, architecture, Blender or Python prints
 “NOT COMPARABLE” and is not a green claim.
 
 ## Current verification
+
+**objects/1 implementation (2026-12-31).** Added `objects/1` metadata tables,
+extraction/apply/reconciliation, Grasshopper object/material components and
+explicit Rhino projection/readback on the refreshed 2026-12-31 baseline.
+Legacy benchmark paths stay unchanged (the benchmark peer does not advertise
+`objects/1`, so metadata extraction/apply is not exercised by the gate).
+`scripts/scale` passed **38/38** structural checks in **4.486 s** with **498.9
+MiB** peak RSS (`benchmarks/results/2026-12-31-scale.json`); `scripts/soak
+--quick` passed **39 cycles** in 20 s with **362.5 MiB** peak RSS
+(`benchmarks/results/2026-12-31-soak-quick.json`). Core tests are **180** (up
+from 171), Blender headless **593** (up from 582), the golden fixtures are
+**16** (up from 14), and the C# suites include the metadata/colour vectors and
+new component checks. `scripts/bench-baseline` passed **26/26** checks with the stored
+2026-12-31 best-of-three baseline enforced and not rebuilt. Most gated metrics
+improved (`pipeline.100k.extract_ms` -2.35% p50, `apply_fresh_ms` -1.07% p50,
+`playback.frame_ms` -1.17% p50, `multistage.settle_ms` -0.79% p50); the worst
+positive delta was +4.02% p95 on `instances.13x.apply_repeat_ms`, inside the
+0–5% allowance and offset by the broad improvements plus the metadata/style
+capability and legacy path isolation. No metric exceeded +5%.
 
 **0.9.1 full gate (2026-12-29).** The correctness-patch tree passed **26/26**
 with the 2026-11-17 best-of-three baseline enforced and not rebuilt, in

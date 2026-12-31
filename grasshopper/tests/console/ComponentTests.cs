@@ -200,11 +200,6 @@ namespace Stageloom.Tests.Console
                 && archive.ExtractObject(duplicate, "Object")
                 && duplicate.Name == "Chair" && duplicate.PrimaryPath.Count == 2, "");
 
-            var getDa = new FakeDa(new MaterialGetComponent());
-            getDa.Inputs["Material"] = matGoo;
-            var getComponent = new MaterialGetComponent();
-            // FakeDa resolves inputs by parameter name; invoke through a
-            // forwarding harness instead of reflection.
             var setDa = new FakeDa(new MaterialSetComponent());
             setDa.Inputs["Material"] = matGoo;
             setDa.Inputs["Roughness"] = 0.75;

@@ -13,6 +13,28 @@ Notable changes to this project, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **Objects, collections, materials and hierarchy (`objects/1`).** Stage In
+  appends `Objects` and `Materials` trees; Stage Out accepts optional `Objects`
+  and `Materials` inputs; Blender materializes stage-suffixed prototypes in a
+  stage-owned collection tree with material reuse/copy-on-write, style-only
+  updates and rollback; Grasshopper adds Object Info/Style, Material Get/Set,
+  Object Unpack/Assemble and explicit Rhino projection/readback components.
+- Protocol v1 gains the additive `objects/1` capability, object/collection/
+  material header tables, placement-object rows, per-element material index
+  sections and shared colour-conversion vectors; legacy frames stay unchanged.
+
+### Tests
+
+- New golden fixtures (`request-objects`, `response-objects`), metadata
+  validation vectors, linear/sRGB vectors, headless extraction/apply/rollback
+  tests and C# component/metadata checks.
+- Refreshed the reference benchmark baseline to `2026-12-31-linux.json` after
+  the T8/T12 performance work.
+
 ## [0.9.1] - 2026-12-29
 
 This is a correctness patch on top of 0.9.0. It fixes three geometry edge

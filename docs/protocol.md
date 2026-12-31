@@ -539,7 +539,8 @@ ordered `slots` (material-table indices, `null` for an empty slot).
 `Material.diffuse_color`), PBR subset `base_color`, `metallic`, `roughness`,
 `alpha`, `emission_color`, `emission_strength`, and an open `passthrough`
 object. Wire colours are raw linear RGBA; Rhino's byte/sRGB boundary converts
-explicitly.
+explicitly through `core/colors.py` and `core/ColorSpace.cs`, pinned by the
+shared `protocol/color-vectors.json` vectors (alpha is linear, RGB is sRGB).
 
 Blender native IDs are `<TYPE>:<ID.full_name>` (`OBJECT:Chair`,
 `COLLECTION:Furniture`, `MATERIAL:Red`); Rhino uses native GUIDs. Blender's
@@ -547,9 +548,11 @@ Blender native IDs are `<TYPE>:<ID.full_name>` (`OBJECT:Chair`,
 
 **Optional row-object sections.** `inst.object` (u32, one per row) and
 `idef.<i>.inst.object` (u32) align with `inst.ref_def` / `idef.<i>.inst.ref_def`
-and index the `objects` table. A present section is all-or-nothing with its
-row pair: wrong dtype, wrong length or an out-of-table object index is a
-`bad_frame` where the table is consumed. Absent means legacy rows.
+and index the `objects` table; `0xFFFFFFFF` is the explicit "no object record"
+sentinel (for a bare collection placement with no object identity). A present
+section is all-or-nothing with its row pair: wrong dtype, wrong length or an
+out-of-table object index is a `bad_frame` where the table is consumed. Absent
+means legacy rows.
 
 **Per-element material assignment.** Optional `mat.<j>.indices` sections
 (scoped as `idef.<i>.<p>.mat.<j>.indices` or
@@ -786,7 +789,7 @@ valid/malformed vectors (geometry dtype/shape/count errors, row pair mismatches
 and malformed attribute descriptors). `blender/tests/core/test_validation.py`
 and `grasshopper/tests/console/InstanceTests.cs` both check every case.
 
-The fourteen fixtures (named and noted in `protocol/sections.json` and checked
+The sixteen fixtures (named and noted in `protocol/sections.json` and checked
 against the directories by `scripts/check-protocol-tables`) cover `ping`,
 `hello`, `schema`, a `ref` request, a mesh request, a SubD request, a request
 with a definition table, nested instance rows and a per-definition attribute, a

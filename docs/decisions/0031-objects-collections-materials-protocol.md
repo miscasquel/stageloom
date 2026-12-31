@@ -47,8 +47,9 @@ is never written on the wire.
 
 - `inst.object` (u32, one per row) and `idef.<i>.inst.object` (u32) are
   optional parallel sections for the existing instance rows. They index the
-  `objects` table and are all-or-nothing with their row pair. Absent means
-  legacy rows with no object record.
+  `objects` table (`0xFFFFFFFF` means no object record, e.g. a bare collection
+  placement) and are all-or-nothing with their row pair. Absent means legacy
+  rows with no object record.
 - Per-element material assignment uses `mat.<j>.indices` (or the scoped
   `idef.<i>.<p>.mat.<j>.indices` / `idef.<i>.mat.<j>.indices`) u32 sections
   and an optional `material_indices` header list of descriptors:
@@ -75,6 +76,10 @@ same way after `attr.descriptors` and `definitions`, in the order `objects`,
 geometry plus nested rows only.
 
 ### Blender and Rhino projection
+
+Colour conversion between raw linear wire values and Rhino's byte/sRGB
+boundary is explicit (`core/colors.py`, `core/ColorSpace.cs`) and pinned by
+`protocol/color-vectors.json`.
 
 Blender stage-created datablocks are named `<display name>-<stage key>` with
 Blender's normal `.001` collision fallback. Upstream helpers normalize their

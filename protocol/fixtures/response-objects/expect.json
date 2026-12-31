@@ -1,6 +1,6 @@
 {
-  "frame_bytes": 1800,
-  "frame_sha256": "sha256:44e6ea5a4179404ea1088cd2b396e30fbe04e92174c6f573d7d72b2c5526d62c",
+  "frame_bytes": 1778,
+  "frame_sha256": "sha256:57c7cc334b887d4640adcb098db1f6dfea890c2b85054cbcd6cdbb3d894fc496",
   "header": {
     "collections": [
       {
@@ -49,8 +49,7 @@
         "definition": 0,
         "domain": "FACE",
         "group": "mesh",
-        "part": 0,
-        "section": "idef.0.0.mat.0.indices"
+        "section": "idef.0.mat.0.indices"
       }
     ],
     "materials": [
@@ -90,8 +89,7 @@
           1
         ],
         "geometry": {
-          "definition": 0,
-          "part": 0
+          "definition": 0
         },
         "ids": {
           "blender": "OBJECT:Chair"
@@ -137,7 +135,7 @@
       {
         "bytes": 4,
         "dtype": "u32",
-        "name": "idef.0.0.mat.0.indices",
+        "name": "idef.0.mat.0.indices",
         "shape": [
           1
         ]
@@ -174,14 +172,6 @@
     "warnings": []
   },
   "sections": {
-    "idef.0.0.mat.0.indices": {
-      "bytes": 4,
-      "dtype": "u32",
-      "sha256": "sha256:df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
-      "shape": [
-        1
-      ]
-    },
     "idef.0.0.mesh.face_counts": {
       "bytes": 4,
       "dtype": "u32",
@@ -204,6 +194,14 @@
       "sha256": "sha256:38312f51e206e6fbdf6e650b42ce605c35dff6644cc8fefab3c204d69cd762b9",
       "shape": [
         12
+      ]
+    },
+    "idef.0.mat.0.indices": {
+      "bytes": 4,
+      "dtype": "u32",
+      "sha256": "sha256:df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+      "shape": [
+        1
       ]
     },
     "inst.object": {
@@ -231,5 +229,5 @@
       ]
     }
   },
-  "sections_hash": "sha256:7443446c584b937b3eb5a33ac0ea4dd11c8746e59df3c10e41d9e940f448adbe"
+  "sections_hash": "sha256:312d69793f89a79ba9255aa9e4be2ecf73ad6afa03bfd2953190492880c4efc8"
 }

@@ -445,7 +445,7 @@ def fixture_request_objects():
              "materialized_as": "Chair-stage.000",
              "collections": [1], "primary_path": ["Furniture", "Chairs"],
              "kind": "geometry",
-             "geometry": {"definition": 0, "part": 0},
+             "geometry": {"definition": 0},
              "slots": [0, 1]},
         ],
         "materials": [
@@ -466,7 +466,7 @@ def fixture_request_objects():
         ],
         "material_indices": [
             {"group": "mesh", "domain": "FACE", "count": 1,
-             "definition": 0, "part": 0, "section": "idef.0.0.mat.0.indices"},
+             "definition": 0, "section": "idef.0.mat.0.indices"},
         ],
         "attributes": [
             {"group": "mesh", "name": "panel_id", "domain": "FACE", "type": "INT",
@@ -479,7 +479,7 @@ def fixture_request_objects():
         ("idef.0.0.mesh.face_counts", "u32", [4]),
         ("idef.0.0.mesh.face_indices", "u32", [0, 1, 2, 3]),
         ("idef.0.0.attr.0.values", "i32", [7]),
-        ("idef.0.0.mat.0.indices", "u32", [1]),
+        ("idef.0.mat.0.indices", "u32", [1]),
         ("inst.ref_def", "u32", [0]),
         ("inst.transforms", "f32", [
             1.0, 0.0, 0.0, 0.0,
@@ -516,7 +516,7 @@ def fixture_response_objects():
             {"ids": {"blender": "OBJECT:Chair"}, "name": "Chair",
              "collections": [1], "primary_path": ["Furniture", "Chairs"],
              "kind": "geometry",
-             "geometry": {"definition": 0, "part": 0},
+             "geometry": {"definition": 0},
              "slots": [0]},
         ],
         "materials": [
@@ -530,14 +530,14 @@ def fixture_response_objects():
         ],
         "material_indices": [
             {"group": "mesh", "domain": "FACE", "count": 1,
-             "definition": 0, "part": 0, "section": "idef.0.0.mat.0.indices"},
+             "definition": 0, "section": "idef.0.mat.0.indices"},
         ],
     }
     sections = [
         ("idef.0.0.mesh.verts", "f32", [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0]),
         ("idef.0.0.mesh.face_counts", "u32", [4]),
         ("idef.0.0.mesh.face_indices", "u32", [0, 1, 2, 3]),
-        ("idef.0.0.mat.0.indices", "u32", [0]),
+        ("idef.0.mat.0.indices", "u32", [0]),
         ("inst.ref_def", "u32", [0]),
         ("inst.transforms", "f32", [
             1.0, 0.0, 0.0, 0.0,

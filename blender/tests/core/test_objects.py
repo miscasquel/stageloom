@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from blender.stageloom.core import codec, hashing, objects  # noqa: E402
+from blender.stageloom.core import hashing, objects  # noqa: E402
 
 
 def sample_header():

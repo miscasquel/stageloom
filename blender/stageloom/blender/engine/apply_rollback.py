@@ -147,7 +147,7 @@ def _capture_generic_attributes(owner):
     return records
 
 
-def _capture_mesh_channels(mesh):
+def _capture_mesh_channels(mesh, include_material_index=False):
     """Channel snapshot of a fast-path mesh write (topology is unchanged).
 
     The position attribute's bulk ``foreach_get``/``foreach_set`` path is two
@@ -183,7 +183,9 @@ def _capture_mesh_channels(mesh):
         mesh.attributes, geometry_attributes.CREASE_ATTRIBUTE
     )
     material_index = None
-    material_index_present = mesh.attributes.get("material_index") is not None
+    material_index_present = (
+        include_material_index and mesh.attributes.get("material_index") is not None
+    )
     if material_index_present:
         try:
             if len(mesh.polygons):
@@ -193,15 +195,17 @@ def _capture_mesh_channels(mesh):
                 material_index = np.empty(0, dtype=np.int32)
         except (AttributeError, RuntimeError, TypeError, ValueError):
             material_index = None
-    return {
+    snapshot = {
         "positions": positions,
         "color": color,
         "color_active": active_name,
         "crease": crease,
         "generic": _capture_generic_attributes(mesh),
-        "material_index": material_index,
-        "material_index_present": material_index_present,
     }
+    if include_material_index:
+        snapshot["material_index"] = material_index
+        snapshot["material_index_present"] = material_index_present
+    return snapshot
 
 
 def _restore_named_attribute(collection, name, record):
@@ -297,24 +301,25 @@ def _restore_mesh_channels(mesh, snapshot):
         _restore_named_attribute(
             mesh.attributes, record["name"], record
         )
-    material_index = snapshot.get("material_index")
-    if snapshot.get("material_index_present"):
-        if material_index is not None:
-            try:
-                if len(mesh.polygons) == len(material_index):
-                    mesh.polygons.foreach_set(
-                        "material_index",
-                        np.asarray(material_index, dtype=np.int32),
-                    )
-            except (AttributeError, RuntimeError, TypeError, ValueError):
-                pass
-    else:
-        current = mesh.attributes.get("material_index")
-        if current is not None:
-            try:
-                mesh.attributes.remove(current)
-            except (AttributeError, RuntimeError):
-                pass
+    if "material_index_present" in snapshot:
+        material_index = snapshot.get("material_index")
+        if snapshot.get("material_index_present"):
+            if material_index is not None:
+                try:
+                    if len(mesh.polygons) == len(material_index):
+                        mesh.polygons.foreach_set(
+                            "material_index",
+                            np.asarray(material_index, dtype=np.int32),
+                        )
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    pass
+        else:
+            current = mesh.attributes.get("material_index")
+            if current is not None:
+                try:
+                    mesh.attributes.remove(current)
+                except (AttributeError, RuntimeError):
+                    pass
     try:
         mesh.update()
     except (ReferenceError, RuntimeError):
@@ -342,12 +347,6 @@ class ApplySnapshot:
         self._captured = False
         self._used_backups = set()
         self._metadata_enabled = False
-        self._meta_prototypes = {}
-        self._meta_collections = {}
-        self._meta_materials = {}
-        self._meta_data_materials = {}
-        self._meta_helper_data_objects = []
-        self._meta_helper_slots = {}
 
     # ---------------------------------------------------------------- capture
 
@@ -359,6 +358,9 @@ class ApplySnapshot:
         entries still keep their object shell, links and flags, but skip any
         data copy so an unchanged empty helper costs nothing on the hot path.
         """
+        if metadata:
+            self._metadata_enabled = True
+            self._capture_material_index = True
         try:
             self._helper_coll_existed = (
                 bpy.data.collections.get(helpers.COLLECTION_NAME) is not None
@@ -424,7 +426,6 @@ class ApplySnapshot:
                     for modifier in self.stack_obj.modifiers
                     if getattr(modifier, "node_group", None) == group
                 ]
-            self._metadata_enabled = bool(metadata)
             if metadata:
                 self._capture_metadata()
             self._captured = True
@@ -434,6 +435,12 @@ class ApplySnapshot:
 
     def _capture_metadata(self):
         """Snapshot the objects/1 helper tree, owned materials and data slots."""
+        self._meta_prototypes = {}
+        self._meta_collections = {}
+        self._meta_materials = {}
+        self._meta_data_materials = {}
+        self._meta_helper_data_objects = []
+        self._meta_helper_slots = {}
         for obj in object_meta.owned_prototypes(self.stack_obj, self.stage.key):
             data = getattr(obj, "data", None)
             slots = []
@@ -565,7 +572,12 @@ class ApplySnapshot:
         if data is not None and _data_kind(data) is not None:
             if mode == "mesh_channels":
                 if isinstance(data, bpy.types.Mesh):
-                    data_channels = _capture_mesh_channels(data)
+                    if self._metadata_enabled:
+                        data_channels = _capture_mesh_channels(
+                            data, include_material_index=True
+                        )
+                    else:
+                        data_channels = _capture_mesh_channels(data)
             elif mode == "full":
                 data_key = self._backup_data(data)
         record = {
@@ -610,13 +622,14 @@ class ApplySnapshot:
         if self._group is not None:
             nodes.discard_group_snapshot(self._group["backup"])
             self._group = None
-        self._meta_prototypes = {}
-        self._meta_collections = {}
-        self._meta_materials = {}
-        self._meta_data_materials = {}
-        self._meta_helper_data_objects = []
-        self._meta_helper_slots = {}
-        self._metadata_enabled = False
+        if self._metadata_enabled:
+            self._meta_prototypes = None
+            self._meta_collections = None
+            self._meta_materials = None
+            self._meta_data_materials = None
+            self._meta_helper_data_objects = None
+            self._meta_helper_slots = None
+            self._metadata_enabled = False
         self._captured = False
 
     # --------------------------------------------------------------- rollback
@@ -642,13 +655,14 @@ class ApplySnapshot:
         self._restore_group()
         self._cleanup_created_containers()
         self._cleanup_dangling()
-        self._metadata_enabled = False
-        self._meta_prototypes = {}
-        self._meta_collections = {}
-        self._meta_materials = {}
-        self._meta_data_materials = {}
-        self._meta_helper_data_objects = []
-        self._meta_helper_slots = {}
+        if self._metadata_enabled:
+            self._metadata_enabled = False
+            self._meta_prototypes = None
+            self._meta_collections = None
+            self._meta_materials = None
+            self._meta_data_materials = None
+            self._meta_helper_data_objects = None
+            self._meta_helper_slots = None
         self._captured = False
         for record in list(self._base.values()):
             obj = bpy.data.objects.get(record["name"])
@@ -1259,11 +1273,11 @@ class ApplySnapshot:
         if self._group is not None:
             nodes.discard_group_snapshot(self._group["backup"])
             self._group = None
-        self._meta_prototypes = {}
-        self._meta_collections = {}
-        self._meta_materials = {}
-        self._meta_data_materials = {}
-        self._meta_helper_data_objects = []
-        self._meta_helper_slots = {}
+        self._meta_prototypes = None
+        self._meta_collections = None
+        self._meta_materials = None
+        self._meta_data_materials = None
+        self._meta_helper_data_objects = None
+        self._meta_helper_slots = None
         self._metadata_enabled = False
         self._captured = False

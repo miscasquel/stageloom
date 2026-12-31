@@ -14,6 +14,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -60,6 +61,8 @@ namespace Stageloom.Tests.Console
             }
 
             CheckObjectMetadata();
+
+            CheckColorVectors(root);
 
             CheckProtocolTables();
 
@@ -288,6 +291,66 @@ namespace Stageloom.Tests.Console
                 || Compatibility.FloorVersion("1.3.0") != "1.1.0")
                 problems.Add("Compatibility.FloorVersion is wrong");
             Report("compatibility", problems);
+        }
+
+        private static void CheckColorVectors(string root)
+        {
+            var problems = new List<string>();
+            string path = Path.Combine(root, "..", "color-vectors.json");
+            try
+            {
+                var cases = Json.Parse(File.ReadAllText(path, Encoding.UTF8)) as List<object>;
+                if (cases == null) { problems.Add("color-vectors.json is not a list"); }
+                else
+                {
+                    foreach (object raw in cases)
+                    {
+                        var entry = raw as Dictionary<string, object>;
+                        if (entry == null) continue;
+                        var linear = entry["linear"] as List<object>;
+                        var srgb = entry["srgb"] as List<object>;
+                        var bytes = entry["bytes"] as List<object>;
+                        if (linear == null || srgb == null || bytes == null) continue;
+                        var lin = new double[linear.Count];
+                        for (int i = 0; i < linear.Count; i++)
+                            lin[i] = linear[i] is double ? (double)linear[i] : (double)(long)linear[i];
+                        for (int i = 0; i < lin.Length; i++)
+                        {
+                            double expected = srgb[i] is double ? (double)srgb[i] : (double)(long)srgb[i];
+                            double actual = i < 3 ? ColorSpace.LinearToSrgb(lin[i]) : lin[i];
+                            if (Math.Abs(actual - expected) > 1e-9)
+                                problems.Add("linear_to_srgb mismatch at " + i);
+                        }
+                        Color color = ColorSpace.FromLinear(lin);
+                        int[] actualBytes = new int[] { color.R, color.G, color.B, color.A };
+                        for (int i = 0; i < 4; i++)
+                            if ((long)actualBytes[i] != (long)bytes[i])
+                                problems.Add("byte mismatch at " + i);
+                        double[] round = ColorSpace.ToLinear(color);
+                        var expectedRound = entry["linear_roundtrip"] as List<object>;
+                        if (expectedRound != null)
+                            for (int i = 0; i < 4; i++)
+                            {
+                                double expected = expectedRound[i] is double
+                                    ? (double)expectedRound[i] : (double)(long)expectedRound[i];
+                                if (Math.Abs(round[i] - expected) > 1e-12)
+                                    problems.Add("roundtrip mismatch at " + i);
+                            }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                problems.Add("cannot check color-vectors.json: " + ex.Message);
+            }
+            if (problems.Count == 0)
+            {
+                System.Console.WriteLine("PASS color-vectors");
+                return;
+            }
+            _failures += problems.Count;
+            System.Console.WriteLine("FAIL color-vectors");
+            foreach (string p in problems) System.Console.WriteLine("     " + p);
         }
 
         /// <summary>objects/1 table validation and metadata hash folding.</summary>

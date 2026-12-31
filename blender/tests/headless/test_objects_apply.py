@@ -291,5 +291,77 @@ class ObjectsApplyTests(unittest.TestCase):
         self.assertNotEqual(ids[0], ids[1])
 
 
+    def test_collection_instance_extraction_applies_into_stage_tree(self):
+        def quad(name):
+            mesh = bpy.data.meshes.new(name + "-mesh")
+            mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+            mesh.update()
+            obj = bpy.data.objects.new(name, mesh)
+            bpy.context.scene.collection.objects.link(obj)
+            return obj
+
+        chair = quad("Chair")
+        leg = quad("Leg")
+        parent = bpy.data.collections.new("Furniture")
+        bpy.context.scene.collection.children.link(parent)
+        children = bpy.data.collections.new("Chairs")
+        parent.children.link(children)
+        children.objects.link(chair)
+        children.objects.link(leg)
+        source = bpy.data.collections.new("Instance")
+        bpy.context.scene.collection.children.link(source)
+        source.children.link(children)
+        points = bpy.data.pointclouds.new("Points")
+        points.resize(1)
+        points.points.foreach_set("co", np.asarray([0, 0, 0], dtype=np.float32))
+        points.points.update()
+        points_obj = bpy.data.objects.new("PointsObj", points)
+        bpy.context.scene.collection.objects.link(points_obj)
+        group = bpy.data.node_groups.new("HolderGroup", "GeometryNodeTree")
+        group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        output = group.nodes.new("NodeGroupOutput")
+        iono = group.nodes.new("GeometryNodeInstanceOnPoints")
+        info = group.nodes.new("GeometryNodeObjectInfo")
+        info.inputs["Object"].default_value = points_obj
+        info.transform_space = "ORIGINAL"
+        group.links.new(info.outputs["Geometry"], iono.inputs["Points"])
+        collection_info = group.nodes.new("GeometryNodeCollectionInfo")
+        collection_info.inputs["Collection"].default_value = source
+        collection_info.inputs["Separate Children"].default_value = False
+        collection_info.inputs["Reset Children"].default_value = False
+        group.links.new(collection_info.outputs["Instances"], iono.inputs["Instance"])
+        group.links.new(iono.outputs["Instances"], output.inputs["Geometry"])
+        holder = bpy.data.objects.new("Holder", None)
+        bpy.context.scene.collection.objects.link(holder)
+        holder.modifiers.new("GN", "NODES").node_group = group
+        bpy.context.view_layer.update()
+        geometry = holder.evaluated_get(
+            bpy.context.evaluated_depsgraph_get()
+        ).evaluated_geometry()
+        context = object_meta.ExtractionContext(holder, "stage.000")
+        sections, attributes, definitions = geometry_io.geometry_set_to_sections(
+            geometry, metadata=context
+        )
+        metadata = context.finalize()
+
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        carrier = bpy.context.object
+        carrier.name = "Carrier"
+        bpy.context.view_layer.objects.active = carrier
+        carrier.select_set(True)
+        stage = _add_stage(carrier, "stage.000")
+        secmap = {name: values for name, _dtype, values in sections}
+        engine_apply._apply(
+            carrier, stage, secmap, attributes, definitions,
+            metadata_header_value=object_meta.metadata_header(metadata),
+        )
+        names = {p.name for p in object_meta.owned_prototypes(carrier, stage.key)}
+        self.assertIn("Chair-stage.000", names)
+        self.assertIn("Leg-stage.000", names)
+        # The carrying object and the node-generated collection wrapper are
+        # represented too; every authored member kept its own identity/name.
+        self.assertTrue(any(name.startswith("Chair") for name in names))
+        self.assertTrue(any(name.startswith("Leg") for name in names))
+
 if __name__ == "__main__":
     unittest.main()

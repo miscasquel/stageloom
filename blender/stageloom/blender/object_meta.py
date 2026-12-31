@@ -790,8 +790,22 @@ class ExtractionContext:
             )
         # Node-generated GeometrySet: no native identity; its stage-local key
         # is derived later from the primary path and display name.
+        has_components = False
+        for member in ("mesh", "curves", "pointcloud"):
+            component = getattr(reference, member, None)
+            if component is None:
+                continue
+            count = (
+                len(component.vertices) if member == "mesh"
+                else len(component.points) if member in ("curves", "pointcloud")
+                else 0
+            )
+            if count:
+                has_components = True
+                break
+        kind = "geometry" if has_components or definition is None else "instance"
         return self._register_object(
-            None, definition=definition, part=part, kind="geometry",
+            None, definition=definition, part=part, kind=kind,
             synthetic_key=id(reference),
         )
 

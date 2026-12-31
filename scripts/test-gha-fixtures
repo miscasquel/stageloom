@@ -38,6 +38,7 @@ cp protocol/fixtures/ping/frame.bin "$TMP/fixtures/response-mixed/frame.bin"
 cp protocol/fixtures/ping/expect.json "$TMP/fixtures/response-mixed/expect.json"
 cp protocol/number-corpus.json "$TMP/number-corpus.json"
 cp protocol/compat-cases.json "$TMP/compat-cases.json"
+cp protocol/color-vectors.json "$TMP/color-vectors.json"
 
 LOG="$TMP/runner.log"
 set +e

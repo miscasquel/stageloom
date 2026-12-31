@@ -29,6 +29,7 @@ run_csc \
   "$(win_path "$REPO/grasshopper/src/core/ProtocolTables.generated.cs")" \
   "$(win_path "$REPO/grasshopper/src/core/Frame.cs")" \
   "$(win_path "$REPO/grasshopper/src/core/Objects.cs")" \
+  "$(win_path "$REPO/grasshopper/src/core/ColorSpace.cs")" \
   "$(win_path "$REPO/grasshopper/src/core/Compatibility.cs")" \
   "$(win_path "$REPO/grasshopper/src/core/ParamValues.cs")" \
   "$(win_path "$REPO/grasshopper/src/core/Endpoint.cs")" \
@@ -210,6 +211,7 @@ if [ -f "$GH_DLL" ] && [ -f "$GHIO_DLL" ] && [ -f "$RC_DLL" ]; then
     "$(win_path "$REPO/grasshopper/src/core/Json.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/ProtocolTables.generated.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Frame.cs")" \
+    "$(win_path "$REPO/grasshopper/src/core/Objects.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Conversion.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Attributes.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/Instances.cs")" \

@@ -1888,6 +1888,32 @@ namespace Stageloom.Tests.Console
                         detail.Length > 0 ? detail : "rejected=" + rejected);
                     continue;
                 }
+                if (kind == "metadata")
+                {
+                    bool rejected = false;
+                    string detail = "";
+                    try
+                    {
+                        List<Dictionary<string, object>> objects, collections, materials, indices;
+                        ObjectMetadata.Validate(header,
+                            Json.Get(vector, "definitions") as List<object>,
+                            null, out objects, out collections, out materials, out indices);
+                    }
+                    catch (FrameException ex)
+                    {
+                        rejected = ex.Code == "bad_frame";
+                        detail = ex.Code + ": " + ex.Message;
+                    }
+                    catch (Exception ex)
+                    {
+                        detail = ex.GetType().Name + ": " + ex.Message;
+                    }
+                    bool wantReject = expect != null && Json.Get(expect, "reject") is bool
+                        && (bool)Json.Get(expect, "reject");
+                    Check("validation vector [" + name + "]", rejected == wantReject,
+                        detail.Length > 0 ? detail : "rejected=" + rejected);
+                    continue;
+                }
                 if (kind == "rows")
                 {
                     long[] refs;

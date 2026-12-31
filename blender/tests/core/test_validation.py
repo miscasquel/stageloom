@@ -58,7 +58,7 @@ class SharedValidationVectorTests(unittest.TestCase):
 
     def test_vector_file_has_every_kind(self):
         kinds = {case["kind"] for case in self.document["cases"]}
-        self.assertEqual(kinds, {"geometry", "rows", "descriptor"})
+        self.assertEqual(kinds, {"geometry", "rows", "descriptor", "metadata"})
         self.assertGreaterEqual(len(self.document["cases"]), 40)
 
     def test_geometry_vectors(self):
@@ -91,6 +91,21 @@ class SharedValidationVectorTests(unittest.TestCase):
                     # A malformed pair is reported as a problem (or is an empty
                     # pair) and never surfaces as a truncated list of rows.
                     self.assertTrue(problem is not None or count == 0)
+
+    def test_metadata_vectors(self):
+        from blender.stageloom.core import objects as core_objects
+
+        for case in self.document["cases"]:
+            if case["kind"] != "metadata":
+                continue
+            with self.subTest(case=case["name"]):
+                defs = case.get("definitions")
+                defs_list = [{"parts": entry.get("parts", 1)} for entry in defs] if defs else None
+                if case["expect"]["reject"]:
+                    with self.assertRaises(core_objects.MetadataError):
+                        core_objects.validate_metadata(case["header"], definitions=defs_list)
+                else:
+                    core_objects.validate_metadata(case["header"], definitions=defs_list)
 
     def test_descriptor_vectors(self):
         for case in self.document["cases"]:

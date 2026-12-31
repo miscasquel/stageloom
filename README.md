@@ -303,7 +303,7 @@ scripts/test-reproducible # builds the extension zip twice and compares the byte
 scripts/test-reproducible-gha # builds the .gha twice plus a copied-tree build and compares
 scripts/version          # prints the version from blender_manifest.toml
 scripts/bench            # reference performance matrix and its budgets (not a test layer)
-scripts/bench-baseline   # 3 sequential runs, best p50/p95 vs the stored 2026-11-17 baseline
+scripts/bench-baseline   # 3 sequential runs, best p50/p95 vs the stored 2026-12-31 baseline
 scripts/bench-gha        # C# parameter/schema microbenchmark (wine/Mono)
 scripts/scale            # T10c: 200 stages / 100k triangles / 10k instances, structural checks
 scripts/soak             # T10d: 1-hour churn soak (--quick for a 20 s smoke)
@@ -317,8 +317,8 @@ python3 scripts/make-fixtures   # regenerate protocol/fixtures after a protocol 
 `scripts/check-all` is the local gate: docs, protocol-table drift, core,
 Blender headless (plus the offline gate), benchmarks, the installed extension
 round trip, the reproducible-zip and `.gha` checks and the C# suites, with
-per-step timing. The current tree is checked by 171 core tests, **582** Blender
-headless tests, fourteen golden fixtures and the C# suites (922 passing checks
+per-step timing. The current tree is checked by 180 core tests, **593** Blender
+headless tests, sixteen golden fixtures and the C# suites (passing checks
 across the codec fixture runner and eight console suites, plus a fixed-seed
 10,000-case frame fuzz; the native Rhino halves skip under wine). The Blender
 headless suite also runs deterministic randomized geometry, attribute, instance
@@ -363,7 +363,7 @@ reproducibility check, then the 80% engine/geometry coverage floor. Coverage is
 an additional measurement, not a replacement for the tests; the pure C# core
 floor is measured locally with `scripts/coverage csharp` (80% floor,
 RhinoCommon files named as exclusions).
-The timing benchmark is **not** run in CI: the stored 2026-11-17 best-of-three
+The timing benchmark is **not** run in CI: the stored 2026-12-31 best-of-three
 baseline is reference-machine-specific, so `scripts/bench-baseline` is a
 local/release check and CI makes no performance claim. That job names and skips
 the C# and `.gha` reproduction steps because a stock runner has neither wine with
@@ -486,3 +486,39 @@ Grasshopper and Blender are trademarks of their respective owners.
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Objects, hierarchy and materials
+
+Stageloom carries authored Blender objects, collection DAG hierarchy, material
+slots, per-element slot indices and material viewport/PBR records across the
+loop under the additive `objects/1` protocol capability:
+
+- **Stage In** appends `Objects` and `Materials` data trees keyed by the same
+  primary collection path alongside the existing geometry outputs. Object
+  records carry native identities, names, `materialized_as`, provenance,
+  collection membership and material slots; material records carry raw linear
+  viewport colour and the declared PBR subset.
+- **Stage Out** accepts optional `Objects` and `Materials` inputs. Plain
+  `Geometry` alone keeps the legacy path; wiring object records activates the
+  object hierarchy path and emits the tables, placement-object rows and
+  material indices when the peer advertised `objects/1` (with a visible
+  metadata-loss warning otherwise).
+- **Blender** materializes one stage-suffixed prototype per object
+  (`<name>-<stage key>`) inside a stage-owned collection tree mirroring the
+  collection hierarchy, reuses unchanged materials, copies changed materials
+  copy-on-write (`<material>-<stage key>`) and applies style-only updates
+  without rewriting geometry. Failed applies roll back helpers, names,
+  collections and materials.
+- **Grasshopper** adds Object Info, Object Style, Material Get/Set, Object
+  Unpack/Assemble, For Rhino, Rhino Readback and Rhino Document Query
+  components. Rhino projection is an explicit utility action: layers are a
+  projection of collection primary paths, objects with a material get an
+  explicit colour and native material, and material-less objects stay
+  `ByLayer` (layer colours never become synthetic materials on readback).
+
+First-cut edges: multiple material slots survive in records but Rhino
+projection uses the primary slot and warns; image textures are unsupported and
+warn with fallback colour; shared material editing is copy-on-write; Rhino
+material graphs are not transferred beyond the declared subset.
+
+

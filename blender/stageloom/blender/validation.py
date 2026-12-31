@@ -1598,10 +1598,13 @@ def validate_row_objects(refs, objects, object_count, ref_name="inst.ref_def",
             return None, "%d object indices for %d row(s)" % (count, ref_count)
     if count > 0 and object_count is not None:
         for value in flat_values(objects):
-            if int(value) >= object_count:
+            value = int(value)
+            if value == 0xFFFFFFFF:
+                continue  # explicit "no object record" sentinel (protocol §5.3)
+            if value >= object_count:
                 return None, (
                     "%s references object %d outside the objects table"
-                    % (object_name, int(value))
+                    % (object_name, value)
                 )
     return count, None
 
