@@ -244,8 +244,7 @@ namespace Stageloom
                 }
                 memberRecords.Sort(delegate(StageObject left, StageObject right)
                 {
-                    return Json.GetLong(Json.Get(left.Record, "geometry") as Dictionary<string, object>, "part")
-                        .CompareTo(Json.GetLong(Json.Get(right.Record, "geometry") as Dictionary<string, object>, "part"));
+                    return RecordPart(left.Record).CompareTo(RecordPart(right.Record));
                 });
             }
 
@@ -421,6 +420,17 @@ namespace Stageloom
             return layerIndex;
         }
 
+        private static long RecordPart(Dictionary<string, object> record)
+        {
+            var geometry = Json.Get(record, "geometry") as Dictionary<string, object>;
+            if (geometry == null) return 0;
+            object raw;
+            if (!geometry.TryGetValue("part", out raw) || raw == null) return 0;
+            if (raw is long) return (long)raw;
+            if (raw is int) return (int)raw;
+            return 0;
+        }
+
         private static string ModelDefinitionName(ModelInstanceDefinition definition)
         {
             if (definition == null) return "StageloomBlock";
@@ -442,6 +452,8 @@ namespace Stageloom
             Curve curve; if (member.CastTo<Curve>(out curve) && curve != null) return curve;
             Brep brep; if (member.CastTo<Brep>(out brep) && brep != null) return brep;
             PointCloud cloud; if (member.CastTo<PointCloud>(out cloud) && cloud != null) return cloud;
+            Rhino.Geometry.Point point;
+            if (member.CastTo<Rhino.Geometry.Point>(out point) && point != null) return point;
             InstanceReferenceGeometry reference;
             if (member.CastTo<InstanceReferenceGeometry>(out reference) && reference != null)
                 return reference;
