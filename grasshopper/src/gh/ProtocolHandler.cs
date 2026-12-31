@@ -13,6 +13,7 @@ namespace Stageloom
     {
         // The capabilities this client advertises in hello (protocol §4.1, §8).
         internal const string Blocks2Capability = "blocks/2";
+        internal const string Objects1Capability = ObjectMetadata.Objects1Capability;
         internal const string Handshake1Capability = Compatibility.HandshakeCapability;
 
         private static HashSet<string> _peerCaps = new HashSet<string>();

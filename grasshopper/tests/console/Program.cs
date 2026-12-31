@@ -59,6 +59,8 @@ namespace Stageloom.Tests.Console
                 CheckFixture(name, framePath, expectPath);
             }
 
+            CheckObjectMetadata();
+
             CheckProtocolTables();
 
             CheckParamValues();
@@ -288,6 +290,136 @@ namespace Stageloom.Tests.Console
             Report("compatibility", problems);
         }
 
+        /// <summary>objects/1 table validation and metadata hash folding.</summary>
+        private static void CheckObjectMetadata()
+        {
+            var problems = new List<string>();
+            var header = new Dictionary<string, object>();
+            header["objects"] = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "OBJECT:Chair" } } },
+                    { "name", "Chair" },
+                    { "collections", new List<object> { (long)1 } },
+                    { "kind", "geometry" },
+                    { "geometry", new Dictionary<string, object> {
+                        { "definition", (long)0 }, { "part", (long)0 } } },
+                    { "slots", new List<object> { (long)0, null } },
+                },
+            };
+            header["collections"] = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Root" } } },
+                    { "name", "Root" },
+                    { "parents", new List<object>() },
+                    { "children", new List<object> { (long)1 } },
+                    { "objects", new List<object>() },
+                },
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Chairs" } } },
+                    { "name", "Chairs" },
+                    { "parents", new List<object> { (long)0 } },
+                    { "children", new List<object>() },
+                    { "objects", new List<object> { (long)0 } },
+                },
+            };
+            header["materials"] = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "MATERIAL:Wood" } } },
+                    { "name", "Wood" },
+                    { "viewport_color", new List<object> { 0.6, 0.4, 0.2, 1.0 } },
+                    { "base_color", new List<object> { 0.5, 0.25, 0.1, 1.0 } },
+                    { "emission_color", new List<object> { 0.0, 0.0, 0.0, 1.0 } },
+                },
+            };
+            header["material_indices"] = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "group", "mesh" }, { "domain", "FACE" }, { "count", (long)1 },
+                    { "definition", (long)0 }, { "section", "idef.0.mat.0.indices" },
+                },
+            };
+            var definitions = new List<object>
+            {
+                new Dictionary<string, object> { { "name", "Chair" } },
+            };
+            try
+            {
+                List<Dictionary<string, object>> objects, collections, materials, indices;
+                ObjectMetadata.Validate(header, definitions, null,
+                    out objects, out collections, out materials, out indices);
+                if (objects.Count != 1 || collections.Count != 2
+                    || materials.Count != 1 || indices.Count != 1)
+                    problems.Add("valid metadata table counts are wrong");
+            }
+            catch (FrameException ex)
+            {
+                problems.Add("valid metadata rejected: " + ex.Message);
+            }
+
+            var bad = new Dictionary<string, object>(header);
+            bad["collections"] = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object>() }, { "name", "Root" },
+                    { "parents", new List<object>() },
+                    { "children", new List<object> { (long)0 } },
+                    { "objects", new List<object>() },
+                },
+            };
+            try
+            {
+                List<Dictionary<string, object>> objects, collections, materials, indices;
+                ObjectMetadata.Validate(bad, new List<object>(), null,
+                    out objects, out collections, out materials, out indices);
+                problems.Add("collection cycle was accepted");
+            }
+            catch (FrameException ex)
+            {
+                if (ex.Code != "bad_frame") problems.Add("cycle error code is " + ex.Code);
+            }
+
+            string objectsJson, collectionsJson, materialsJson, indicesJson;
+            ObjectMetadata.HashJson(header, out objectsJson, out collectionsJson,
+                out materialsJson, out indicesJson);
+            var sections = new List<Section>
+            {
+                Section.Floats("idef.0.mesh.verts", new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }),
+                Section.U32("idef.0.mesh.face_counts", new uint[] { 3 }),
+                Section.U32("idef.0.mesh.face_indices", new uint[] { 0, 1, 2 }),
+            };
+            string first = FrameCodec.GeometryHash(sections, objectsJson, collectionsJson,
+                materialsJson, indicesJson);
+            var changed = new Dictionary<string, object>(header);
+            var changedMaterial = new Dictionary<string, object>(
+                (Dictionary<string, object>)((List<object>)header["materials"])[0]);
+            changedMaterial["viewport_color"] = new List<object> { 0.1, 0.2, 0.3, 1.0 };
+            changed["materials"] = new List<object> { changedMaterial };
+            string secondObjects, secondCollections, secondMaterials, secondIndices;
+            ObjectMetadata.HashJson(changed, out secondObjects, out secondCollections,
+                out secondMaterials, out secondIndices);
+            string second = FrameCodec.GeometryHash(sections, secondObjects, secondCollections,
+                secondMaterials, secondIndices);
+            if (first == second) problems.Add("material colour change did not move metadata hash");
+
+            if (problems.Count == 0)
+            {
+                System.Console.WriteLine("PASS object-metadata");
+                return;
+            }
+            _failures += problems.Count;
+            System.Console.WriteLine("FAIL object-metadata");
+            foreach (string p in problems) System.Console.WriteLine("     " + p);
+        }
+
         /// <summary>The generated protocol vocabulary. This pins the values the
         /// C# production code consumes (version, dtype sizes, hash order,
         /// attribute rows and warning codes).</summary>
@@ -308,9 +440,10 @@ namespace Stageloom.Tests.Console
                         problems.Add("FrameCodec.HashSectionOrder differs at index " + i);
                         break;
                     }
-            if (ProtocolTables.HashSectionOrder.Length != 22
+            if (ProtocolTables.HashSectionOrder.Length != 23
                 || ProtocolTables.HashSectionOrder[0] != "mesh.verts"
-                || ProtocolTables.HashSectionOrder[21] != "inst.transforms")
+                || ProtocolTables.HashSectionOrder[21] != "inst.transforms"
+                || ProtocolTables.HashSectionOrder[22] != "inst.object")
                 problems.Add("generated hash order is not the protocol §6.1 order");
 
             string[] dtypes = new string[] { "f32", "i32", "u32", "u8" };

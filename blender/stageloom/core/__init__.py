@@ -14,3 +14,6 @@ from .compat import APP_VERSION as APP_VERSION
 # negotiation flags, never hashed.
 CAP_BLOCKS_2 = "blocks/2"
 CAP_HANDSHAKE_1 = "handshake/1"
+# `objects/1` means the peer reads the object/collection/material tables,
+# placement-object rows and per-element material sections (protocol §5.3).
+CAP_OBJECTS_1 = "objects/1"

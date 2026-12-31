@@ -67,6 +67,7 @@ SECTION_DTYPES = {
     "pts.colors": "u8",
     "inst.ref_def": "u32",
     "inst.transforms": "f32",
+    "inst.object": "u32",
 }
 
 # Attribute group -> allowed domains (protocol §5.1 / C# AttributeStore).
@@ -1513,6 +1514,96 @@ def validate_frame_descriptors(attributes, table, sections,
             continue
         valid.append(descriptor)
     return valid
+
+
+def validate_material_indices(descriptors, table, sections,
+                              section_table=None, note=None):
+    """Validate a frame's ``material_indices`` descriptor list (protocol §5.3).
+
+    Structural namespace/target problems raise :class:`ValidationError`.
+    Malformed individual descriptors or data are noted and skipped, matching
+    :func:`validate_frame_descriptors`.
+    """
+    if descriptors is None:
+        return []
+    if not isinstance(descriptors, list):
+        raise ValidationError("material_indices is not an array")
+    from ..core.objects import MetadataError, validate_material_indices as _validate
+
+    definition_list = [{"parts": table.get(index, 1)} for index in range(
+        (max(table) + 1) if table else 0
+    )]
+    try:
+        valid = _validate(descriptors, definitions=definition_list, note=note)
+    except MetadataError as exc:
+        raise ValidationError(str(exc))
+    by_name = {}
+    declared = {}
+    for name, dtype, values in _normalize_sections(sections, section_table):
+        by_name[name] = values
+        declared[name] = dtype
+    result = []
+    for descriptor in valid:
+        section_name = descriptor.get("section")
+        values = by_name.get(section_name)
+        if values is None:
+            if note is not None:
+                note("material index descriptor %s is missing" % section_name)
+            continue
+        problem = _dtype_problem(
+            section_name, declared.get(section_name), values, "u32"
+        )
+        if problem is None:
+            count = descriptor.get("count")
+            if element_count(values) != count:
+                problem = "count %d does not match %d values" % (
+                    count, element_count(values)
+                )
+        if problem is None:
+            definition = descriptor.get("definition")
+            part = descriptor.get("part")
+            target = attribute_target_length(
+                descriptor.get("group"), descriptor.get("domain"),
+                definition, part, table, by_name,
+            )
+            if element_count(values) != target:
+                problem = "%d values for %d %s elements" % (
+                    element_count(values), target,
+                    (descriptor.get("domain") or "").lower(),
+                )
+        if problem is not None:
+            if note is not None:
+                note("material index descriptor %s: %s" % (section_name, problem))
+            continue
+        result.append(descriptor)
+    return result
+
+
+def validate_row_objects(refs, objects, object_count, ref_name="inst.ref_def",
+                         object_name="inst.object"):
+    """Validate an optional placement-object row section against its row pair.
+
+    Returns ``(rows, problem)``; a malformed section drops every placement
+    object (the row pair itself still applies) with a classified note.
+    """
+    if objects is None:
+        return None, None
+    problem = _dtype_problem(object_name, None, objects, "u32")
+    if problem is not None:
+        return None, problem
+    count = element_count(objects)
+    if refs is not None:
+        ref_count = element_count(refs)
+        if count != ref_count:
+            return None, "%d object indices for %d row(s)" % (count, ref_count)
+    if count > 0 and object_count is not None:
+        for value in flat_values(objects):
+            if int(value) >= object_count:
+                return None, (
+                    "%s references object %d outside the objects table"
+                    % (object_name, int(value))
+                )
+    return count, None
 
 
 def _descriptor_label(descriptor):

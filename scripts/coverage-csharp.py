@@ -65,6 +65,7 @@ SUITES = (
             CORE / "Json.cs",
             CORE / "ProtocolTables.generated.cs",
             CORE / "Frame.cs",
+            CORE / "Objects.cs",
             CORE / "ParamValues.cs",
             CORE / "Endpoint.cs",
             CONSOLE / "Program.cs",

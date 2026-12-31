@@ -202,6 +202,7 @@ namespace Stageloom
                     // the version handshake. Older Blender ignores both.
                     var caps = new List<object>();
                     caps.Add(ProtocolHandler.Blocks2Capability);
+                    caps.Add(ProtocolHandler.Objects1Capability);
                     caps.Add(ProtocolHandler.Handshake1Capability);
                     hello["caps"] = caps;
                     // Encode before committing the published state: a failed

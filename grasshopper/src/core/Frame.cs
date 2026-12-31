@@ -521,9 +521,20 @@ namespace Stageloom.Core
         /// unknown, sorted.</summary>
         public static string GeometryHash(IList<Section> sections)
         {
+            return GeometryHash(sections, null, null, null, null);
+        }
+
+        /// <summary>Geometry hash with the optional objects/1 metadata tables
+        /// folded in as synthetic canonical-JSON sections (protocol §5.3/§6.1).
+        /// The shared sorted-extra ordering places them after the fixed order.</summary>
+        public static string GeometryHash(IList<Section> sections,
+                                          string objectsJson, string collectionsJson,
+                                          string materialsJson, string materialIndicesJson)
+        {
             var byName = new Dictionary<string, Section>();
             foreach (Section s in sections)
                 if (!byName.ContainsKey(s.Name)) byName[s.Name] = s;
+            AddMetadataSynthetic(byName, objectsJson, collectionsJson, materialsJson, materialIndicesJson);
 
             using (var sha = SHA256.Create())
             {
@@ -532,6 +543,22 @@ namespace Stageloom.Core
                 sha.TransformFinalBlock(new byte[0], 0, 0);
                 return "sha256:" + ToHex(sha.Hash);
             }
+        }
+
+        private static void AddMetadataSynthetic(Dictionary<string, Section> byName,
+            string objectsJson, string collectionsJson, string materialsJson,
+            string materialIndicesJson)
+        {
+            AddSynthetic(byName, "objects", objectsJson);
+            AddSynthetic(byName, "collections", collectionsJson);
+            AddSynthetic(byName, "materials", materialsJson);
+            AddSynthetic(byName, "mat.descriptors", materialIndicesJson);
+        }
+
+        private static void AddSynthetic(Dictionary<string, Section> byName, string name, string json)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            byName[name] = new Section(name, "u8", Encoding.UTF8.GetBytes(json));
         }
 
         /// <summary>One definition's still-unprefixed section names, split into
@@ -818,24 +845,36 @@ namespace Stageloom.Core
         public static string OutputHash(IList<Section> sections, string attributesJson = null,
                                         string definitionsJson = null)
         {
+            return OutputHash(sections, attributesJson, definitionsJson, null, null, null, null);
+        }
+
+        /// <summary>Output hash with the optional objects/1 metadata tables and
+        /// material descriptor list appended after attributes and definitions
+        /// in the protocol order objects, collections, materials, mat.descriptors.</summary>
+        public static string OutputHash(IList<Section> sections, string attributesJson,
+                                        string definitionsJson, string objectsJson,
+                                        string collectionsJson, string materialsJson,
+                                        string materialIndicesJson)
+        {
             using (var sha = SHA256.Create())
             {
                 foreach (Section s in sections) UpdateSection(sha, s);
-                if (!string.IsNullOrEmpty(attributesJson))
-                {
-                    byte[] json = Encoding.UTF8.GetBytes(attributesJson);
-                    var synthetic = new Section("attr.descriptors", "u8", json);
-                    UpdateSection(sha, synthetic);
-                }
-                if (!string.IsNullOrEmpty(definitionsJson))
-                {
-                    byte[] json = Encoding.UTF8.GetBytes(definitionsJson);
-                    var synthetic = new Section("definitions", "u8", json);
-                    UpdateSection(sha, synthetic);
-                }
+                AddOutputSynthetic(sha, "attr.descriptors", attributesJson);
+                AddOutputSynthetic(sha, "definitions", definitionsJson);
+                AddOutputSynthetic(sha, "objects", objectsJson);
+                AddOutputSynthetic(sha, "collections", collectionsJson);
+                AddOutputSynthetic(sha, "materials", materialsJson);
+                AddOutputSynthetic(sha, "mat.descriptors", materialIndicesJson);
                 sha.TransformFinalBlock(new byte[0], 0, 0);
                 return "sha256:" + ToHex(sha.Hash);
             }
+        }
+
+        private static void AddOutputSynthetic(HashAlgorithm sha, string name, string json)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            UpdateSection(sha, new Section(name, "u8", bytes));
         }
 
         private static readonly byte[] Zero = new byte[] { 0 };

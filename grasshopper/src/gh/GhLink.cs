@@ -39,6 +39,7 @@ namespace Stageloom
     public static class GhLink
     {
         internal const string Blocks2Capability = ProtocolHandler.Blocks2Capability;
+        internal const string Objects1Capability = ProtocolHandler.Objects1Capability;
 
         public static string Endpoint { get { return LinkConnection.Endpoint; } }
         public static int Port { get { return LinkConnection.Port; } }
