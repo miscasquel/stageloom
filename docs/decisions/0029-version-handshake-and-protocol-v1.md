@@ -62,6 +62,23 @@ behavior changes.
   protocol examples. The pure policy lives in `core/compat.py` and
   `core/Compatibility.cs`.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Grasshopper peer
+    participant B as Blender add-on
+
+    G->>B: hello (app = peer version, caps includes handshake/1)
+    alt malformed app or older than the compatibility floor
+        B-->>G: error version_mismatch
+        B--xB: close connection, GH stops retrying until reload or endpoint change
+    else compatible
+        B-->>G: welcome (app = add-on version)
+        Note over G,B: identical versions connect silently,<br/>different versions add a persistent warning in both UIs
+    end
+    Note over G,B: a peer without handshake/1 sends no app,<br/>receives no welcome, keeps the legacy shims and is warned
+```
+
 ## Consequences
 
 - Pre-0.9 peers speak the removed v2 wire label and therefore fail with

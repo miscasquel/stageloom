@@ -19,6 +19,15 @@ Verified: a NURBS spline's weights, order, and knots mode survive a Geometry Nod
 - The engine measures the deviation by sampling. A warning is emitted when it exceeds the threshold (default 0.1 mm, configurable). Every approximated curve is counted in the stage status regardless of deviation.
 - Approximation never blocks a transfer. The warning is the signal.
 
+```mermaid
+flowchart TD
+    C["curve from Blender or Rhino"] --> E{"Blender knot mode can express it exactly?<br/>uniform-open, endpoint or uniform-periodic;<br/>order 2-6, weights included"}
+    E -- yes --> X["exact NURBS, one curve"]
+    E -- no --> S{"MakePiecewiseBezier split:<br/>every span a single rational Bezier?"}
+    S -- yes --> B["exact Bezier spans"]
+    S -- no --> A["fitted cubic Bezier approximation<br/>counted in stage status; deviation warned above threshold"]
+```
+
 ## Consequences
 
 - No silent geometry loss. A user always sees what was approximated and by how much.

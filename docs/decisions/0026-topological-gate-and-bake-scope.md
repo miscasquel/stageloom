@@ -39,6 +39,21 @@ count and deleted a successful bake.
   diagnostics but cannot roll back completed native data. A closure failure
   still rolls the bake back as before.
 
+```mermaid
+flowchart LR
+    subgraph ObjA["Object A stack"]
+        A1["stage A1<br/>upstream input"] --> A2["stage A2<br/>selected for bake"]
+    end
+    subgraph ObjB["Object B stack"]
+        B1["stage B1<br/>downstream, asked once"] --> B2["stage B2<br/>downstream, asked once"]
+    end
+    A2 -->|"cross-object prefix read<br/>Object Info / Collection Info"| B1
+    X["stage on Object C<br/>failure outside the closure"] -. "diagnostic only" .-> A2
+```
+
+The per-frame gate visits `A1 → A2 → B1 → B2` in that dependency order. A
+failure on any closure stage rolls the bake back; `X` cannot.
+
 ## Consequences
 
 - Play Every Frame, a native bake and the post-bake dependent trigger all read

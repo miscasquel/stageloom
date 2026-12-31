@@ -50,6 +50,21 @@ solver step is wrong. The cache's complexity outweighed its value.
   namespace. `geom_hash` still drives full/ref requests and the prefix memo;
   `applied_out_hash` still skips an identical apply.
 
+```mermaid
+flowchart LR
+    A["stage inputs or scene frame move"] --> B["send one request, rid R1"]
+    B --> C{"answer R1 arrives<br/>while R1 is still current?"}
+    C -- yes --> D["apply output, stage ok"]
+    C -- no --> E["drop as stale"]
+    D --> A
+    B --> F["edits while waiting:<br/>coalesce, latest request wins"]
+    F --> G["supersede R1 when the next request is sent"]
+    G --> B
+    D --> H["Freeze: stop requests, keep last output"]
+    H --> I["Pull asks once, Unfreeze asks again"]
+    I --> B
+```
+
 ## Consequences
 
 - A delivered request is the only way a stage advances. Scrubbing with

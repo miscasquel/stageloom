@@ -51,6 +51,28 @@ every second connection would be too broad.
   change a settled `ok` stage, clear its applied state, or arm a resend.
   Response-shaped errors keep their existing correlation rules.
 
+```mermaid
+flowchart LR
+    subgraph Clients["Grasshopper connections"]
+        A["Document A"]
+        B["Document B"]
+        C["Document C"]
+    end
+
+    subgraph Server["Blender server: one session per accepted socket"]
+        SA["session 1<br/>owner of stage.000, stage.001<br/>close releases these claims only"]
+        SB["session 2<br/>owner of stage.002"]
+        REF["refused hello"]
+    end
+
+    A -->|"hello: stage.000, stage.001"| SA
+    B -->|"hello: stage.002"| SB
+    C -->|"hello: stage.001"| REF
+    REF -->|"duplicate_stage, connection closed"| C
+    SA -->|"requests for stage.000/001"| A
+    SB -->|"requests for stage.002"| B
+```
+
 ## Consequences
 
 - Two clients with distinct stage keys run simultaneously and receive only their

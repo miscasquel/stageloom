@@ -52,11 +52,9 @@ in the changelog (§11); a breaking change needs a version bump.
 
 ## 3. Frame
 
-```
-+-----------------------+-------------------------+----------------------+
-| u32 little-endian     | header: UTF-8 JSON      | sections: raw bytes  |
-| header length (bytes) | (no BOM, canonical)     | in header order      |
-+-----------------------+-------------------------+----------------------+
+```mermaid
+flowchart LR
+    L["u32 little-endian<br/>header length in bytes (4 bytes)"] --> H["header: UTF-8 JSON<br/>canonical, no BOM"] --> S["sections: raw bytes<br/>in header order"]
 ```
 
 - All numbers in binary sections are little-endian. Floats are IEEE 754 single precision (`f32`) unless stated.
@@ -456,6 +454,33 @@ order:
 - A definition index outside the table is a `bad_frame` (checked by the
   consumer-side rules below).
 
+```mermaid
+flowchart TB
+    H["header.definitions: [{name: 'Tree', parts: 2}, {name: 'Box'}]"]
+
+    subgraph Top["Top-level frame"]
+        Base["base geometry sections: mesh.*, crv.*, pts.* and attr.*"]
+        Rows["inst.ref_def + inst.transforms<br/>one definition index and 4x4 matrix per row"]
+    end
+
+    subgraph D0["definition 0: multi-part (parts = 2)"]
+        P0["idef.0.0.*<br/>part 0 sections and attributes"]
+        P1["idef.0.1.*<br/>part 1 sections and attributes"]
+        N0["idef.0.inst.ref_def + idef.0.inst.transforms<br/>definition-level nested rows"]
+    end
+
+    subgraph D1["definition 1: single-part"]
+        S1["idef.1.*<br/>sections and attributes"]
+    end
+
+    H --> Top
+    H --> D0
+    H --> D1
+    Rows --> D0
+    Rows --> D1
+    N0 --> D1
+```
+
 **Definition validation (consumer side).** These rules are semantic, so they are
 checked where the table is consumed (the GH → Blender apply path and the
 Blender → GH instance builder), not by the generic section codec:
@@ -556,11 +581,48 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
 5. An `error` response keeps the last good output and sets the stage to `error`. A later applied response clears the error.
 6. Applying a response is atomic. If any geometry, colour, crease, curve, point, attribute, definition, instance-row or node-group write raises, the previous helpers, definitions, row clouds and node group are restored exactly and the stage's `applied_out_hash`/`applied_topology`/state are not advanced. A same-hash repair uses the same atomic path (§5).
 
+```mermaid
+flowchart TD
+    R["response arrives"] --> E{"status = error?"}
+    E -- yes --> KO["keep last good output; stage = error"]
+    E -- no --> S{"stage matches and<br/>rid = current request?"}
+    S -- no --> D["drop: answer to a superseded request"]
+    S -- yes --> G{"out_hash differs from applied,<br/>or owned state missing or stale?"}
+    G -- no --> N["skip apply; reconcile node group only"]
+    G -- yes --> P["validate and plan the whole frame"]
+    P --> C{"commit succeeds?"}
+    C -- yes --> OK["advance applied_out_hash,<br/>applied_topology and state"]
+    C -- no --> RB["restore helpers, definitions, row clouds,<br/>node group and prior applied state"]
+    P -. "malformed frame raises first" .-> NO["no live datablock touched"]
+```
+
 ## 7. Lifecycle
 
 **Connect.** GH sends `hello` (carrying `app` and `handshake/1`), then one `schema` per stage. Blender checks the handshake before accepting any claim: an incompatible peer is refused with `version_mismatch` and closed; an accepted handshake-capable peer receives `welcome` before any request. Blender then sends the current `request` for each stage, with `geom.mode = "full"` for the first request after a connection (GH may have lost its geometry). Identical app versions connect silently; any differing compatible version or legacy peer shows the warning from §8 in both UIs.
 
 **Steady state.** Blender sends `request`s as the stack changes. GH sends `response`s after each solve whose output changed, and `schema` when declarations change. Requests arriving during a Grasshopper solution update accepted state and coalesce into at most one next batch (latest request per stage wins); the in-flight solve keeps reading its pinned snapshot and cannot start a second solve until it ends.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Grasshopper plugin
+    participant B as Blender add-on
+
+    G->>B: hello (app, caps, stages, handshake/1)
+    G->>B: schema (per stage)
+    B-->>G: welcome (app)
+    B->>G: request (geom.mode = full, per stage)
+    G-->>B: response (rid, out_hash, sections)
+    B->>B: apply when rid is current
+    loop steady state
+        B->>G: request (full when geometry changes, ref otherwise)
+        G-->>B: response (when output changes)
+        opt declarations changed
+            G->>B: schema
+        end
+    end
+    Note over B,G: Disconnect: stage keeps its last output<br/>GH retries with backoff from 0.5 s up to 5 s
+```
 
 **Disconnect.** Blender keeps the last good output and sets the closed session's stages to `disconnected`; other live sessions and the stages they own are unaffected. GH retries with backoff, starting at 0.5 s and capped at 5 s. No user action is needed.
 
@@ -607,6 +669,27 @@ SHA-256 over the response sections, in header order: name (UTF-8), 0x00, raw byt
   `handshake/1` stays on the legacy additivity shims, connects, and is warned
   that the handshake was absent and behavior may differ. Protocol `v`
   mismatches remain hard `proto_mismatch` refusals.
+
+```mermaid
+flowchart TD
+    H["hello received"] --> V{"header v = 1?"}
+    V -- no --> PM["error proto_mismatch<br/>drop frame, close connection"]
+    V -- yes --> HS{"caps includes handshake/1?"}
+    HS -- no --> LG["legacy peer: accept with warning,<br/>no welcome, additivity shims"]
+    HS -- yes --> APP{"app is valid MAJOR.MINOR.PATCH?"}
+    APP -- no --> VM["error version_mismatch<br/>close, show cause in both UIs"]
+    APP -- yes --> CMP{"compatible?<br/>peer newer, or same major<br/>with minor at most 2 behind"}
+    CMP -- no --> VM
+    CMP -- yes --> SAME{"versions identical?"}
+    SAME -- yes --> OKS["welcome(app), connect silently"]
+    SAME -- no --> OKW["welcome(app), accept with persistent warning"]
+    LG --> CLAIMS["validate hello.stages claims atomically"]
+    OKS --> CLAIMS
+    OKW --> CLAIMS
+    CLAIMS --> DUP{"any key owned by another live session?"}
+    DUP -- yes --> DS["error duplicate_stage naming key<br/>close new connection; existing owner unchanged"]
+    DUP -- no --> ACC["claim the listed keys for this session"]
+```
 
 ## 9. Fixtures
 

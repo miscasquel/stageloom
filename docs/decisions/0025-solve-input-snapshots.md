@@ -49,6 +49,22 @@ a batch was active, and `AcceptRequest` still mutated the live inputs.
 No wire change is needed: request/response framing and `unknown_ref` recovery
 are unchanged.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Blender
+    participant G as Grasshopper
+
+    B->>G: request R1 (params, geometry)
+    G->>G: accept R1, pin immutable snapshot S1 for the solve batch
+    B->>G: request R2 arrives mid-solve (newer params or geometry)
+    G->>G: accept R2 and queue it, S1 stays pinned for the running batch
+    G-->>B: response labelled rid R1 (from snapshot S1)
+    B->>B: drop R1 if R2 already superseded it
+    G->>G: SolutionEnd releases S1, next batch pins S2 from R2
+    G-->>B: response labelled rid R2
+```
+
 ## Consequences
 
 - Every component in a solve batch sees the same rid, params and held frame;

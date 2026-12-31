@@ -53,6 +53,19 @@ transport for one Blender/Rhino pair.
   `127.0.0.1` bind and **Server port** preference; its panel now prints the
   full endpoint.
 
+```mermaid
+flowchart TD
+    P["Port set in Stageloom Connection"] --> V{"valid loopback host and<br/>port 1024-65535?"}
+    V -- yes --> S["save globally in Grasshopper/Stageloom.xml<br/>key endpoint.port, apply immediately"]
+    V -- no --> W["runtime message, nothing saved"]
+    S --> R["plugin load: GhLink static initializer"]
+    R --> Q{"valid saved port?"}
+    Q -- yes --> U["ws://127.0.0.1:port/"]
+    Q -- no --> ENV{"valid STAGELOOM_PORT?"}
+    ENV -- yes --> U
+    ENV -- no --> D["default 59130"] --> U
+```
+
 ## Consequences
 
 - A saved plugin port survives Rhino/Grasshopper restarts and is shared by

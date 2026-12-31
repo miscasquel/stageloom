@@ -87,3 +87,19 @@ stage's fresh new-key namespace and never deletes the old-key helpers,
 definitions, row clouds or node group still owned by a survivor, including a
 frozen survivor whose displayed output must stay intact. The resolution bullet
 above is superseded accordingly.
+
+## Current conflict lifecycle
+
+```mermaid
+flowchart TD
+    N["stage name set, duplicated or restored by undo"] --> U{"name already used by<br/>another live stage?"}
+    U -- no --> OK["stage owns the name and sends and applies normally"]
+    U -- yes --> C["every claimant enters strict conflict:<br/>error on the card, no request sent or applied"]
+    C --> R{"user action"}
+    R -- "Resolve duplicate name" --> F["stage takes the next free stage.NNN<br/>other claimant keeps the name"]
+    R -- "rename to a free name" --> M["migrate parameter properties, animation,<br/>helpers, definitions, clouds,<br/>node group and modifier in place"]
+    R -- "delete the stage or object" --> D["remaining claimant leaves conflict on the next pass"]
+    F --> OK
+    M --> OK
+    D --> OK
+```

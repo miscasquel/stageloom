@@ -3,14 +3,17 @@
 What this shows: a mesh object in Blender driven by a Grasshopper definition,
 as a stage in its modifier stack, with a parameter you can edit in Blender.
 
-```
-Blender                                          Rhino 9 / Grasshopper
-┌───────────────────────────┐   WebSocket   ┌───────────────────────────────┐
-│ Cube                      │◄─────────────►│ Stage In ──► Scale ──► Stage Out│
-│ Stageloom · Demo (stage)  │   59130       │                 ▲              │
-│   Bevel (native, optional)│               │               Param            │
-│ (Stageloom scene: helpers)│               │                                │
-└───────────────────────────┘               └───────────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph Blender["Blender"]
+        Obj["Cube<br/>Stageloom · Demo (stage)<br/>Bevel (native, optional)<br/>Stageloom Stage scene: helpers"]
+    end
+    subgraph GH["Rhino 9 / Grasshopper"]
+        direction LR
+        SI["Stage In"] --> Scale["Scale"] --> SO["Stage Out"]
+        Param["Param"] --> Scale
+    end
+    Obj <-->|"WebSocket · 127.0.0.1:59130"| GH
 ```
 
 ## What is deliberately not here yet
@@ -112,6 +115,37 @@ in Blender's Preferences > Add-ons. The panel is in the 3D viewport sidebar
 
 4. **Native modifiers still compose.** Add a Bevel modifier after `Stageloom · Stage`:
    it acts on the GH output.
+
+### What happens on the wire
+
+The same loop, as frames on the one WebSocket (`R1`, `R2`, `R3` stand for
+request IDs and `H1`, `H2`, `H3` for output hashes):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Blender add-on
+    participant G as Grasshopper plugin
+
+    Note over B: Select the cube and press Add Stage<br/>stage.000 modifier and helpers created
+    G->>B: hello (client/app versions, caps, stages)
+    G->>B: schema (Param "parameter": float)
+    B-->>G: welcome (app)
+    B->>G: request R1, geom.mode = full (cube mesh)
+    G->>G: Stage In → Scale → Stage Out
+    G-->>B: response R1, out_hash H1 (scaled mesh)
+    B->>B: apply to stage.000, stage shows ok
+
+    Note over B: Drag the Scale slider
+    B->>G: request R2, geom.mode = ref (parameter only)
+    G-->>B: response R2, out_hash H2
+    B->>B: apply H2
+
+    Note over B: Edit the base mesh in Edit Mode
+    B->>G: request R3, geom.mode = full (new mesh)
+    G-->>B: response R3, out_hash H3
+    B->>B: apply H3
+```
 
 ## What to watch for (the point of the demo)
 

@@ -35,6 +35,18 @@ sRGB transfer that the other did not.
 - **No new conversion.** No generic attribute path gains a colour-space
   conversion; the only transfer remains the existing native channel mapping.
 
+```mermaid
+flowchart LR
+    subgraph Generic["Generic attr.* attribute"]
+        BG["Blender raw color channels"] -->|"no transfer"| WG["wire values: raw f32 or u8"]
+        WG -->|"direct 0-1 mapping"| GG["Grasshopper AttributeStore;<br/>GH_Colour quantises to bytes at the component edge"]
+    end
+    subgraph Native["Native mesh.colors / pts.colors"]
+        BN["Blender FLOAT_COLOR, scene-linear"] -->|"sRGB transfer + quantise"| WN["u8 sRGB RGBA"]
+        WN --> GN["Grasshopper Color bytes"]
+    end
+```
+
 ## Consequences
 
 - A generic `FLOAT_COLOR` channel of `0.5` round-trips as `0.5` on both sides

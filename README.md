@@ -13,13 +13,17 @@ played back.
 <img src="docs/assets/hero.png" alt="A Blender object driven by a Grasshopper definition, shown as a Stageloom stage in its modifier stack" width="100%">
 -->
 
-```
-Blender                                          Rhino 9 / Grasshopper
-┌───────────────────────────┐      WebSocket     ┌─────────────────────────────────┐
-│ Cube                      │◄──────────────────►│ Stage In ──► Scale ──► Stage Out│
-│ Stageloom · Demo (stage)  │       59130        │                 ▲               │
-│   Bevel (native, optional)│                    │               Param             │
-└───────────────────────────┘                    └─────────────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph Blender["Blender"]
+        Obj["Cube<br/>Stageloom · Demo (stage)<br/>Bevel (native, optional)"]
+    end
+    subgraph GH["Rhino 9 / Grasshopper"]
+        direction LR
+        SI["Stage In"] --> Scale["Scale"] --> SO["Stage Out"]
+        Param["Param"] --> Scale
+    end
+    Obj <-->|"WebSocket · 127.0.0.1:59130"| GH
 ```
 
 **0.9.1 is the current release, a correctness patch on the 0.9.0 release
@@ -125,6 +129,45 @@ loop.
 <img src="docs/listing/screenshot-2.png" alt="The Grasshopper canvas: Stage In feeding a definition feeding Stage Out and Param" width="49%">
 <img src="docs/listing/screenshot-3.png" alt="The fake_gh stand-in connected to the Stageloom panel, no Rhino needed" width="49%">
 -->
+
+## How it fits together
+
+The add-on owns the stage records, the modifier stack and the Blender-side
+engine; the plugin owns the Grasshopper document, the per-stage slots and the
+solve schedule. The two halves meet only at the loopback WebSocket.
+
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 30, "padding": 12, "subGraphTitleMargin": {"top": 6, "bottom": 18}}}}%%
+flowchart TB
+    subgraph Blender["Blender add-on"]
+        Panel["Stageloom N-panel<br/>stage cards, parameters"] --> Engine["Engine<br/>stack pass, playback, bake"]
+        Engine --> Stack["Modifier stack<br/>stage groups, helpers"]
+        Engine --> CoreB["Python core + WebSocket server<br/>codec, hashing, params<br/>127.0.0.1:59130"]
+    end
+
+    subgraph GH["Rhino 9 / Grasshopper plugin"]
+        Comps["Stage In, Stage Out, Param<br/>Attribute Get/Set, Connection"] --> Slots["Stage slots + scheduler<br/>StageRegistry, StageSlot,<br/>ProtocolHandler, RequestScheduler"]
+        Link["MiniWsClient · LinkConnection"] --> Slots
+        Slots --> CoreG["C# core<br/>codec, conversion<br/>attributes, instances"]
+    end
+
+    CoreB <-->|"binary frames"| Link
+```
+
+Each stage in a stack receives the **prefix** evaluated in front of its own
+modifier, so native Geometry Nodes modifiers and Grasshopper stages compose in
+any order:
+
+```mermaid
+flowchart LR
+    Base["Base mesh"] --> S1["Stageloom · stage.000<br/>Grasshopper stage"]
+    S1 --> Bevel["Bevel<br/>native modifier"]
+    Bevel --> S2["Stageloom · stage.001<br/>Grasshopper stage"]
+    S2 --> Out["Evaluated object"]
+
+    S1 -. "request prefix: base mesh" .-> G1["GH stage.000"]
+    S2 -. "request prefix: base → stage.000 → Bevel" .-> G2["GH stage.001"]
+```
 
 ## Install
 

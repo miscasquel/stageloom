@@ -47,6 +47,17 @@ same half-applied state.
   benchmark; the repeated instance apply keeps its copy-on-write definition
   topology untouched by using the channel snapshot for the mesh helper.
 
+```mermaid
+flowchart TD
+    R["response header and sections"] --> P["plan and prepare:<br/>validate complete frame, derive geometry groups,<br/>definition parts, attributes and row clouds"]
+    P --> S["snapshot stage:<br/>helpers, definition collections and helpers,<br/>row clouds, node group"]
+    S --> C["commit writers"]
+    C --> OK{"all writers succeed?"}
+    OK -- yes --> PUB["publish applied_out_hash,<br/>applied_topology, warnings and state"]
+    OK -- no --> RB["rollback snapshot: restore helpers, definitions,<br/>clouds and node group; keep prior applied state"]
+    P -. "malformed frame raises before commit" .-> NO["no live datablock touched"]
+```
+
 ## Consequences
 
 - A response apply or same-hash repair that raises leaves the previous helpers,

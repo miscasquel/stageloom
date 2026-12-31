@@ -55,6 +55,14 @@ needs per-frame offline data.
   token and a user's manual freeze are untouched. There is no chain-wide Clear
   Bake.
 
+```mermaid
+flowchart LR
+    U1["upstream stage<br/>frozen, token T if this bake froze it"] --> U2["upstream stage<br/>frozen, token T if this bake froze it"]
+    U2 --> C["selected stage C<br/>native bake, bake_token = T"]
+    C --> D1["downstream stage<br/>asked once, frozen with token T"] --> D2["downstream stage<br/>asked once, frozen with token T"]
+    C -. "Clear Bake on C" .-> CB["delete C's bake and release only<br/>the stages carrying token T"]
+```
+
 ## Consequences
 
 - A chain is consistent after one Bake action: the selected stage has per-frame

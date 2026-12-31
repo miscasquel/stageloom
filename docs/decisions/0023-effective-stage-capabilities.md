@@ -43,6 +43,19 @@ older Grasshopper versions send `has_stage_out: true` from presence alone.
   Stage Out case. No capability negotiation is needed because the wire shape
   and the meaning of every value an old reader already understood are intact.
 
+```mermaid
+flowchart LR
+    HI["has_stage_in"] -->|"false"| GEN["generator: empty geometry hash,<br/>Params drive the stage"]
+    HI -->|"true"| PREFIX["prefix sent to Stage In"]
+    HI -->|"absent"| KEEP1["keep saved inbound mode"]
+
+    HO["has_stage_out"] -->|"false"| ONE["one-way: no wait,<br/>no response applied"]
+    HO -->|"true"| TWO["two-way: response awaited and applied"]
+    HO -->|"absent"| KEEP2["keep saved outbound mode"]
+
+    EN["Enabled input toggled"] --> REP["hello republished with the new effective fields"]
+```
+
 ## Consequences
 
 - Disabling Stage Out flips `hello` to `has_stage_out: false`; Blender releases

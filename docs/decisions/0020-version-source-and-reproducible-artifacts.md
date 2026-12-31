@@ -60,6 +60,19 @@ deploy script that assumes one developer's user is wrong on every other prefix.
   copying. `scripts/check-deployed` keeps scanning every user because a stale
   copy under any account is still a live-session hazard.
 
+```mermaid
+flowchart TD
+    M["blender_manifest.toml<br/>only version literal"] --> V["scripts/version"]
+    M --> C["scripts/check-docs<br/>C# hello, AppVersion and protocol examples"]
+    V --> B["scripts/build-extension<br/>tracked files + pinned wheel"]
+    B --> N["normalize zip: sorted entries,<br/>fixed 1980-01-01 timestamp and modes"]
+    N --> Z["dist/stageloom-version.zip<br/>validate + SHA-256"]
+    V --> G["build-gha.sh<br/>Mono csc /deterministic"]
+    G --> H["Stageloom.gha<br/>SHA-256"]
+    Z --> RZ["scripts/test-reproducible<br/>two builds, compare bytes"]
+    H --> RH["scripts/test-reproducible-gha<br/>three builds, compare bytes"]
+```
+
 ## Consequences
 
 - Same tree + same toolchain produces the same extension zip and `.gha`. The

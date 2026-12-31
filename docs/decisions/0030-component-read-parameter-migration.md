@@ -55,6 +55,17 @@ deserialization, and the loaded declarations have to be reconciled after it.
   parameter remains a separate breaking change, not a migration.
 - Retire `StageInComponent.HasOutput` and write `Attributes` unconditionally.
 
+```mermaid
+flowchart TD
+    A["old component loads from a document"] --> B["Read(): inspect saved<br/>param_input / param_output names from the archive"]
+    B --> C["align fresh constructor declarations<br/>to the saved names and order"]
+    C --> D["base.Read(reader)<br/>binds saved chunks to matching parameters"]
+    D --> E["reconcile with a fresh instance:<br/>insert missing current inputs/outputs at declared positions"]
+    E --> F["saved parameters keep GUIDs, data and wires"]
+    E --> G["new parameters carry current metadata and defaults"]
+    A -. "Param component:<br/>classic pre-alignment skipped" .-> P["fixed Key, Label, Type prefix + Value;<br/>saved optional input list kept"]
+```
+
 ## Consequences
 
 - Old Grasshopper documents gain new declared parameters and outputs on load

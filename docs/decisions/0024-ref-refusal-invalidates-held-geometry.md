@@ -43,6 +43,15 @@ while Blender is resending in full.
 No wire change is needed: `unknown_ref` and Blender's full resend already
 define the recovery.
 
+```mermaid
+stateDiagram-v2
+    [*] --> Valid: full request commits rid, params and frame
+    Valid --> Valid: full request or servable ref commits a new request
+    Valid --> Invalid: ref refused; old rid kept as history,<br/>frame emptied, GeometryInvalid set, solves dropped,<br/>unknown_ref sent
+    Invalid --> Invalid: ref or dependent solve arrives;<br/>no solve, no answer
+    Invalid --> Valid: full request arrives and commits a frame
+```
+
 ## Consequences
 
 - A refused ref cannot leak stale geometry under the refused rid or the old

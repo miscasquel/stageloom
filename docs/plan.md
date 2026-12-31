@@ -345,6 +345,14 @@ machine can install through each supported route.
 Milestones are engineering gates, not feature releases. No new scope is added
 after 0.8 except fixes required by a gate.
 
+```mermaid
+flowchart LR
+    R091["0.9.1<br/>current correctness patch"] --> R010["0.10.0<br/>branding and distribution,<br/>Windows/Rhino matrix,<br/>chain playback and bake proof"]
+    R010 --> G{"1.0 acceptance gates<br/>A1-A15"}
+    G -- all pass --> R100["1.0.0<br/>stability and compatibility release"]
+    G -- any fail --> R010
+```
+
 | Milestone | Content | Exit |
 |---|---|---|
 | **0.6** | Performance harness and instance fix; units matrix; plugin endpoint; bake undo safety | Shipped 2026-11-14 |

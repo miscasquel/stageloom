@@ -39,6 +39,23 @@ so the WebSocket server, codec, bridge and timer are the real ones.
 It is a regression number, not a substitute for a live Rhino solve: the
 Grasshopper conversion and definition solve are only present in a live run.
 
+```mermaid
+flowchart LR
+    subgraph Pipeline["pipeline scenario: no socket"]
+        direction LR
+        P1["extract_ms<br/>read mesh"] --> P2["hash_ms"] --> P3["encode_ms"] --> P4["decode_ms"]
+        P4 --> P5["apply_fresh_ms<br/>rebuild topology"]
+        P4 --> P6["apply_inplace_ms<br/>same topology token"]
+        P7["total_ms<br/>extract → hash → encode → decode → in-place apply as one unit"]
+    end
+
+    subgraph Roundtrip["roundtrip scenario: real socket to fake_gh"]
+        direction LR
+        R1["prefix_ms<br/>Blender read"] --> R2["encode_ms"] --> R3["rtt_ms<br/>send to answer, includes fake_gh work"] --> R4["apply_ms<br/>Blender apply"]
+        R5["settle_ms<br/>wall time to a settled stage: full and ref"]
+    end
+```
+
 ## Budgets
 
 These are the plan's §5A targets, enforced by `scripts/bench` unless
@@ -310,6 +327,18 @@ instead of claiming a green baseline it cannot measure.
 Exit codes: `0` pass or explicit not-comparable skip; `1` gated regression;
 `2` not comparable under `--require-baseline`; `3` malformed/missing baseline,
 report or gated metric.
+
+```mermaid
+flowchart TD
+    A["scripts/bench-baseline"] --> B["three sequential solo runs"]
+    B --> C["fastest per-run p50/p95 for each metric"]
+    C --> D{"same processor, OS, arch,<br/>Blender and Python as baseline?"}
+    D -- no --> S["SKIP: NOT COMPARABLE (exit 0)<br/>exit 2 under --require-baseline"]
+    D -- yes --> E{"every gated metric within +5%<br/>of the stored p50/p95?"}
+    E -- yes --> P["PASS (exit 0)"]
+    E -- no --> F["FAIL: gated regression (exit 1)"]
+    X["malformed or missing baseline,<br/>report or gated metric"] --> Y["exit 3"]
+```
 
 ### Test the gate itself
 

@@ -60,6 +60,18 @@ wrong; the codecs would then accept different frames or hash them differently.
   the drift check. The C# console suite pins the generated version, dtype sizes,
   hash order, attribute rows and warning values.
 
+```mermaid
+flowchart LR
+    S["protocol/sections.json<br/>hand-written single source"] --> G["scripts/generate-protocol-tables"]
+    G --> PY["_protocol_tables.py"] --> PYU["Python codec, attributes, hashing"]
+    G --> CS["ProtocolTables.generated.cs"] --> CSU["C# FrameCodec, AttributeStore, Conversion"]
+    S --> DOCS["scripts/check-docs<br/>fixture names and README table"]
+    S --> CHECK["scripts/check-protocol-tables<br/>regenerate in memory, byte compare"]
+    PY -.-> CHECK
+    CS -.-> CHECK
+    FD["protocol/fixtures directories"] --> CHECK
+```
+
 ## Consequences
 
 - Changing a protocol fact is one source edit plus
