@@ -80,8 +80,10 @@ when all of the following are true:
   toolchain, validated, and installable by the supported routes.
 - The release test matrix passes on every supported platform.
 
-No new user-facing feature is required for 1.0 unless it is needed to close one
-of the gaps below.
+The object, collection, identity and material scope extension in §4
+([plan](plans/objects-hierarchy-and-materials.md)) is the one deliberate new
+user-facing feature required before 1.0; otherwise no new feature is required
+for 1.0 unless it is needed to close one of the gaps below.
 
 ---
 
@@ -163,11 +165,14 @@ floor.
 - The remaining hardening work in §5.
 - Migrations and compatibility guarantees in §5C.
 - Platform and distribution work in §5B and §5F.
+- Objects, collections, named identity, material slots and materials across the
+  loop, with layers as a collection projection: the pre-1.0 requirement
+  described in [`plans/objects-hierarchy-and-materials.md`](plans/objects-hierarchy-and-materials.md).
+  Image textures and in-place shared-material editing are out of scope for it.
 
 ### Out of 1.0
 
 - GH → Blender values as read-only outputs or drivers (planned for v1.1).
-- Materials, layers, and named object identity from GH.
 - Multiple Grasshopper documents answering one stage key.
 - SubD semi-sharp and vertex creases.
 - Returning curve attributes to Blender (the legacy Curve helper cannot store
