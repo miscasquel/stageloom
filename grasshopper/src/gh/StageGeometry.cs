@@ -48,15 +48,11 @@ namespace Stageloom
         {
             var geometry = new List<IGH_Goo>();
             BuildPrefix(frame, "", scale, attributes, null, null, note, warning, geometry);
-            if (metadata != null)
+            for (int i = 0; i < geometry.Count; i++)
             {
-                for (int i = 0; i < geometry.Count; i++)
-                {
-                    string attachment = metadata.BaseAttachment(i);
-                    if (string.IsNullOrEmpty(attachment)) continue;
-                    var model = StageObjectCarrier.Attach(geometry[i], attachment);
-                    if (model != null) geometry[i] = model;
-                }
+                string attachment = metadata == null ? "" : metadata.BaseAttachment(i);
+                IGH_Goo model = StageObjectCarrier.EnsureModel(geometry[i], attachment);
+                if (model != null) geometry[i] = model;
             }
 
             // Blocks last: the document definitions they need are built from the
@@ -134,7 +130,7 @@ namespace Stageloom
 
         /// <summary>The attribute names of a frame's descriptors, in frame order.
         /// Stage In publishes them so a definition can see what Blender carries
-        /// without guessing; the values come through Attribute Get.</summary>
+        /// without guessing; the values come through Get Attribute.</summary>
         public static List<string> AttributeNames(List<Dictionary<string, object>> attributes)
         {
             var names = new List<string>();

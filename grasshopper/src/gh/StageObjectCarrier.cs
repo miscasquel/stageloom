@@ -18,6 +18,7 @@ namespace Stageloom
         public List<Dictionary<string, object>> Collections;
         public List<Dictionary<string, object>> Materials;
         public string MetadataJson;
+        public bool PlacementOnly;
     }
 
     public static class StageObjectCarrier
@@ -28,11 +29,13 @@ namespace Stageloom
         public static string CreateAttachment(
             Dictionary<string, object> record,
             List<Dictionary<string, object>> collections,
-            List<Dictionary<string, object>> materials)
+            List<Dictionary<string, object>> materials,
+            bool placementOnly = false)
         {
             if (record == null) return "";
             var packet = new Dictionary<string, object>();
             packet["format"] = MetadataFormat;
+            if (placementOnly) packet["placement_only"] = true;
             packet["object"] = record;
             packet["collections"] = collections ?? new List<Dictionary<string, object>>();
             packet["materials"] = materials ?? new List<Dictionary<string, object>>();
@@ -55,6 +58,8 @@ namespace Stageloom
                 attachment.Record = record;
                 attachment.Collections = RecordList(Json.Get(packet, "collections"));
                 attachment.Materials = RecordList(Json.Get(packet, "materials"));
+                object placementOnly = Json.Get(packet, "placement_only");
+                attachment.PlacementOnly = placementOnly is bool && (bool)placementOnly;
                 return attachment;
             }
             catch (JsonException)
@@ -74,6 +79,12 @@ namespace Stageloom
                 if (record != null) result.Add(record);
             }
             return result;
+        }
+
+        public static bool IsMetadataName(string name)
+        {
+            return string.IsNullOrEmpty(name)
+                || string.Equals(name, MetadataKey, StringComparison.Ordinal);
         }
 
         public static string GetMetadata(IGH_Goo goo)
@@ -116,6 +127,18 @@ namespace Stageloom
             return null;
         }
 
+        private static bool IsManagedKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+            return key == MetadataKey
+                || key == "stageloom.version"
+                || key == "stageloom.kind"
+                || key == "stageloom.name"
+                || key == "stageloom.path"
+                || key == "stageloom.material_slots"
+                || key.StartsWith("stageloom.id.", StringComparison.Ordinal);
+        }
+
         public static ModelObject Attach(IGH_Goo geometry, string metadata)
         {
             if (geometry == null) return null;
@@ -130,15 +153,22 @@ namespace Stageloom
             {
                 foreach (KeyValuePair<string, string> pair in existing.UserText)
                 {
-                    if (pair.Key == MetadataKey) continue;
+                    if (IsManagedKey(pair.Key)) continue;
                     pairs.Add(pair);
                 }
             }
-            if (!string.IsNullOrEmpty(metadata))
+            StageAttachment attachment = ParseAttachment(metadata);
+            if (attachment != null)
+            {
+                AddReadableUserText(pairs, attachment);
                 pairs.Add(new KeyValuePair<string, string>(MetadataKey, metadata));
+            }
+            else if (!string.IsNullOrEmpty(metadata))
+            {
+                pairs.Add(new KeyValuePair<string, string>(MetadataKey, metadata));
+            }
             attributes.UserText = new ModelUserText(pairs);
 
-            StageAttachment attachment = ParseAttachment(metadata);
             if (attachment != null)
             {
                 string name = Json.GetString(attachment.Record, "name");
@@ -154,6 +184,64 @@ namespace Stageloom
                 }
             }
             return new ModelObject(attributes);
+        }
+
+        private static void AddReadableUserText(List<KeyValuePair<string, string>> pairs,
+                                                StageAttachment attachment)
+        {
+            pairs.Add(new KeyValuePair<string, string>("stageloom.version", "1"));
+            string kind = Json.GetString(attachment.Record, "kind");
+            if (!string.IsNullOrEmpty(kind))
+                pairs.Add(new KeyValuePair<string, string>("stageloom.kind", kind));
+            string name = Json.GetString(attachment.Record, "name");
+            if (!string.IsNullOrEmpty(name))
+                pairs.Add(new KeyValuePair<string, string>("stageloom.name", name));
+            List<string> path = PrimaryPath(attachment.Record, attachment.Collections);
+            if (path.Count > 0)
+                pairs.Add(new KeyValuePair<string, string>("stageloom.path",
+                    string.Join("::", path.ToArray())));
+            var ids = Json.Get(attachment.Record, "ids") as Dictionary<string, object>;
+            if (ids != null)
+            {
+                var keys = new List<string>(ids.Keys);
+                keys.Sort(StringComparer.Ordinal);
+                foreach (string key in keys)
+                {
+                    string value = ids[key] as string;
+                    if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(value))
+                        pairs.Add(new KeyValuePair<string, string>(
+                            "stageloom.id." + key, value));
+                }
+            }
+            var slots = Json.Get(attachment.Record, "slots") as List<object>;
+            if (slots != null && slots.Count > 0)
+            {
+                var names = new List<object>();
+                foreach (object slot in slots)
+                {
+                    if (slot is long && (long)slot >= 0
+                        && (long)slot < attachment.Materials.Count)
+                    {
+                        names.Add(Json.GetString(
+                            attachment.Materials[(int)(long)slot], "name") ?? "");
+                    }
+                    else names.Add(null);
+                }
+                pairs.Add(new KeyValuePair<string, string>("stageloom.material_slots",
+                    Json.WriteCanonical(names)));
+            }
+        }
+
+        /// <summary>Ensure Stage In/Out output items are native ModelObjects.
+        /// Existing annotated ModelObjects pass through untouched when no new
+        /// metadata is supplied.</summary>
+        public static IGH_Goo EnsureModel(IGH_Goo geometry, string metadata)
+        {
+            if (geometry == null) return null;
+            ModelObject existing = geometry as ModelObject;
+            if (existing != null && string.IsNullOrEmpty(metadata)) return existing;
+            ModelObject attached = Attach(geometry, metadata);
+            return attached != null ? (IGH_Goo)attached : geometry;
         }
 
         public static List<string> PrimaryPath(Dictionary<string, object> record,
@@ -271,6 +359,7 @@ namespace Stageloom
             var materialIndex = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (StageAttachment attachment in attachments)
             {
+                if (attachment.PlacementOnly) continue;
                 foreach (Dictionary<string, object> material in attachment.Materials)
                 {
                     if (material == null) continue;
@@ -287,6 +376,7 @@ namespace Stageloom
             var collectionIndex = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (StageAttachment attachment in attachments)
             {
+                if (attachment.PlacementOnly) continue;
                 for (int i = 0; i < attachment.Collections.Count; i++)
                 {
                     Dictionary<string, object> record = attachment.Collections[i];
@@ -304,6 +394,11 @@ namespace Stageloom
             var localCollectionMaps = new Dictionary<StageAttachment, int[]>();
             foreach (StageAttachment attachment in attachments)
             {
+                if (attachment.PlacementOnly)
+                {
+                    localCollectionMaps[attachment] = new int[attachment.Collections.Count];
+                    continue;
+                }
                 var map = new int[attachment.Collections.Count];
                 for (int i = 0; i < map.Length; i++)
                 {
@@ -322,6 +417,7 @@ namespace Stageloom
             for (int a = 0; a < attachments.Count; a++)
             {
                 StageAttachment attachment = attachments[a];
+                if (attachment.PlacementOnly) continue;
                 int[] map = localCollectionMaps[attachment];
                 for (int i = 0; i < attachment.Collections.Count; i++)
                 {
@@ -349,11 +445,15 @@ namespace Stageloom
                     }
                 }
             }
+            var seenRecords = new HashSet<string>(StringComparer.Ordinal);
             for (int a = 0; a < attachments.Count; a++)
             {
                 StageAttachment attachment = attachments[a];
+                if (attachment.PlacementOnly) continue;
+                string recordKey = Json.WriteCanonical(attachment.Record);
+                if (!seenRecords.Add(recordKey)) continue;
                 Dictionary<string, object> record =
-                    Json.Parse(Json.WriteCanonical(attachment.Record)) as Dictionary<string, object>;
+                    Json.Parse(recordKey) as Dictionary<string, object>;
                 var slots = Json.Get(record, "slots") as List<object>;
                 if (slots != null)
                 {

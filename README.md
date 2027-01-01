@@ -74,9 +74,11 @@ loop.
   vectors, colours, quaternions, matrices - every type, on every mesh domain)
   travel with the geometry: Stage In attaches them to the Rhino geometry and
   lists their names on its `Attributes` output, Stage Out sends back what the
-  graph attached. **Attribute Get** and **Attribute Set** read and write them in
-  Grasshopper. The active colour attribute and edge creases keep their native
-  channels (vertex colours, SubD tags).
+  graph attached. **Get Attribute** and **Store Attribute** read and write them
+  in Grasshopper, and with an empty name (or the reserved `stageloom.metadata`
+  key) carry the Stageloom object metadata package across native operations.
+  The active colour attribute and edge creases keep their native channels
+  (vertex colours, SubD tags).
 - **Blocks (instances).** Blender's instanced geometry crosses as Grasshopper
   block definitions and instances, built graph-side with no document write;
   nested and multi-part blocks work both ways. On the Blender side each
@@ -146,7 +148,7 @@ flowchart TB
     end
 
     subgraph GH["Rhino 9 / Grasshopper plugin"]
-        Comps["Stage In, Stage Out, Param<br/>Attribute Get/Set, Connection"] --> Slots["Stage slots + scheduler<br/>StageRegistry, StageSlot,<br/>ProtocolHandler, RequestScheduler"]
+        Comps["Stage In, Stage Out, Param<br/>Get/Store Attribute, Connection"] --> Slots["Stage slots + scheduler<br/>StageRegistry, StageSlot,<br/>ProtocolHandler, RequestScheduler"]
         Link["MiniWsClient · LinkConnection"] --> Slots
         Slots --> CoreG["C# core<br/>codec, conversion<br/>attributes, instances"]
     end
@@ -494,17 +496,20 @@ slots, per-element slot indices and material viewport/PBR records across the
 loop under the additive `objects/1` protocol capability. Users work with
 native objects on both platforms; there is no separate Stageloom object type.
 
-- **Stage In** appends one native `Geometry` output of Grasshopper
-  `ModelObject`s carrying geometry, native layers/materials and namespaced
-  custom data in UserText, including nested collection/block members and
+- **Stage In** emits one native Model Object `Geometry` output of Grasshopper
+  `ModelObject`s carrying geometry, names and layers plus namespaced custom
+  data (readable `stageloom.*` UserText fields and the lossless
+  `stageloom.metadata` payload), including nested collection/block members and
   placements. `Request ID`, `Status` and `Message` stay. The existing
   `Attributes` output is deprecated for the next release and removed in 1.0;
-  use the `Read Attributes` node instead.
+  use `Get Attribute` instead.
 - **Stage Out** consumes native model objects/geometry and reads their
   Stageloom metadata to rebuild Blender objects, collections and materials.
   Native Grasshopper components that strip model-object metadata can optionally
-  be bracketed by `Read Attributes` / `Write Attributes` to carry metadata
-  across the operation and rebuild native `ModelObject`s.
+  be bracketed by `Get Attribute` / `Store Attribute`: leave `Name` empty (or
+  use `stageloom.metadata`) to read the metadata package before the operation
+  and rebuild native `ModelObject`s after it. Named geometry attributes use the
+  same pair with their normal names.
 - **Blender** materializes stage-suffixed prototypes (`<name>-<stage key>`)
   in a stage-owned collection tree, reuses unchanged materials, copies changed
   materials copy-on-write (`<material>-<stage key>`) and applies style-only
@@ -514,11 +519,11 @@ native objects on both platforms; there is no separate Stageloom object type.
   and material. Layers project collection primary paths; material-less objects
   stay `ByLayer` and layer colours never become synthetic materials.
 
-There are no mandatory hierarchy/material converter nodes. Only `Read
-Attributes` and `Write Attributes` are added as optional data nodes; the
-existing generic `Attribute Get` / `Attribute Set` remain for ordinary named
-geometry attributes. Rhino document interaction uses native bake/model-object
-and selection components rather than Stageloom utility nodes.
+There are no mandatory hierarchy/material converter nodes. `Get Attribute`
+and `Store Attribute` unify ordinary named geometry attributes with the
+metadata transport package on one optional pair. Rhino document interaction
+uses native bake/model-object and selection components rather than Stageloom
+utility nodes.
 
 First-cut edges: multiple material slots survive in records and custom data,
 while Rhino uses the primary native material and warns about extra slots;

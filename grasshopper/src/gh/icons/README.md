@@ -28,8 +28,8 @@ Used by:
 | `export` | `EXPORT` | Stage Out |
 | `preset` | `PRESET` | Param |
 | `pointcloud_data` | `POINTCLOUD_DATA` | Point Cloud Points |
-| `spreadsheet` | `SPREADSHEET` | Attribute Get |
-| `mod_data_transfer` | `MOD_DATA_TRANSFER` | Attribute Set |
+| `spreadsheet` | `SPREADSHEET` | Get Attribute |
+| `mod_data_transfer` | `MOD_DATA_TRANSFER` | Store Attribute |
 | `file_blend` | `FILE_BLEND` | the Grasshopper ribbon tab |
 
 The Blender panel uses the same glyphs where it mirrors these concepts:

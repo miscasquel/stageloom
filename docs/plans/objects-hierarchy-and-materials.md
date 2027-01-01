@@ -15,12 +15,13 @@ because it has not shipped.
    native attributes and Stageloom custom data.
 2. Stage In keeps `Request ID`, `Status`, `Message` and one geometry output.
    Its existing `Attributes` output remains for the next release, is marked
-   deprecated, and is removed in 1.0. Use `Read Attributes` instead.
+   deprecated, and is removed in 1.0. Use `Get Attribute` instead.
 3. Grasshopper migration covers only released 0.9.1 component archives.
    Interim branch-only archives are not a compatibility target.
 4. Native Grasshopper operations strip object metadata. Optional external
-   `Read Attributes` / `Write Attributes` nodes carry metadata across those
-   operations and rebuild native `ModelObject`s with the metadata reattached.
+   the unified `Get Attribute` / `Store Attribute` nodes carry metadata across
+   those operations and rebuild native `ModelObject`s with the metadata
+   reattached.
 5. Stageloom metadata lives in native Rhino UserData/UserText (namespaced,
    versioned payload) on objects, block definition members, placements,
    layers and materials.
@@ -171,7 +172,7 @@ Outputs:
 - `Status`
 - `Message`
 - `Attributes` — **deprecated**, retained for the next release only; documented
-  as removed in 1.0. Use `Read Attributes` instead.
+  as removed in 1.0. Use `Get Attribute` instead.
 
 Removed from the branch implementation:
 
@@ -200,25 +201,27 @@ unambiguous, warn where ambiguous, and never invent native identity.
 
 ### 5.3 Optional data nodes
 
-Only two external-wire nodes are provided (plus unchanged generic
-`Attribute Get`/`Attribute Set` for ordinary named geometry attributes):
+The existing generic attribute components are unified with metadata transport
+and named like Blender's attribute nodes. Only one pair is provided:
 
-- **Read Attributes**
+- **Get Attribute**
   - Input: native `ModelObject`/geometry (including block definition members
-    where exposed).
-  - Output: a canonical metadata attachment package per object (identity,
-    origin, collections, material slots/indices, unknown fields), plus a
-    material reference table where needed.
-  - Also reads the native object data needed to reconstruct the attachment
-    after native nodes.
+    where exposed) and an attribute name.
+  - With a geometry attribute name, output the values on the existing Blender
+    type/domain channels.
+  - With an empty name or the reserved `stageloom.metadata` key, output the
+    canonical Stageloom attachment package for the object (identity, origin,
+    collections, material slots/indices, unknown fields) as a string value.
 
-- **Write Attributes**
-  - Inputs: transformed geometry (or existing model objects) plus attachment
-    packages from `Read Attributes` (or rebuilt by the node).
-  - Rebuilds/wraps native `ModelObject`s with the metadata reattached, including
-    native layers/materials and nested block references where supported.
-  - Matching policy: explicit item/list/tree pairing; mismatches warn and fall
-    back safely rather than attaching metadata to the wrong object.
+- **Store Attribute**
+  - Inputs: geometry/model object, name, values and optional domain.
+  - With a geometry attribute name, store the named attribute on the geometry
+    as before.
+  - With an empty name or the reserved `stageloom.metadata` key, rebuild/wrap a
+    native `ModelObject` with the metadata reattached, including native
+    layers/names and nested block references where supported.
+  - Mismatches and invalid packages warn and fall back safely rather than
+    attaching metadata to the wrong object.
 
 These nodes are optional; direct Stage In → native nodes → Stage Out works
 when native components preserve model objects.
@@ -346,8 +349,8 @@ Removed from the branch:
    - Rework Stage Out to consume native objects/definitions/placements.
    - Remove StageObject/StageMaterial goos, Objects/Materials trees and branch
      utility components.
-   - Add `Read Attributes` and `Write Attributes` optional nodes with explicit
-     list/tree matching.
+   - Unify the existing generic attribute pair with metadata transport as
+     `Get Attribute` and `Store Attribute`.
    - Migration tests from 0.9.1 archives.
 
 4. **Blender reconciliation**
@@ -381,9 +384,9 @@ Removed from the branch:
   `ModelObject`s; wiring directly to native model-object/layer/material/
   user-text nodes and back to Stage Out works without mandatory Stageloom
   nodes.
-- **Read/Write Attributes:** after a native GH operation strips metadata,
-  `Read Attributes` → operation → `Write Attributes` restores native objects
-  with identities, layers, materials and custom data; mismatches warn.
+- **Get/Store Attribute:** after a native GH operation strips metadata,
+  `Get Attribute` → operation → `Store Attribute` restores native objects with
+  identities, layers, materials and custom data; mismatches warn.
 - **Nested blocks:** collection instances and nested blocks preserve every
   member and placement identity/name/layer/material; shared definitions stay
   shared, placements distinct; no catch-all layer.
@@ -416,4 +419,4 @@ Removed from the branch:
 - Exact canonical attachment JSON layout and whether any existing branch wire
   names remain useful.
 - Native GH node behavior for metadata preservation across common transforms;
-  preferred pairing policy in `Write Attributes`.
+  name/metadata handling in `Store Attribute`.

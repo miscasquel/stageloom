@@ -345,9 +345,10 @@ compact decode.
 ## objects/1 first-cut edges (2027-01-01)
 
 - **Native Grasshopper operations strip ModelObject metadata.** Use the
-  optional `Read Attributes` → native operation → `Write Attributes` wire, or
-  rebuild the native objects; plain unannotated geometry falls back to the
-  stage/default object record with a warning.
+  optional `Get Attribute` (leave Name empty or use `stageloom.metadata`) →
+  native operation → `Store Attribute` wire, or rebuild the native objects;
+  plain unannotated geometry falls back to the stage/default object record with
+  a warning.
 - **Material image textures are not transferred.** The material wire subset is
   viewport colour plus base/metallic/roughness/alpha/emission; image nodes warn
   on Blender extraction and use the fallback colour. Blender-only fields stay
@@ -368,4 +369,4 @@ compact decode.
   material-less on readback and never synthesize a material from a layer
   colour.
 - **Stage In `Attributes` output is deprecated** for one release in favour of
-  `Read Attributes` and will be removed in 1.0.
+  `Get Attribute` and will be removed in 1.0.

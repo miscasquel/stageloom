@@ -18,14 +18,17 @@ Notable changes to this project, following
 ### Added
 
 - **Objects, collections, materials and hierarchy (`objects/1`).** Stage In
-  emits one native Grasshopper `ModelObject` geometry output carrying
-  metadata as namespaced UserText, including nested block members and
-  placements; Stage Out consumes native objects directly. Optional `Read
-  Attributes` / `Write Attributes` nodes carry metadata across native
-  Grasshopper operations and rebuild native `ModelObject`s. Blender keeps
-  stage-suffixed helpers, material reuse/copy-on-write, style-only updates and
-  rollback. The Stage In `Attributes` output is deprecated for one release and
-  removed in 1.0. Removed the branch's custom object/material nodes and Rhino
+  emits one native Model Object `Geometry` output carrying readable
+  `stageloom.*` UserText custom data and the lossless attachment payload,
+  including nested block members and placements; Stage Out consumes native
+  objects directly. The existing attribute pair is unified and renamed `Get
+  Attribute` / `Store Attribute`: named geometry attributes keep their
+  Blender-style type/domain channels, while an empty name or the reserved
+  `stageloom.metadata` key carries metadata across native Grasshopper
+  operations and rebuilds native `ModelObject`s. Blender keeps stage-suffixed
+  helpers, material reuse/copy-on-write, style-only updates and rollback. The
+  Stage In `Attributes` output is deprecated for one release and removed in
+  1.0. Removed the branch's custom object/material nodes and Rhino
   projection/readback/query utilities.
 - Protocol v1 gains the additive `objects/1` capability, object/collection/
   material header tables, placement-object rows, per-element material index

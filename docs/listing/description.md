@@ -27,8 +27,9 @@ in the stack, where it composes with native modifiers in either order.
 
 - Geometry both ways: meshes, curves, point clouds, SubD control cages, and
   Breps (meshed on the way out, with a warning).
-- Named attributes travel with the geometry; Attribute Get and Attribute Set
-  read and write them inside a definition.
+- Named attributes travel with the geometry; Get Attribute and Store Attribute
+  read and write them inside a definition, and carry Stageloom object metadata
+  across native Grasshopper operations.
 - Blender instances cross as Grasshopper blocks, nested and multi-part
   definitions included.
 - Param components expose float, int, bool, vector, colour, value-list and text
@@ -60,7 +61,7 @@ https://github.com/miscasquel/stageloom.
 
 **Summary:**
 
-Stage In, Stage Out, Param, Attribute Get/Set and the Stageloom Connection
+Stage In, Stage Out, Param, Get/Store Attribute and the Stageloom Connection
 component. Grasshopper becomes the solver behind a Blender modifier stack:
 Blender sends geometry, the definition runs on each edit or frame, and the
 result returns through one generic Geometry input and output. Parameters,

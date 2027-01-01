@@ -16,11 +16,14 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Threading;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Data;
 using Grasshopper.Kernel.Parameters;
 using Grasshopper.Kernel.Types;
+using Grasshopper.Rhinoceros.Model;
+using Grasshopper.Rhinoceros.Model.Params;
 using GH_IO.Serialization;
 using Stageloom.Core;
 using Rhino.Geometry;
@@ -87,6 +90,7 @@ namespace Stageloom.Tests.Console
             RunAttributeColourTests();
             RunComponentMigrationTests();
             RunObjectCarrierTests();
+            RunUnifiedAttributeTests();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -145,6 +149,223 @@ namespace Stageloom.Tests.Console
                     attachment.Record, attachment.Collections).ToArray()) == "Furniture/Chairs", "");
             Check("attachment parser rejects malformed text",
                 StageObjectCarrier.ParseAttachment("not-json") == null, "");
+
+            var stageIn = new StageInComponent();
+            Check("Stage In Geometry is a native ModelObject output parameter",
+                stageIn.Params.Output.Count == 5
+                && stageIn.Params.Output[0] is Param_ModelObject
+                && stageIn.Params.Output[0].Name == "Geometry",
+                stageIn.Params.Output[0].GetType().FullName);
+
+            // A minimal attachment without a name or path can be exercised in
+            // this process without RhinoCore: only ModelContentName needs the
+            // native name-path separator. Geometry stays the same GH_Mesh.
+            var minimalRecord = new Dictionary<string, object>();
+            minimalRecord["ids"] = new Dictionary<string, object> { { "blender", "OBJECT:Chair" } };
+            minimalRecord["name"] = "";
+            minimalRecord["kind"] = "geometry";
+            minimalRecord["geometry"] = "base";
+            minimalRecord["collections"] = new List<object>();
+            minimalRecord["primary_path"] = new List<object>();
+            minimalRecord["slots"] = new List<object>();
+            string minimalJson = StageObjectCarrier.CreateAttachment(
+                minimalRecord, new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>());
+            GH_Mesh mesh = (GH_Mesh)FormatterServices.GetUninitializedObject(typeof(GH_Mesh));
+            IGH_Goo wrapped = StageObjectCarrier.EnsureModel(mesh, minimalJson);
+            ModelObject model = wrapped as ModelObject;
+            Check("objects/1 carrier: EnsureModel wraps geometry as a native ModelObject",
+                model != null, wrapped == null ? "null" : wrapped.GetType().FullName);
+            Check("ModelObject carries namespaced readable custom data and payload",
+                model != null
+                && HasUserText(model, "stageloom.metadata", minimalJson)
+                && HasUserText(model, "stageloom.version", "1")
+                && HasUserText(model, "stageloom.kind", "geometry")
+                && HasUserText(model, "stageloom.id.blender", "OBJECT:Chair"),
+                model == null || model.UserText == null ? "no user text" : UserTextText(model));
+            Check("ModelObject keeps its native geometry",
+                model != null && object.ReferenceEquals(ModelGeometry(model), mesh), "");
+            Check("EnsureModel leaves an already native ModelObject alone",
+                model != null && object.ReferenceEquals(
+                    StageObjectCarrier.EnsureModel(model, ""), model), "");
+
+            List<Dictionary<string, object>> objectTable, collectionTable, materialTable;
+            StageObjectCarrier.CollectTables(new IGH_Goo[]
+            {
+                model, StageObjectCarrier.Attach(mesh, minimalJson),
+            }, out objectTable, out collectionTable, out materialTable);
+            Check("duplicate wrapped geometry collapses to one object record",
+                objectTable.Count == 1, "objects=" + objectTable.Count);
+
+            var nestedObjects = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object> { { "ids", new Dictionary<string, object> { { "blender", "OBJECT:Base" } } },
+                    { "name", "Base" }, { "kind", "geometry" }, { "geometry", "base" },
+                    { "collections", new List<object>() }, { "primary_path", new List<object>() }, { "slots", new List<object>() } },
+                new Dictionary<string, object> { { "ids", new Dictionary<string, object> { { "blender", "OBJECT:Nested" } } },
+                    { "name", "Nested" }, { "kind", "geometry" }, { "geometry", new Dictionary<string, object> { { "definition", 0L } } },
+                    { "collections", new List<object>() }, { "primary_path", new List<object>() }, { "slots", new List<object>() } },
+            };
+            var provider = new StageMetadataProvider(nestedObjects,
+                new List<Dictionary<string, object>>(), new List<Dictionary<string, object>>(),
+                new List<Section> { Section.U32("idef.0.inst.object", new uint[] { 1 }) });
+            Check("nested placement rows map to their object attachment",
+                !string.IsNullOrEmpty(provider.DefinitionPlacementAttachment(0, 0)), "");
+
+            // Bare collection placements carry NO_OBJECT (0xFFFFFFFF) in the
+            // wire protocol. Stage In still wraps them in native ModelObjects
+            // with a placement-only attachment carrying readable custom data.
+            var collectionProvider = new StageMetadataProvider(
+                new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>(),
+                new List<Section>
+                {
+                    Section.U32("inst.ref_def", new uint[] { 0 }),
+                    Section.U32("inst.object", new uint[] { 0xFFFFFFFFu }),
+                },
+                new List<object>
+                {
+                    new Dictionary<string, object> { { "name", "ChairDef" } },
+                });
+            string placementJson = collectionProvider.PlacementAttachment(0);
+            StageAttachment placement = StageObjectCarrier.ParseAttachment(placementJson);
+            Check("bare collection placement gets a placement-only attachment",
+                placement != null && placement.PlacementOnly
+                && Json.GetString(placement.Record, "kind") == "instance"
+                && Json.GetString(placement.Record, "name") == "ChairDef",
+                placementJson);
+            // Name assignment needs RhinoCore's ModelContentName separator;
+            // exercise the attachment wrapper itself without native names here.
+            var unnamedPlacementProvider = new StageMetadataProvider(
+                new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>(),
+                new List<Section>
+                {
+                    Section.U32("inst.ref_def", new uint[] { 0 }),
+                    Section.U32("inst.object", new uint[] { 0xFFFFFFFFu }),
+                },
+                new List<object>
+                {
+                    new Dictionary<string, object> { { "name", "" } },
+                });
+            string unnamedPlacementJson = unnamedPlacementProvider.PlacementAttachment(0);
+            IGH_Goo placementModel = StageObjectCarrier.EnsureModel(mesh, unnamedPlacementJson);
+            Check("bare collection placement becomes a ModelObject with custom data",
+                placementModel is ModelObject
+                && HasUserText((ModelObject)placementModel, "stageloom.kind", "instance")
+                && HasUserText((ModelObject)placementModel, "stageloom.metadata", unnamedPlacementJson), "");
+            StageObjectCarrier.CollectTables(new IGH_Goo[] { placementModel },
+                out objectTable, out collectionTable, out materialTable);
+            Check("placement-only attachments do not invent object-table records",
+                objectTable.Count == 0, "objects=" + objectTable.Count);
+        }
+
+        private static void RunUnifiedAttributeTests()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("unified Get/Store Attribute");
+            var minimalRecord = new Dictionary<string, object>();
+            minimalRecord["ids"] = new Dictionary<string, object> { { "blender", "OBJECT:Chair" } };
+            minimalRecord["name"] = "";
+            minimalRecord["kind"] = "geometry";
+            minimalRecord["geometry"] = "base";
+            minimalRecord["collections"] = new List<object>();
+            minimalRecord["primary_path"] = new List<object>();
+            minimalRecord["slots"] = new List<object>();
+            string metadata = StageObjectCarrier.CreateAttachment(
+                minimalRecord, new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>());
+            GH_Mesh mesh = (GH_Mesh)FormatterServices.GetUninitializedObject(typeof(GH_Mesh));
+            ModelObject model = StageObjectCarrier.Attach(mesh, metadata);
+
+            var get = new GetAttributeHarness();
+            Check("Get Attribute keeps its 0.9.1 component GUID",
+                get.ComponentGuid == new Guid("e5b4c3d2-6f70-4b81-9d2e-1f2a3b4c5d67"), "");
+            Check("Get Attribute takes the Blender name and existing declaration",
+                get.Name == "Get Attribute" && get.NickName == "Get Attr"
+                && InputNames(get) == "Geometry,Name" && OutputNames(get) == "Values,Type,Domain",
+                InputNames(get) + " -> " + OutputNames(get));
+
+            var getDa = new FakeDa(get);
+            getDa.Inputs["Geometry"] = model;
+            get.Run(getDa);
+            IList getValues = OutputValue(getDa, "Values") as IList;
+            Check("Get Attribute reads Stageloom metadata when Name is empty",
+                getValues != null && getValues.Count == 1
+                && ((GH_String)getValues[0]).Value == metadata
+                && Output(getDa, "Type") == "String"
+                && Output(getDa, "Domain") == "Object",
+                "values=" + (getValues == null ? "null" : getValues.Count.ToString())
+                + " type=" + Output(getDa, "Type") + " domain=" + Output(getDa, "Domain"));
+
+            var getNamedDa = new FakeDa(get);
+            getNamedDa.Inputs["Geometry"] = model;
+            getNamedDa.Inputs["Name"] = "stageloom.metadata";
+            get.Run(getNamedDa);
+            IList namedValues = OutputValue(getNamedDa, "Values") as IList;
+            Check("Get Attribute reads the reserved metadata key",
+                namedValues != null && namedValues.Count == 1
+                && ((GH_String)namedValues[0]).Value == metadata, "");
+
+            var store = new StoreAttributeHarness();
+            Check("Store Attribute keeps its 0.9.1 component GUID",
+                store.ComponentGuid == new Guid("f6c5d4e3-7081-4c92-ae3f-2a3b4c5d6e78"), "");
+            Check("Store Attribute takes the Blender name and declaration",
+                store.Name == "Store Attribute" && store.NickName == "Store Attr"
+                && InputNames(store) == "Geometry,Name,Values,Domain"
+                && OutputNames(store) == "Geometry",
+                InputNames(store) + " -> " + OutputNames(store));
+
+            var storeDa = new FakeDa(store);
+            storeDa.Inputs["Geometry"] = mesh;
+            storeDa.Inputs["Values"] = new List<IGH_Goo> { new GH_String(metadata) };
+            store.Run(storeDa);
+            ModelObject restored = OutputValue(storeDa, "Geometry") as ModelObject;
+            Check("Store Attribute rebuilds a native ModelObject with metadata",
+                restored != null && StageObjectCarrier.GetMetadata(restored) == metadata,
+                restored == null ? "not a ModelObject" : StageObjectCarrier.GetMetadata(restored));
+
+            var storeNamedDa = new FakeDa(store);
+            storeNamedDa.Inputs["Geometry"] = mesh;
+            storeNamedDa.Inputs["Name"] = "stageloom.metadata";
+            storeNamedDa.Inputs["Values"] = new List<IGH_Goo> { new GH_String(metadata) };
+            store.Run(storeNamedDa);
+            ModelObject namedRestored = OutputValue(storeNamedDa, "Geometry") as ModelObject;
+            Check("Store Attribute accepts the reserved metadata key",
+                namedRestored != null && StageObjectCarrier.GetMetadata(namedRestored) == metadata, "");
+        }
+
+        private static bool HasUserText(ModelObject model, string key, string expected)
+        {
+            string value;
+            return model.UserText != null
+                && model.UserText.TryGetValue(key, out value) && value == expected;
+        }
+
+        private static string UserTextText(ModelObject model)
+        {
+            var parts = new List<string>();
+            foreach (KeyValuePair<string, string> pair in model.UserText)
+                parts.Add(pair.Key + "=" + (pair.Value == null ? "" : pair.Value.Length.ToString()));
+            return string.Join(",", parts.ToArray());
+        }
+
+        private static object ModelGeometry(ModelObject model)
+        {
+            ModelObject.Attributes attributes = model.ToAttributes();
+            if (attributes == null) return null;
+            PropertyInfo geometry = typeof(ModelObject.Attributes).GetProperty(
+                "Geometry", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            return geometry == null ? null : geometry.GetValue(attributes, null);
+        }
+
+        private static string OutputNames(GH_Component component)
+        {
+            var names = new List<string>();
+            foreach (IGH_Param output in component.Params.Output) names.Add(output.Name);
+            return string.Join(",", names.ToArray());
         }
 
         private static void RunStageInSuccess(FakeServer server, StageInHarness component)
@@ -2619,6 +2840,16 @@ namespace Stageloom.Tests.Console
             }
             _failures++;
             System.Console.WriteLine("FAIL " + what + (detail.Length > 0 ? ": " + detail : ""));
+        }
+
+        private sealed class GetAttributeHarness : GetAttributeComponent
+        {
+            public void Run(IGH_DataAccess da) { SolveInstance(da); }
+        }
+
+        private sealed class StoreAttributeHarness : StoreAttributeComponent
+        {
+            public void Run(IGH_DataAccess da) { SolveInstance(da); }
         }
 
         private sealed class StageInHarness : StageInComponent

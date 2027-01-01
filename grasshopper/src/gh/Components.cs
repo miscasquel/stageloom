@@ -15,6 +15,7 @@ using Grasshopper.Kernel.Data;
 using Grasshopper.Kernel.Types;
 using Rhino;
 using Rhino.Geometry;
+using Grasshopper.Rhinoceros.Model.Params;
 using Stageloom.Core;
 
 namespace Stageloom
@@ -55,16 +56,16 @@ namespace Stageloom
             // order. A stage that returns a single mesh still feeds item-access
             // mesh components the way it always did, and mixed outputs no longer
             // require the user to pick the right typed output.
-            p.AddGenericParameter("Geometry", "G",
-                "Everything Blender sent, in order: mesh, SubD cage, curves, point cloud",
+            p.AddParameter(new Param_ModelObject(), "Geometry", "G",
+                "Everything Blender sent as native ModelObjects, in order: mesh, SubD cage, curves, point cloud, block instances",
                 GH_ParamAccess.list);
             p.AddTextParameter("Request ID", "R", "The request this geometry answers", GH_ParamAccess.item);
             p.AddTextParameter("Status", "S", "Stage status", GH_ParamAccess.item);
             p.AddTextParameter("Message", "M", "Diagnostics from the stage", GH_ParamAccess.item);
-            // Deprecated for one release: use Read Attributes instead. Removed
+            // Deprecated for one release: use Get Attribute instead. Removed
             // in 1.0.
             p.AddTextParameter("Attributes", "A",
-                "Deprecated: attribute names carried with this geometry. Use Read Attributes instead.",
+                "Deprecated: attribute names carried with this geometry. Use Get Attribute instead.",
                 GH_ParamAccess.list);
         }
 
@@ -135,7 +136,7 @@ namespace Stageloom
                             delegate(string warning)
                             {
                                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, warning);
-                            }, new StageMetadataProvider(held.Objects, held.Collections, held.Materials, held.Sections));
+                            }, new StageMetadataProvider(held.Objects, held.Collections, held.Materials, held.Sections, held.Definitions));
                     }, out error))
                 {
                     // A malformed frame must not escape SolveInstance: Stage In

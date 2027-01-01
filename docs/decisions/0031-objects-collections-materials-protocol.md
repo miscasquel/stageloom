@@ -105,9 +105,13 @@ Stage Out consumes native `ModelObject`s/geometry and reconstructs the wire
 tables from their attachments. There is no custom `StageObject` or
 `StageMaterial` goo and no Objects/Materials tree wiring.
 
-`Read Attributes` and `Write Attributes` are optional data nodes that carry
+The existing generic attribute pair is unified with metadata transport as
+`Get Attribute` and `Store Attribute`: named attributes keep their Blender
+type/domain channels, while an empty name or the reserved
+`stageloom.metadata` key reads a canonical attachment package or rebuilds a
+native `ModelObject` with metadata reattached. These optional data nodes carry
 attachments across native Grasshopper operations that strip model-object
-attributes and rebuild native `ModelObject`s with metadata reattached. The
+attributes. The
 Stage In `Attributes` output is deprecated for one release and removed in 1.0;
 Rhino projection/readback/query utility nodes are removed because native
 Rhino/Grasshopper model-object, bake and selection components cover document

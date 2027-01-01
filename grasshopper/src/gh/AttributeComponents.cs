@@ -14,6 +14,7 @@ using System.Drawing;
 using System.Globalization;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
+using Grasshopper.Rhinoceros.Model;
 using Stageloom.Core;
 using Rhino.Geometry;
 
@@ -254,11 +255,11 @@ namespace Stageloom
 
     // ------------------------------------------------------------------- Get
 
-    public class AttributeGetComponent : MigratingComponentBase
+    public class GetAttributeComponent : MigratingComponentBase
     {
-        public AttributeGetComponent()
-            : base("Attribute Get", "Attr Get",
-                   "Reads one attribute carried by a geometry.",
+        public GetAttributeComponent()
+            : base("Get Attribute", "Get Attr",
+                   "Reads a named geometry attribute or the Stageloom object metadata from a native ModelObject/geometry.",
                    "Stageloom", "Attributes")
         {
         }
@@ -275,15 +276,18 @@ namespace Stageloom
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddGenericParameter("Geometry", "G", "Geometry to read from", GH_ParamAccess.item);
-            p.AddTextParameter("Name", "N", "Attribute name", GH_ParamAccess.item);
+            p.AddGenericParameter("Geometry", "G", "Geometry or native ModelObject to read from", GH_ParamAccess.item);
+            p.AddTextParameter("Name", "N",
+                "Attribute name; leave empty or use stageloom.metadata for the Stageloom object metadata",
+                GH_ParamAccess.item);
+            p[1].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
         {
             p.AddGenericParameter("Values", "V", "The values, one item per element (compound types flattened)", GH_ParamAccess.list);
-            p.AddTextParameter("Type", "T", "Attribute type (Float, Integer, Vector, 4x4 Matrix, ...)", GH_ParamAccess.item);
-            p.AddTextParameter("Domain", "D", "Attribute domain (Point, Edge, Face, Corner, ...)", GH_ParamAccess.item);
+            p.AddTextParameter("Type", "T", "Attribute type (String, Float, Integer, Vector, 4x4 Matrix, ...)", GH_ParamAccess.item);
+            p.AddTextParameter("Domain", "D", "Attribute domain (Object, Point, Edge, Face, Corner, ...)", GH_ParamAccess.item);
         }
 
         protected override void SolveInstance(IGH_DataAccess da)
@@ -296,36 +300,57 @@ namespace Stageloom
             var values = new List<IGH_Goo>();
             string type = "";
             string domain = "";
-            GeometryBase geometry = AttributeValues.GeometryOf(goo);
-            if (geometry == null)
+            if (StageObjectCarrier.IsMetadataName(name))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Geometry cannot carry attributes");
-            }
-            else if (string.IsNullOrEmpty(name))
-            {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Give the attribute a name");
-            }
-            else
-            {
-                object raw;
-                if (AttributeStore.TryGet(geometry, name, out type, out domain, out raw))
+                if (goo == null)
                 {
-                    values = AttributeValues.ToGoos(raw, type);
-                    // The outputs show Blender's own vocabulary: its data type
-                    // names ("Float", "4x4 Matrix", ...) and the domain as a
-                    // word ("Point", "Face", ...).
-                    type = AttributeStore.Label(type);
-                    domain = AttributeStore.DomainLabel(domain);
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Geometry cannot carry attributes");
                 }
                 else
                 {
-                    // Say what the geometry does carry: a name typo is otherwise
-                    // indistinguishable from attributes never arriving.
-                    string[] names = AttributeStore.Names(geometry);
-                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, names.Length == 0
-                        ? "This geometry carries no attributes"
-                        : "No attribute named " + name + ". This geometry carries: "
-                          + string.Join(", ", names));
+                    string metadata = StageObjectCarrier.GetMetadata(goo);
+                    if (string.IsNullOrEmpty(metadata))
+                    {
+                        AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                            "This object carries no Stageloom metadata");
+                    }
+                    else
+                    {
+                        values.Add(new GH_String(metadata));
+                        type = AttributeStore.Label("STRING");
+                        domain = "Object";
+                    }
+                }
+            }
+            else
+            {
+                GeometryBase geometry = AttributeValues.GeometryOf(goo);
+                if (geometry == null)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Geometry cannot carry attributes");
+                }
+                else
+                {
+                    object raw;
+                    if (AttributeStore.TryGet(geometry, name, out type, out domain, out raw))
+                    {
+                        values = AttributeValues.ToGoos(raw, type);
+                        // The outputs show Blender's own vocabulary: its data type
+                        // names ("Float", "4x4 Matrix", ...) and the domain as a
+                        // word ("Point", "Face", ...).
+                        type = AttributeStore.Label(type);
+                        domain = AttributeStore.DomainLabel(domain);
+                    }
+                    else
+                    {
+                        // Say what the geometry does carry: a name typo is otherwise
+                        // indistinguishable from attributes never arriving.
+                        string[] names = AttributeStore.Names(geometry);
+                        AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, names.Length == 0
+                            ? "This geometry carries no attributes"
+                            : "No attribute named " + name + ". This geometry carries: "
+                              + string.Join(", ", names));
+                    }
                 }
             }
             da.SetDataList("Values", values);
@@ -334,13 +359,13 @@ namespace Stageloom
         }
     }
 
-    // ------------------------------------------------------------------- Set
+    // ------------------------------------------------------------------- Store
 
-    public class AttributeSetComponent : MigratingComponentBase
+    public class StoreAttributeComponent : MigratingComponentBase
     {
-        public AttributeSetComponent()
-            : base("Attribute Set", "Attr Set",
-                   "Attaches an attribute to a geometry; Stage Out sends it to Blender.",
+        public StoreAttributeComponent()
+            : base("Store Attribute", "Store Attr",
+                   "Stores a named geometry attribute or the Stageloom object metadata on a native ModelObject/geometry.",
                    "Stageloom", "Attributes")
         {
         }
@@ -357,16 +382,23 @@ namespace Stageloom
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddGenericParameter("Geometry", "G", "Geometry to attach the attribute to", GH_ParamAccess.item);
-            p.AddTextParameter("Name", "N", "Attribute name", GH_ParamAccess.item);
-            p.AddGenericParameter("Values", "V", "One value per element: numbers, integers, booleans, texts, vectors or colours", GH_ParamAccess.list);
-            p.AddTextParameter("Domain", "D", "Point, Edge, Face or Corner (any case). Empty infers it from the value count.", GH_ParamAccess.item);
+            p.AddGenericParameter("Geometry", "G", "Geometry or native ModelObject to store the attribute on", GH_ParamAccess.item);
+            p.AddTextParameter("Name", "N",
+                "Attribute name; leave empty or use stageloom.metadata for the Stageloom object metadata",
+                GH_ParamAccess.item);
+            p.AddGenericParameter("Values", "V",
+                "One value per element (numbers, integers, booleans, texts, vectors or colours), or one Stageloom metadata text package",
+                GH_ParamAccess.list);
+            p.AddTextParameter("Domain", "D",
+                "Point, Edge, Face or Corner (any case). Empty infers it from the value count. Ignored for Stageloom metadata.",
+                GH_ParamAccess.item);
+            p[1].Optional = true;
             p[3].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
         {
-            p.AddGenericParameter("Geometry", "G", "The geometry, with the attribute attached", GH_ParamAccess.item);
+            p.AddGenericParameter("Geometry", "G", "The geometry or native ModelObject with the attribute attached", GH_ParamAccess.item);
         }
 
         protected override void SolveInstance(IGH_DataAccess da)
@@ -379,6 +411,55 @@ namespace Stageloom
             da.GetData("Name", ref name);
             da.GetDataList("Values", values);
             da.GetData("Domain", ref domain);
+
+            if (StageObjectCarrier.IsMetadataName(name))
+            {
+                if (goo == null)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Geometry cannot carry attributes");
+                    da.SetData("Geometry", null);
+                    return;
+                }
+                if (values.Count != 1)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                        values.Count == 0
+                            ? "Give the Stageloom metadata value"
+                            : "Stageloom metadata must be one text value");
+                    da.SetData("Geometry", goo);
+                    return;
+                }
+                string metadata = TextOf(values[0]);
+                if (metadata == null)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                        "Stageloom metadata must be a text value");
+                    da.SetData("Geometry", goo);
+                    return;
+                }
+                if (string.IsNullOrEmpty(metadata))
+                {
+                    da.SetData("Geometry", goo);
+                    return;
+                }
+                if (StageObjectCarrier.ParseAttachment(metadata) == null)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                        "Value is not a Stageloom metadata attachment");
+                    da.SetData("Geometry", goo);
+                    return;
+                }
+                ModelObject model = StageObjectCarrier.Attach(goo, metadata);
+                if (model == null)
+                {
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                        "Geometry cannot be wrapped as a native ModelObject");
+                    da.SetData("Geometry", goo);
+                    return;
+                }
+                da.SetData("Geometry", model);
+                return;
+            }
 
             GeometryBase geometry = AttributeValues.GeometryOf(goo);
             if (geometry == null || string.IsNullOrEmpty(name) || values.Count == 0)
@@ -441,6 +522,15 @@ namespace Stageloom
 
             AttributeStore.Set(geometry, name, type, domain.ToUpperInvariant(), flat);
             da.SetData("Geometry", goo);
+        }
+
+        private static string TextOf(IGH_Goo value)
+        {
+            if (value == null) return null;
+            GH_String text = value as GH_String;
+            if (text != null) return text.Value;
+            object raw = value.ScriptVariable();
+            return raw as string;
         }
     }
 }

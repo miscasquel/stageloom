@@ -157,17 +157,10 @@ namespace Stageloom
                 var reference = new InstanceReferenceGeometry(
                     builder.ReferenceId(refDef[row]), transforms[row]);
                 var goo = new GH_InstanceReference(reference, definition);
-                IGH_Goo outputGoo = goo;
-                if (metadata != null)
-                {
-                    string attachment = metadata.PlacementAttachment(row);
-                    if (!string.IsNullOrEmpty(attachment))
-                    {
-                        var model = StageObjectCarrier.Attach(goo, attachment);
-                        if (model != null) outputGoo = model;
-                    }
-                }
-                geometry.Add(outputGoo);
+                string attachment = metadata == null ? ""
+                    : metadata.PlacementAttachment(row);
+                IGH_Goo outputGoo = StageObjectCarrier.EnsureModel(goo, attachment);
+                geometry.Add(outputGoo ?? (IGH_Goo)goo);
             }
         }
     }
@@ -400,15 +393,13 @@ namespace Stageloom
                         + CarriedGeometry.WhyInvalid(goo));
                 _invalidDefinitions.Add(definitionIndex);
             }
-            if (_metadata != null && partKey != -1)
+            if (_metadata != null)
             {
-                string attachment = _metadata.DefinitionAttachment(
-                    definitionIndex, partKey, ordinal);
-                if (!string.IsNullOrEmpty(attachment))
-                {
-                    ModelObject annotated = StageObjectCarrier.Attach(modelObject, attachment);
-                    if (annotated != null) modelObject = annotated;
-                }
+                string attachment = partKey != -1
+                    ? _metadata.DefinitionAttachment(definitionIndex, partKey, ordinal)
+                    : _metadata.DefinitionPlacementAttachment(definitionIndex, ordinal);
+                IGH_Goo annotated = StageObjectCarrier.EnsureModel(modelObject, attachment);
+                if (annotated is ModelObject) modelObject = (ModelObject)annotated;
             }
             objects.Add(modelObject);
             return true;

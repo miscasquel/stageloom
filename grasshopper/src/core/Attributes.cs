@@ -5,7 +5,7 @@
 // geometry, it is duplicated and transformed with it, and it serializes into
 // the document. This file is the one place that maps the wire's attribute
 // vocabulary (Blender's data types) onto dictionary values, for both directions
-// and for the Attribute Get/Set components.
+// and for the Get Attribute/Store Attribute components.
 //
 // Wire shape (protocol §5): one `attr.<i>.values` section per attribute plus a
 // header descriptor carrying name, domain, type and shape. STRING adds an
@@ -208,7 +208,7 @@ namespace Stageloom.Core
             if (string.IsNullOrEmpty(domain)) return "";
             // Two POINT domains exist on the wire: group crv means per curve
             // point, group pts means per point-cloud point. The curve-local
-            // dictionary keeps the distinction so Attribute Get can say which.
+            // dictionary keeps the distinction so Get Attribute can say which.
             if (domain == "CURVE_POINT") return "Curve Point";
             return char.ToUpperInvariant(domain[0]) + domain.Substring(1).ToLowerInvariant();
         }
@@ -258,7 +258,7 @@ namespace Stageloom.Core
 
         /// <summary>One attribute's metadata and flat values, or false. Field
         /// reads are typed so a corrupted record cannot throw a cast exception
-        /// into Attribute Get.</summary>
+        /// into Get Attribute.</summary>
         public static bool TryGet(ArchivableDictionary root, string name,
                                   out string type, out string domain, out object values)
         {
@@ -917,7 +917,7 @@ namespace Stageloom.Core
         /// A per-curve attribute (domain CURVE) is stored as a one-element
         /// array on that curve's dictionary. A per-point attribute (domain
         /// POINT) is sliced by crv.counts and stored as one array of N values
-        /// per curve, so Attribute Get returns a list per curve rather than one
+        /// per curve, so Get Attribute returns a list per curve rather than one
         /// flat list for the whole component. The wire itself stays flat; the
         /// grouping is exactly the same counts section that rebuilds the curves.
         /// </summary>
