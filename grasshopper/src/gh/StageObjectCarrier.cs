@@ -314,10 +314,9 @@ namespace Stageloom
             string name = Json.GetString(attachment.Record, "name");
             if (!string.IsNullOrEmpty(name))
                 pairs.Add(new KeyValuePair<string, string>("stageloom.name", name));
-            List<string> path = PrimaryPath(attachment.Record, attachment.Collections);
-            if (path.Count > 0)
-                pairs.Add(new KeyValuePair<string, string>("stageloom.path",
-                    string.Join("::", path.ToArray())));
+            string pathText = PathText(attachment.Record, attachment.Collections);
+            if (!string.IsNullOrEmpty(pathText))
+                pairs.Add(new KeyValuePair<string, string>("stageloom.path", pathText));
             var ids = Json.Get(attachment.Record, "ids") as Dictionary<string, object>;
             if (ids != null)
             {
@@ -363,6 +362,63 @@ namespace Stageloom
             return attached != null ? (IGH_Goo)attached : geometry;
         }
 
+        private static List<string> CollectionPathForIndex(
+            int index, List<Dictionary<string, object>> collections)
+        {
+            var chain = new List<string>();
+            if (collections == null) return chain;
+            var visited = new HashSet<int>();
+            int current = index;
+            while (current >= 0)
+            {
+                if (current >= collections.Count || !visited.Add(current)) return chain;
+                Dictionary<string, object> coll = collections[current];
+                if (coll == null) return chain;
+                chain.Add(Json.GetString(coll, "name") ?? "");
+                var parents = Json.Get(coll, "parents") as List<object>;
+                current = parents != null && parents.Count > 0 && parents[0] is long
+                    ? (int)(long)parents[0] : -1;
+            }
+            chain.Reverse();
+            return chain;
+        }
+
+        /// <summary>Every collection path of an object as joined display paths
+        /// (``Root::Child``). The primary path comes first, followed by the
+        /// remaining memberships in record order; duplicates are removed.
+        /// Native Rhino still keeps the primary path as its single layer.</summary>
+        public static List<string> Paths(Dictionary<string, object> record,
+                                         List<Dictionary<string, object>> collections)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            Action<string> add = delegate(string value)
+            {
+                if (!string.IsNullOrEmpty(value) && seen.Add(value)) result.Add(value);
+            };
+            List<string> primary = PrimaryPath(record, collections);
+            if (primary.Count > 0) add(string.Join("::", primary.ToArray()));
+            var memberships = Json.Get(record, "collections") as List<object>;
+            if (memberships == null || collections == null) return result;
+            foreach (object raw in memberships)
+            {
+                if (!(raw is long)) continue;
+                long parsed = (long)raw;
+                if (parsed < 0 || parsed >= collections.Count) continue;
+                List<string> chain = CollectionPathForIndex((int)parsed, collections);
+                if (chain.Count > 0) add(string.Join("::", chain.ToArray()));
+            }
+            return result;
+        }
+
+        /// <summary>The readable semicolon-separated collection paths for
+        /// <c>stageloom.path</c>, one path per membership.</summary>
+        public static string PathText(Dictionary<string, object> record,
+                                      List<Dictionary<string, object>> collections)
+        {
+            return string.Join(";", Paths(record, collections).ToArray());
+        }
+
         public static List<string> PrimaryPath(Dictionary<string, object> record,
                                                List<Dictionary<string, object>> collections)
         {
@@ -384,8 +440,7 @@ namespace Stageloom
                 long index = (long)indices[0];
                 if (index >= 0 && index < collections.Count)
                 {
-                    string name = Json.GetString(collections[(int)index], "name");
-                    if (!string.IsNullOrEmpty(name)) result.Add(name);
+                    result = CollectionPathForIndex((int)index, collections);
                 }
             }
             return result;

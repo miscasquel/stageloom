@@ -138,6 +138,37 @@ class ObjectsExtractionTests(unittest.TestCase):
             )[1]
             self.assertNotEqual(geom_hash, changed)
 
+    def test_object_in_two_collection_paths_extracts_all_memberships(self):
+        obj = _quad("Shared")
+        for coll in list(obj.users_collection):
+            coll.objects.unlink(obj)
+        parent = _collection("Estat Actual")
+        walls = _collection("Walls", parent)
+        enderrocs = _collection("Enderrocs", parent)
+        walls.objects.link(obj)
+        enderrocs.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.stageloom.add_stage(label="shared")
+        stage = obj.gh_stack.stages[-1]
+        with ManualSession([stage.key], caps=["objects/1", "blocks/2"]):
+            result = _prefix(obj, stage, stack_mod)
+            header = object_meta.metadata_header(result[4])
+            objs, colls, _mats, _indices = core_objects.validate_metadata(
+                header, definitions=result[3]
+            )
+        record = objs[0]
+        names = [colls[index]["name"] for index in record["collections"]]
+        self.assertEqual(set(names), {"Walls", "Enderrocs"})
+        self.assertIn(
+            record["primary_path"],
+            (["Estat Actual", "Walls"], ["Estat Actual", "Enderrocs"]),
+        )
+        by_name = {coll["name"]: index for index, coll in enumerate(colls)}
+        parent_index = by_name["Estat Actual"]
+        self.assertEqual(colls[by_name["Walls"]]["parents"], [parent_index])
+        self.assertEqual(colls[by_name["Enderrocs"]]["parents"], [parent_index])
+
     def test_base_object_transform_is_extracted_and_moves_the_hash(self):
         obj = _quad("Moved")
         obj.location = (1.5, -2.0, 3.25)

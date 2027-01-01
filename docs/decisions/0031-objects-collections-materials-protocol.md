@@ -118,7 +118,10 @@ native `ModelObject` with metadata reattached. These optional data nodes carry
 attachments across native Grasshopper operations that strip model-object
 attributes. Base-object transforms travel as native geometry placement and
 `stageloom.transform` custom data; Stage Out uses the request's field to
-restore stack-local response coordinates. The
+restore stack-local response coordinates. Readable `stageloom.path` joins all
+of an object's collection paths with `;` (path segments `::`), while its native
+layer remains the deterministic primary path; Stage Out still restores every
+membership from the wire tables. The
 Stage In `Attributes` output is deprecated for one release and removed in 1.0;
 Rhino projection/readback/query utility nodes are removed because native
 Rhino/Grasshopper model-object, bake and selection components cover document

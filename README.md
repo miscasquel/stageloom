@@ -516,8 +516,11 @@ native objects on both platforms; there is no separate Stageloom object type.
   updates without rewriting geometry. Failed applies roll back helpers, names,
   collections and materials.
 - **Nested blocks** preserve every member and placement identity, name, layer
-  and material. Layers project collection primary paths; material-less objects
-  stay `ByLayer` and layer colours never become synthetic materials.
+  and material. Native layers project each object's primary collection path,
+  while readable `stageloom.path` lists every collection path separated by `;`
+  (`Root::Child`) so multiple memberships stay inspectable in Grasshopper;
+  material-less objects stay `ByLayer` and layer colours never become
+  synthetic materials.
 
 There are no mandatory hierarchy/material converter nodes. `Get Attribute`
 and `Store Attribute` unify ordinary named geometry attributes with the

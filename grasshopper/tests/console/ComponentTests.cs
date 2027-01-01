@@ -150,6 +150,38 @@ namespace Stageloom.Tests.Console
                     attachment.Record, attachment.Collections).ToArray()) == "Furniture/Chairs", "");
             Check("attachment parser rejects malformed text",
                 StageObjectCarrier.ParseAttachment("not-json") == null, "");
+            Check("readable path lists the primary collection path",
+                StageObjectCarrier.PathText(attachment.Record, attachment.Collections)
+                    == "Furniture::Chairs", "");
+
+            var multiRecord = new Dictionary<string, object>(record);
+            multiRecord["collections"] = new List<object> { (long)1, (long)2 };
+            multiRecord["primary_path"] = new List<object> { "Estat Actual", "Walls" };
+            var multiCollections = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Estat Actual" } } },
+                    { "name", "Estat Actual" }, { "parents", new List<object>() },
+                    { "children", new List<object> { (long)1, (long)2 } },
+                    { "objects", new List<object>() },
+                },
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Walls" } } },
+                    { "name", "Walls" }, { "parents", new List<object> { (long)0 } },
+                    { "children", new List<object>() }, { "objects", new List<object> { (long)0 } },
+                },
+                new Dictionary<string, object>
+                {
+                    { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Enderrocs" } } },
+                    { "name", "Enderrocs" }, { "parents", new List<object> { (long)0 } },
+                    { "children", new List<object>() }, { "objects", new List<object> { (long)0 } },
+                },
+            };
+            Check("readable path joins every collection path with semicolons",
+                StageObjectCarrier.PathText(multiRecord, multiCollections)
+                    == "Estat Actual::Walls;Estat Actual::Enderrocs", "");
 
             var stageIn = new StageInComponent();
             Check("Stage In Geometry is a native ModelObject output parameter",

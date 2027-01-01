@@ -49,6 +49,10 @@ Notable changes to this project, following
   material slots/data across Stage In and Stage Out; Spreadsheet instance
   components show the authoring prototype name instead of the internal
   definition helper.
+- Readable `stageloom.path` now lists every Blender collection path of an
+  object in one semicolon-separated string (`Root::Child;Root::Other`), ready
+  to split with native Grasshopper text components; the native Rhino layer
+  remains the primary path and Stage Out still restores all memberships.
 
 ### Tests
 

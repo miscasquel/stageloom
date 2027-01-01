@@ -548,6 +548,13 @@ the inverse of the request's base transform before replying. The readable
 attachment also exposes the raw values as `stageloom.transform`. Absent or
 identity means no extra placement.
 
+**Readable collection paths.** Rhino objects have one native layer, which
+Stage In sets from `primary_path`. The readable `stageloom.path` UserText
+lists every collection path of the object in one string: each membership is
+`Root::Child::...`, and multiple memberships are separated by `;` (the
+primary path first, duplicates removed). The full ordered `collections` table
+and index list remain the lossless round-trip source.
+
 **Material record** (`materials[i]`):
 `ids`, `name`, `viewport_color` (raw scene-linear RGBA from Blender's
 `Material.diffuse_color`), PBR subset `base_color`, `metallic`, `roughness`,
