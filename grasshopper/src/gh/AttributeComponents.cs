@@ -27,6 +27,13 @@ namespace Stageloom
         internal static GeometryBase GeometryOf(IGH_Goo goo)
         {
             if (goo == null) return null;
+            Grasshopper.Rhinoceros.Model.ModelObject model =
+                goo as Grasshopper.Rhinoceros.Model.ModelObject;
+            if (model != null)
+            {
+                IGH_Goo unwrapped = StageObjectCarrier.UnwrapGeometry(model);
+                if (unwrapped != null) return GeometryOf(unwrapped);
+            }
             GH_Mesh mesh = goo as GH_Mesh;
             if (mesh != null) return mesh.Value;
             GH_SubD subd = goo as GH_SubD;

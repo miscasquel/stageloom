@@ -491,34 +491,38 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Stageloom carries authored Blender objects, collection DAG hierarchy, material
 slots, per-element slot indices and material viewport/PBR records across the
-loop under the additive `objects/1` protocol capability:
+loop under the additive `objects/1` protocol capability. Users work with
+native objects on both platforms; there is no separate Stageloom object type.
 
-- **Stage In** appends `Objects` and `Materials` data trees keyed by the same
-  primary collection path alongside the existing geometry outputs. Object
-  records carry native identities, names, `materialized_as`, provenance,
-  collection membership and material slots; material records carry raw linear
-  viewport colour and the declared PBR subset.
-- **Stage Out** accepts optional `Objects` and `Materials` inputs. Plain
-  `Geometry` alone keeps the legacy path; wiring object records activates the
-  object hierarchy path and emits the tables, placement-object rows and
-  material indices when the peer advertised `objects/1` (with a visible
-  metadata-loss warning otherwise).
-- **Blender** materializes one stage-suffixed prototype per object
-  (`<name>-<stage key>`) inside a stage-owned collection tree mirroring the
-  collection hierarchy, reuses unchanged materials, copies changed materials
-  copy-on-write (`<material>-<stage key>`) and applies style-only updates
-  without rewriting geometry. Failed applies roll back helpers, names,
+- **Stage In** appends one native `Geometry` output of Grasshopper
+  `ModelObject`s carrying geometry, native layers/materials and namespaced
+  custom data in UserText, including nested collection/block members and
+  placements. `Request ID`, `Status` and `Message` stay. The existing
+  `Attributes` output is deprecated for the next release and removed in 1.0;
+  use the `Read Attributes` node instead.
+- **Stage Out** consumes native model objects/geometry and reads their
+  Stageloom metadata to rebuild Blender objects, collections and materials.
+  Native Grasshopper components that strip model-object metadata can optionally
+  be bracketed by `Read Attributes` / `Write Attributes` to carry metadata
+  across the operation and rebuild native `ModelObject`s.
+- **Blender** materializes stage-suffixed prototypes (`<name>-<stage key>`)
+  in a stage-owned collection tree, reuses unchanged materials, copies changed
+  materials copy-on-write (`<material>-<stage key>`) and applies style-only
+  updates without rewriting geometry. Failed applies roll back helpers, names,
   collections and materials.
-- **Grasshopper** adds Object Info, Object Style, Material Get/Set, Object
-  Unpack/Assemble, For Rhino, Rhino Readback and Rhino Document Query
-  components. Rhino projection is an explicit utility action: layers are a
-  projection of collection primary paths, objects with a material get an
-  explicit colour and native material, and material-less objects stay
-  `ByLayer` (layer colours never become synthetic materials on readback).
+- **Nested blocks** preserve every member and placement identity, name, layer
+  and material. Layers project collection primary paths; material-less objects
+  stay `ByLayer` and layer colours never become synthetic materials.
 
-First-cut edges: multiple material slots survive in records but Rhino
-projection uses the primary slot and warns; image textures are unsupported and
-warn with fallback colour; shared material editing is copy-on-write; Rhino
-material graphs are not transferred beyond the declared subset.
+There are no mandatory hierarchy/material converter nodes. Only `Read
+Attributes` and `Write Attributes` are added as optional data nodes; the
+existing generic `Attribute Get` / `Attribute Set` remain for ordinary named
+geometry attributes. Rhino document interaction uses native bake/model-object
+and selection components rather than Stageloom utility nodes.
 
+First-cut edges: multiple material slots survive in records and custom data,
+while Rhino uses the primary native material and warns about extra slots;
+image textures are unsupported and warn with fallback colour; shared material
+editing is copy-on-write; Rhino material graphs are not transferred beyond the
+declared subset.
 

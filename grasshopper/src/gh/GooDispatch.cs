@@ -86,6 +86,13 @@ namespace Stageloom
                         else ignored.Add(goo.TypeName);
                         continue;
                     }
+                    IGH_Goo unwrapped = StageObjectCarrier.UnwrapGeometry(modelObject);
+                    if (unwrapped != null)
+                        CollectCore(new IGH_Goo[] { unwrapped },
+                            meshes, curves, addPoint, addCloud, subds, breps, ignored,
+                            sources, instances);
+                    else ignored.Add(goo.TypeName);
+                    continue;
                 }
 
                 // GH_Surface derives from GH_Brep, so surfaces land here too.

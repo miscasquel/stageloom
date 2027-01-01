@@ -152,7 +152,8 @@ if [ -f "$GH_DLL" ] && [ -f "$GHIO_DLL" ] && [ -f "$RC_DLL" ]; then
     "$(win_path "$REPO/grasshopper/src/gh/EndpointSettings.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/MiniWsClient.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/Instances.cs")" \
-    "$(win_path "$REPO/grasshopper/src/gh/StagePayloads.cs")" \
+    "$(win_path "$REPO/grasshopper/src/gh/StageObjectCarrier.cs")" \
+    "$(win_path "$REPO/grasshopper/src/gh/StageMetadata.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/DefinitionTable.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/DefinitionIdentity.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/InstancePlan.cs")" \
@@ -216,7 +217,8 @@ if [ -f "$GH_DLL" ] && [ -f "$GHIO_DLL" ] && [ -f "$RC_DLL" ]; then
     "$(win_path "$REPO/grasshopper/src/core/Conversion.cs")" \
     "$(win_path "$REPO/grasshopper/src/core/Attributes.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/Instances.cs")" \
-    "$(win_path "$REPO/grasshopper/src/gh/StagePayloads.cs")" \
+    "$(win_path "$REPO/grasshopper/src/gh/StageObjectCarrier.cs")" \
+    "$(win_path "$REPO/grasshopper/src/gh/StageMetadata.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/DefinitionTable.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/DefinitionIdentity.cs")" \
     "$(win_path "$REPO/grasshopper/src/gh/InstancePlan.cs")" \

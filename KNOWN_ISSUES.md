@@ -342,19 +342,20 @@ tuples, with the wire format unchanged. `test_transport_limits.py` and the core
 codec boundary/fuzz tests cover the caps, overflow isolation, send refusal and
 compact decode.
 
-## objects/1 first-cut edges (2026-12-31)
+## objects/1 first-cut edges (2027-01-01)
 
+- **Native Grasshopper operations strip ModelObject metadata.** Use the
+  optional `Read Attributes` → native operation → `Write Attributes` wire, or
+  rebuild the native objects; plain unannotated geometry falls back to the
+  stage/default object record with a warning.
 - **Material image textures are not transferred.** The material wire subset is
   viewport colour plus base/metallic/roughness/alpha/emission; image nodes warn
   on Blender extraction and use the fallback colour. Blender-only fields stay
   in `passthrough`.
-- **Rhino projection uses the primary material slot.** Extra material slots
-  survive in records and Stage In/Out round trips, and the projection warns;
-  splitting one Rhino object per material is a future utility.
-- **Block instance projection members** are carried as object records with
-  placement rows; explicit Rhino projection of block definitions is limited to
-  the declared object hierarchy path and warns when a payload has no direct
-  geometry.
+- **Rhino uses the primary native material.** Extra material slots and
+  per-element slot indices survive in custom data and round-trip on the wire,
+  with visible warnings; multi-material Rhino projection is not in the first
+  cut.
 - **Blender names are the persisted identity.** Reopening a file after renaming
   an object looks like a new identity; within one live session the prototype
   and helper names follow renames. Unnamed GH-created duplicate siblings use
@@ -366,3 +367,5 @@ compact decode.
   and warn/fall back to viewport/diffuse colour. Material-less objects stay
   material-less on readback and never synthesize a material from a layer
   colour.
+- **Stage In `Attributes` output is deprecated** for one release in favour of
+  `Read Attributes` and will be removed in 1.0.

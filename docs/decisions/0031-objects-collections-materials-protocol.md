@@ -93,3 +93,23 @@ objects never gain synthetic materials on readback.
 Old peers ignore the new fields and stay byte-compatible; new peers negotiate
 `objects/1` explicitly. Protocol v1 framing is unchanged. Both codecs share
 golden fixtures, validation vectors and the canonical hash rules above.
+
+### Grasshopper native carrier (revised 2027-01-01)
+
+Stage In exposes one geometry output of native Grasshopper `ModelObject`s.
+Stageloom metadata travels as a namespaced `stageloom.metadata` UserText
+attachment on each native object; native layers, names, geometry and primary
+materials stay native Rhino values. Nested block definitions keep member
+`ModelObject`s with their own metadata and placements keep their own identity.
+Stage Out consumes native `ModelObject`s/geometry and reconstructs the wire
+tables from their attachments. There is no custom `StageObject` or
+`StageMaterial` goo and no Objects/Materials tree wiring.
+
+`Read Attributes` and `Write Attributes` are optional data nodes that carry
+attachments across native Grasshopper operations that strip model-object
+attributes and rebuild native `ModelObject`s with metadata reattached. The
+Stage In `Attributes` output is deprecated for one release and removed in 1.0;
+Rhino projection/readback/query utility nodes are removed because native
+Rhino/Grasshopper model-object, bake and selection components cover document
+interaction. The wire tables and protocol remain unchanged behind this
+carrier.

@@ -86,7 +86,7 @@ namespace Stageloom.Tests.Console
             RunEffectiveCapabilityTests();
             RunAttributeColourTests();
             RunComponentMigrationTests();
-            RunObjectMetadataTests();
+            RunObjectCarrierTests();
 
             System.Console.WriteLine();
             if (_failures == 0)
@@ -98,41 +98,32 @@ namespace Stageloom.Tests.Console
             return 1;
         }
 
-        private static void RunObjectMetadataTests()
+        private static void RunObjectCarrierTests()
         {
             System.Console.WriteLine();
-            System.Console.WriteLine("objects/1 metadata");
-            var objects = new List<Dictionary<string, object>>
-            {
-                new Dictionary<string, object>
-                {
-                    { "ids", new Dictionary<string, object> { { "blender", "OBJECT:Chair" } } },
-                    { "name", "Chair" },
-                    { "materialized_as", "Chair" },
-                    { "collections", new List<object> { (long)1 } },
-                    { "primary_path", new List<object> { "Furniture", "Chairs" } },
-                    { "kind", "geometry" },
-                    { "geometry", "base" },
-                    { "slots", new List<object> { (long)0, null } },
-                },
-            };
+            System.Console.WriteLine("objects/1 carrier");
+            var record = new Dictionary<string, object>();
+            record["ids"] = new Dictionary<string, object> { { "blender", "OBJECT:Chair" } };
+            record["name"] = "Chair";
+            record["collections"] = new List<object> { (long)1 };
+            record["primary_path"] = new List<object> { "Furniture", "Chairs" };
+            record["kind"] = "geometry";
+            record["geometry"] = "base";
+            record["slots"] = new List<object> { (long)0 };
             var collections = new List<Dictionary<string, object>>
             {
                 new Dictionary<string, object>
                 {
                     { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Furniture" } } },
-                    { "name", "Furniture" },
-                    { "parents", new List<object>() },
+                    { "name", "Furniture" }, { "parents", new List<object>() },
                     { "children", new List<object> { (long)1 } },
                     { "objects", new List<object>() },
                 },
                 new Dictionary<string, object>
                 {
                     { "ids", new Dictionary<string, object> { { "blender", "COLLECTION:Chairs" } } },
-                    { "name", "Chairs" },
-                    { "parents", new List<object> { (long)0 } },
-                    { "children", new List<object>() },
-                    { "objects", new List<object> { (long)0 } },
+                    { "name", "Chairs" }, { "parents", new List<object> { (long)0 } },
+                    { "children", new List<object>() }, { "objects", new List<object> { (long)0 } },
                 },
             };
             var materials = new List<Dictionary<string, object>>
@@ -141,80 +132,19 @@ namespace Stageloom.Tests.Console
                 {
                     { "ids", new Dictionary<string, object> { { "blender", "MATERIAL:Wood" } } },
                     { "name", "Wood" },
-                    { "viewport_color", new List<object> { 0.5, 0.25, 0.125, 1.0 } },
-                    { "base_color", new List<object> { 0.5, 0.25, 0.125, 1.0 } },
-                    { "metallic", 0.0 }, { "roughness", 0.5 }, { "alpha", 1.0 },
-                    { "emission_color", new List<object> { 0.0, 0.0, 0.0, 1.0 } },
-                    { "emission_strength", 0.0 },
+                    { "viewport_color", new List<object> { 0.6, 0.4, 0.2, 1.0 } },
                 },
             };
-            GH_Structure<IGH_Goo> objectTree, materialTree;
-            ObjectRecords.BuildTrees(objects, collections, materials,
-                out objectTree, out materialTree);
-            GH_Path objectPath = null;
-            foreach (GH_Path path in objectTree.Paths) { objectPath = path; break; }
-            GH_Path materialPath = null;
-            foreach (GH_Path path in materialTree.Paths) { materialPath = path; break; }
-            Check("objects tree has one branch item",
-                objectTree.DataCount == 1 && objectTree.PathCount == 1, "");
-            Check("materials tree shares the object branch path",
-                materialTree.DataCount == 1 && materialTree.PathCount == 1
-                && objectPath != null && materialPath != null
-                && objectPath.ToString() == materialPath.ToString(), "");
-            StageObject objGoo = null;
-            foreach (IGH_Goo goo in objectTree.AllData(true)) { objGoo = goo as StageObject; break; }
-            StageMaterial matGoo = null;
-            foreach (IGH_Goo goo in materialTree.AllData(true)) { matGoo = goo as StageMaterial; break; }
-            Check("Stage Object exposes identity and slots",
-                objGoo != null && objGoo.Name == "Chair"
-                && objGoo.PrimaryPath.Count == 2
-                && objGoo.Slots.Count == 2 && objGoo.Slots[1] == null, "");
-            Check("Stage Material exposes viewport colour and PBR",
-                matGoo != null && matGoo.Name == "Wood"
-                && Math.Abs(matGoo.Roughness - 0.5) < 1e-9, "");
-
-            var slots = new List<StageMaterial> { matGoo };
-            List<Dictionary<string, object>> objectTable, collectionTable, materialTable;
-            ObjectRecords.EmitTables(new List<StageObject> { objGoo }, slots,
-                out objectTable, out collectionTable, out materialTable);
-            Check("Stage Out tables preserve counts",
-                objectTable.Count == 1 && collectionTable.Count == 2
-                && materialTable.Count == 1, "");
-            Check("Stage Out remaps slots to deduplicated material table",
-                ((List<object>)objectTable[0]["slots"]).Count == 2
-                && (long)((List<object>)objectTable[0]["slots"])[0] == 0, "");
-
-            Color c = ColorSpace.FromLinear(new double[] { 0.5, 0.25, 0.125, 1.0 });
-            double[] round = ColorSpace.ToLinear(c);
-            Check("linear/sRGB conversion is bounded and round-trips within 8-bit",
-                c.R > 180 && c.G > 130 && c.B > 90
-                && round[0] > 0.45 && round[0] < 0.55, c.ToString());
-
-            StageObject duplicate = (StageObject)objGoo.Duplicate();
-            Check("Stage Object duplicate is independent",
-                duplicate != objGoo && duplicate.Record != objGoo.Record
-                && duplicate.Name == "Chair", "");
-            var archive = new GH_Archive();
-            Check("Stage Object archives and restores",
-                archive.AppendObject(objGoo, "Object")
-                && archive.ExtractObject(duplicate, "Object")
-                && duplicate.Name == "Chair" && duplicate.PrimaryPath.Count == 2, "");
-
-            var setDa = new FakeDa(new MaterialSetComponent());
-            setDa.Inputs["Material"] = matGoo;
-            setDa.Inputs["Roughness"] = 0.75;
-            var materialSet = new MaterialSetHarness();
-            materialSet.Run(setDa);
-            var updated = setDa.Outputs.ContainsKey("Material")
-                ? setDa.Outputs["Material"] as StageMaterial : null;
-            Check("Material Set updates only the requested field",
-                updated != null && Math.Abs(updated.Roughness - 0.75) < 1e-9
-                && Math.Abs(updated.Metallic - matGoo.Metallic) < 1e-9, "");
-        }
-
-        private sealed class MaterialSetHarness : MaterialSetComponent
-        {
-            public void Run(IGH_DataAccess da) { SolveInstance(da); }
+            string json = StageObjectCarrier.CreateAttachment(record, collections, materials);
+            StageAttachment attachment = StageObjectCarrier.ParseAttachment(json);
+            Check("attachment round-trips object identity",
+                attachment != null && Json.GetString(attachment.Record, "name") == "Chair"
+                && attachment.Collections.Count == 2 && attachment.Materials.Count == 1, "");
+            Check("attachment primary path is preserved",
+                string.Join("/", StageObjectCarrier.PrimaryPath(
+                    attachment.Record, attachment.Collections).ToArray()) == "Furniture/Chairs", "");
+            Check("attachment parser rejects malformed text",
+                StageObjectCarrier.ParseAttachment("not-json") == null, "");
         }
 
         private static void RunStageInSuccess(FakeServer server, StageInHarness component)
@@ -331,12 +261,12 @@ namespace Stageloom.Tests.Console
                 + " enabled=" + PersistentText(legacy.Params.Input[1]));
             var outputNames = new List<string>();
             foreach (IGH_Param output in legacy.Params.Output) outputNames.Add(output.Name);
-            Check("stage migration appends the Objects and Materials outputs",
+            Check("stage migration keeps the Attributes output",
                 string.Join(",", outputNames.ToArray())
-                    == "Geometry,Request ID,Status,Message,Attributes,Objects,Materials",
+                    == "Geometry,Request ID,Status,Message,Attributes",
                 string.Join(",", outputNames.ToArray()));
             Check("stage migration preserves saved output IDs",
-                legacy.Params.Output.Count == 7
+                legacy.Params.Output.Count == 5
                 && legacy.Params.Output[0].InstanceGuid == savedGeometry
                 && legacy.Params.Output[3].InstanceGuid == savedMessage, "");
             IGH_Param attributes = legacy.Params.Output[4];
@@ -358,7 +288,7 @@ namespace Stageloom.Tests.Console
 
             // The current registered component keeps its full output list too.
             Check("current Stage In has the same declared outputs",
-                registered.Params.Output.Count == 7, "");
+                registered.Params.Output.Count == 5, "");
         }
 
         private static void RunStageInLateWrite(FakeServer server)

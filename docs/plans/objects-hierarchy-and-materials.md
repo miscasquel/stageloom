@@ -1,7 +1,7 @@
 # Revised plan: native objects, hierarchy and materials (`objects/1`)
 
 **Date:** 2027-01-01
-**Status:** Revised draft for approval.
+**Status:** Approved for implementation, 2027-01-01.
 **Branch:** `feature/object-hierarchy-and-materials`
 **Supersedes:** the record/StageObject workflow in the first objects/1
 implementation on this branch. Before merge, `objects/1` is revised in place

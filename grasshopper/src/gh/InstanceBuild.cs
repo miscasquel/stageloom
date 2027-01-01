@@ -135,11 +135,11 @@ namespace Stageloom
         public static void Build(DecodedFrame frame, double scale,
                                  List<Dictionary<string, object>> attributes,
                                  List<IGH_Goo> geometry, Action<string> note,
-                                 Action<string> warning, StagePayloads payloads)
+                                 Action<string> warning, StageMetadataProvider metadata)
         {
             if (Json.Get(frame.Header, "definitions") == null) return;
 
-            var builder = new DefinitionBuilder(frame, scale, attributes, note, warning, payloads);
+            var builder = new DefinitionBuilder(frame, scale, attributes, note, warning, metadata);
             long[] refDef;
             List<Transform> transforms;
             if (!ReadRows(frame, "", scale, out refDef, out transforms, note))
@@ -157,8 +157,17 @@ namespace Stageloom
                 var reference = new InstanceReferenceGeometry(
                     builder.ReferenceId(refDef[row]), transforms[row]);
                 var goo = new GH_InstanceReference(reference, definition);
-                geometry.Add(goo);
-                if (payloads != null) payloads.TopLevelInstances[row] = goo;
+                IGH_Goo outputGoo = goo;
+                if (metadata != null)
+                {
+                    string attachment = metadata.PlacementAttachment(row);
+                    if (!string.IsNullOrEmpty(attachment))
+                    {
+                        var model = StageObjectCarrier.Attach(goo, attachment);
+                        if (model != null) outputGoo = model;
+                    }
+                }
+                geometry.Add(outputGoo);
             }
         }
     }
@@ -185,7 +194,7 @@ namespace Stageloom
         private readonly HashSet<string> _reported = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<long, string> _contentHashes = new Dictionary<long, string>();
         private readonly HashSet<long> _hashing = new HashSet<long>();
-        private readonly StagePayloads _payloads;
+        private readonly StageMetadataProvider _metadata;
 
         public DefinitionBuilder(DecodedFrame frame, double scale,
                                  List<Dictionary<string, object>> attributes,
@@ -204,14 +213,14 @@ namespace Stageloom
         public DefinitionBuilder(DecodedFrame frame, double scale,
                                  List<Dictionary<string, object>> attributes,
                                  Action<string> note, Action<string> warning,
-                                 StagePayloads payloads)
+                                 StageMetadataProvider metadata)
         {
             _frame = frame;
             _scale = scale;
             _attributes = attributes;
             _note = note;
             _warning = warning;
-            _payloads = payloads;
+            _metadata = metadata;
             _planner = new DefinitionPlanner(frame, Note);
             ValidateDescriptors();
         }
@@ -272,7 +281,8 @@ namespace Stageloom
                         var nestedGoo = new GH_InstanceReference(new InstanceReferenceGeometry(
                             ReferenceId(childIndex), nestedTransforms[row]));
                         nestedGoo.InstanceDefinition = child;
-                        AddObject(objects, nestedGoo, "definition " + index + " nested block", index);
+                        AddObject(objects, nestedGoo, "definition " + index + " nested block",
+                            index, -1, row);
                     }
                 }
 
@@ -330,6 +340,7 @@ namespace Stageloom
                     + ", part " + part.Part + ") "
                 : "Block definition \"" + blockName + "\" (index " + plan.Index + ") ";
             long? partFilter = part.Part >= 0 ? (long?)part.Part : null;
+            int ordinal = 0;
 
             Conversion.MeshGroup group = Conversion.SelectMeshGroup(_frame, prefix);
             Mesh mesh = Conversion.MeshFromSections(_frame, _scale, prefix);
@@ -339,8 +350,8 @@ namespace Stageloom
                 AttributeStore.Attach(mesh, attributeGroup, PartDescriptors(plan, part),
                                       _frame.Sections, plan.Index, _note, partFilter);
                 GH_Mesh meshGoo = CarriedGeometry.Mesh(mesh, owner + "mesh", _warning);
-                AddObject(objects, meshGoo, label + " mesh", plan.Index);
-                if (_payloads != null) _payloads.AddPart(plan.Index, part.Part, meshGoo);
+                AddObject(objects, meshGoo, label + " mesh", plan.Index,
+                    part.Part, ordinal++);
             }
 
             var curves = Conversion.CurvesFromSections(_frame, _scale, prefix);
@@ -353,8 +364,8 @@ namespace Stageloom
                 foreach (Curve curve in curves)
                 {
                     var curveGoo = new GH_Curve(curve);
-                    AddObject(objects, curveGoo, label + " curve", plan.Index);
-                    if (_payloads != null) _payloads.AddPart(plan.Index, part.Part, curveGoo);
+                    AddObject(objects, curveGoo, label + " curve", plan.Index,
+                        part.Part, ordinal++);
                 }
             }
 
@@ -364,13 +375,13 @@ namespace Stageloom
                 AttributeStore.Attach(cloud, "pts", PartDescriptors(plan, part),
                                       _frame.Sections, plan.Index, _note, partFilter);
                 var cloudGoo = new GH_PointCloud(cloud);
-                AddObject(objects, cloudGoo, label + " point cloud", plan.Index);
-                if (_payloads != null) _payloads.AddPart(plan.Index, part.Part, cloudGoo);
+                AddObject(objects, cloudGoo, label + " point cloud", plan.Index,
+                    part.Part, ordinal++);
             }
         }
 
         private bool AddObject(List<ModelObject> objects, IGH_Goo goo, string label,
-                               long definitionIndex)
+                               long definitionIndex, int partKey = -1, int ordinal = 0)
         {
             ModelObject modelObject = ModelObject.Cast(goo);
             if (modelObject == null)
@@ -388,6 +399,16 @@ namespace Stageloom
                     Warn(label + " is not valid in Rhino and was carried through unchanged: "
                         + CarriedGeometry.WhyInvalid(goo));
                 _invalidDefinitions.Add(definitionIndex);
+            }
+            if (_metadata != null && partKey != -1)
+            {
+                string attachment = _metadata.DefinitionAttachment(
+                    definitionIndex, partKey, ordinal);
+                if (!string.IsNullOrEmpty(attachment))
+                {
+                    ModelObject annotated = StageObjectCarrier.Attach(modelObject, attachment);
+                    if (annotated != null) modelObject = annotated;
+                }
             }
             objects.Add(modelObject);
             return true;

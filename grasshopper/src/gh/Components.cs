@@ -61,30 +61,11 @@ namespace Stageloom
             p.AddTextParameter("Request ID", "R", "The request this geometry answers", GH_ParamAccess.item);
             p.AddTextParameter("Status", "S", "Stage status", GH_ParamAccess.item);
             p.AddTextParameter("Message", "M", "Diagnostics from the stage", GH_ParamAccess.item);
-            // The attribute vocabulary of the geometry above, so a definition can
-            // see what Blender carries instead of guessing names. Values come
-            // through `Attribute Get`.
+            // Deprecated for one release: use Read Attributes instead. Removed
+            // in 1.0.
             p.AddTextParameter("Attributes", "A",
-                "Attribute names carried with this geometry",
+                "Deprecated: attribute names carried with this geometry. Use Read Attributes instead.",
                 GH_ParamAccess.list);
-            p.AddGenericParameter("Objects", "O",
-                "Authored object records keyed by primary collection path",
-                GH_ParamAccess.tree);
-            p.AddGenericParameter("Materials", "Ma",
-                "Material records used by the objects in each branch",
-                GH_ParamAccess.tree);
-        }
-
-        private void SetTreeOutput(IGH_DataAccess da, string name,
-                                   GH_Structure<IGH_Goo> tree)
-        {
-            if (tree == null) tree = new GH_Structure<IGH_Goo>();
-            for (int index = 0; index < Params.Output.Count; index++)
-            {
-                if (Params.Output[index].Name != name) continue;
-                da.SetDataTree(index, (IGH_Structure)tree);
-                return;
-            }
         }
 
         protected override void SolveInstance(IGH_DataAccess da)
@@ -106,8 +87,6 @@ namespace Stageloom
                 da.SetData("Status", "No key");
                 da.SetData("Message", "Connect the stage name from the Stageloom panel in Blender");
                 da.SetDataList("Attributes", new List<string>());
-                SetTreeOutput(da, "Objects", new GH_Structure<IGH_Goo>());
-                SetTreeOutput(da, "Materials", new GH_Structure<IGH_Goo>());
                 return;
             }
             GhLink.PublishStageIn(this, key, enabled);
@@ -128,7 +107,6 @@ namespace Stageloom
             string message = slot.InMessage;
             string requestRid = held.Rid;
             var geometry = new List<IGH_Goo>();
-            var payloads = new StagePayloads();
             // A full request with zero sections is a real frame: Build returns
             // an empty list and the stage reports `ok`. Only the shared Empty
             // sentinel means no frame is held (unpublished or invalidated).
@@ -157,7 +135,7 @@ namespace Stageloom
                             delegate(string warning)
                             {
                                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, warning);
-                            }, payloads);
+                            }, new StageMetadataProvider(held.Objects, held.Collections, held.Materials, held.Sections));
                     }, out error))
                 {
                     // A malformed frame must not escape SolveInstance: Stage In
@@ -227,26 +205,21 @@ namespace Stageloom
             da.SetData("Status", status);
             da.SetData("Message", message);
             da.SetDataList("Attributes", StageGeometry.AttributeNames(held.Attributes));
-            GH_Structure<IGH_Goo> objectTree;
-            GH_Structure<IGH_Goo> materialTree;
-            DecodedFrame objectFrame = DecodedFrame.FromSections(
-                new Dictionary<string, object>(), held.Sections);
-            objectFrame.Header["definitions"] = held.Definitions;
-            List<List<IGH_Goo>> objectPayloads = ObjectRecords.PayloadsForObjects(
-                objectFrame, held, held.Objects, payloads);
-            HashSet<int> topLevel = ObjectRecords.TopLevelObjectIndices(held, held.Objects);
-            ObjectRecords.BuildTrees(
-                held.Objects, held.Collections, held.Materials, objectPayloads,
-                topLevel, out objectTree, out materialTree);
-            SetTreeOutput(da, "Objects", objectTree);
-            SetTreeOutput(da, "Materials", materialTree);
             Message = GhLink.Connected ? status : "disconnected";
             // Blocks on the output at a glance: an instance row that never made
             // it into Geometry is otherwise invisible (the live "no instances"
             // report, 2026-10-16).
             int blocks = 0;
             foreach (IGH_Goo goo in geometry)
-                if (goo is GH_InstanceReference) blocks++;
+            {
+                if (goo is GH_InstanceReference) { blocks++; continue; }
+                var modelGoo = goo as Grasshopper.Rhinoceros.Model.ModelObject;
+                GH_InstanceReference reference;
+                if (modelGoo != null
+                    && modelGoo.CastTo<GH_InstanceReference>(out reference)
+                    && reference != null)
+                    blocks++;
+            }
             if (blocks > 0)
                 Message = Message + " · " + blocks + (blocks == 1 ? " block" : " blocks");
             if (!string.IsNullOrEmpty(conflict)) Message = conflict;
@@ -285,14 +258,6 @@ namespace Stageloom
             p[0].Optional = true;
             p[1].Optional = true;
             ((Grasshopper.Kernel.Parameters.Param_Boolean)p[2]).PersistentData.Append(new GH_Boolean(true));
-            p.AddGenericParameter("Objects", "O",
-                "Optional object records from Stage In; selects the object hierarchy path",
-                GH_ParamAccess.tree);
-            p.AddGenericParameter("Materials", "Ma",
-                "Optional material records from Stage In (may be edited)",
-                GH_ParamAccess.tree);
-            p[3].Optional = true;
-            p[4].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -332,14 +297,6 @@ namespace Stageloom
             da.GetData("Key", ref key);
             da.GetData("Enabled", ref enabled);
             da.GetDataList("Geometry", goos);
-            GH_Structure<IGH_Goo> objectTree = null;
-            GH_Structure<IGH_Goo> materialTree = null;
-            da.GetDataTree<IGH_Goo>("Objects", out objectTree);
-            da.GetDataTree<IGH_Goo>("Materials", out materialTree);
-            var stageObjects = new List<StageObject>();
-            var stageMaterials = new List<StageMaterial>();
-            ObjectRecords.CollectTree(objectTree, stageObjects, stageMaterials);
-            ObjectRecords.CollectTree(materialTree, null, stageMaterials);
             ReportLinkNotes();
             if (string.IsNullOrEmpty(key))
             {
@@ -445,19 +402,16 @@ namespace Stageloom
                         warningList.Add(entry);
                     }
 
-                    List<Dictionary<string, object>> objectTable =
-                        new List<Dictionary<string, object>>();
-                    List<Dictionary<string, object>> collectionTable =
-                        new List<Dictionary<string, object>>();
-                    List<Dictionary<string, object>> materialTable =
-                        new List<Dictionary<string, object>>();
+                    List<Dictionary<string, object>> objectTable;
+                    List<Dictionary<string, object>> collectionTable;
+                    List<Dictionary<string, object>> materialTable;
+                    StageObjectCarrier.CollectTables(goos,
+                        out objectTable, out collectionTable, out materialTable);
                     List<Dictionary<string, object>> materialIndices =
                         new List<Dictionary<string, object>>();
-                    bool useObjects = stageObjects.Count > 0;
+                    bool useObjects = objectTable.Count > 0;
                     if (useObjects)
                     {
-                        ObjectRecords.EmitTables(stageObjects, stageMaterials,
-                            out objectTable, out collectionTable, out materialTable);
                         if (!GhLink.PeerSupports(GhLink.Objects1Capability))
                         {
                             warnings.Add(new WireWarning("objects_unsupported",
@@ -475,7 +429,7 @@ namespace Stageloom
                                 materialIndices = heldOut.MaterialIndices;
                                 foreach (Section section in heldOut.Sections)
                                 {
-                                    if (ObjectRecords.IsMaterialIndexSection(section.Name))
+                                    if (StageObjectCarrier.IsMaterialIndexSection(section.Name))
                                         sections.Add(section);
                                 }
                             }
