@@ -208,25 +208,34 @@ def _link_object(obj, collections, root):
             pass
 
 
-def _prepare_data_slots(data, count):
-    materials = getattr(data, "materials", None)
-    if materials is None:
+def _write_data_materials(data, materials, count):
+    """Write the shared material list on the geometry datablock itself.
+
+    Mesh/curve/point data is what Geometry Nodes output and the renderer read:
+    an OBJECT-linked slot alone leaves the helper data with an empty material
+    slot, which is why staged geometry rendered without its material. Data slots
+    carry the common list; per-object overrides still use OBJECT-linked slots
+    below when two authored objects share one datablock with different styles.
+    """
+    slots = getattr(data, "materials", None)
+    if slots is None:
         return False
-    if len(materials) != count:
-        try:
-            materials.clear()
-        except (AttributeError, RuntimeError):
-            pass
-        for _ in range(count):
-            materials.append(None)
-    else:
+    try:
+        if len(slots) != count:
+            slots.clear()
+            for _ in range(count):
+                slots.append(None)
         for index in range(count):
-            if materials[index] is not None:
-                materials[index] = None
+            material = materials[index] if index < len(materials) else None
+            if slots[index] != material:
+                slots[index] = material
+    except (AttributeError, RuntimeError, TypeError):
+        return False
     return True
 
 
-def _assign_slots(obj, materials, slot_count):
+def _assign_slots(obj, materials, data_materials, slot_count):
+    """Assign an object's slots, falling back to OBJECT links only on mismatch."""
     data = getattr(obj, "data", None)
     if data is None or not hasattr(data, "materials"):
         return
@@ -236,12 +245,19 @@ def _assign_slots(obj, materials, slot_count):
         return
     for index in range(min(slot_count, len(slots))):
         slot = slots[index]
+        desired = materials[index] if index < len(materials) else None
+        shared = (
+            data_materials is not None
+            and index < len(data_materials)
+            and data_materials[index] == desired
+        )
         try:
-            slot.link = "OBJECT"
+            slot.link = "DATA" if shared else "OBJECT"
         except (AttributeError, TypeError, RuntimeError):
             pass
         try:
-            slot.material = materials[index] if index < len(materials) else None
+            if slot.material != desired:
+                slot.material = desired
         except (AttributeError, TypeError, RuntimeError):
             pass
 
@@ -630,9 +646,21 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
         for position, helper in enumerate(chosen):
             add_slot_target(helper, slot_mats, index * 2 + position + 1)
     for entry in data_groups.values():
-        _prepare_data_slots(entry["data"], entry["max"])
-        for obj, _order, slot_mats in entry["targets"]:
-            _assign_slots(obj, slot_mats, entry["max"])
+        targets = sorted(entry["targets"], key=lambda target: target[1])
+        representative = targets[0][2]
+        count = entry["max"]
+        data_materials = [
+            representative[index] if index < len(representative) else None
+            for index in range(count)
+        ]
+        if not _write_data_materials(entry["data"], data_materials, count):
+            data_materials = None
+        for obj, _order, slot_mats in targets:
+            desired = [
+                slot_mats[index] if index < len(slot_mats) else None
+                for index in range(count)
+            ]
+            _assign_slots(obj, desired, data_materials, count)
 
     # 5. Remove stage-owned materials that are no longer referenced, and any
     # stale slots on this stage's helpers that still point at them.

@@ -103,6 +103,27 @@ class ObjectsApplyTests(unittest.TestCase):
         self.assertIs(proto.material_slots[0].material, wood)
         self.assertEqual(proto.data.polygons[1].material_index, 1)
         self.assertIsNone(bpy.data.materials.get("Wood-stage.000"))
+        # The geometry datablock itself carries the materials, not only an
+        # object-linked slot: Geometry Nodes output and the renderer read it.
+        helper = helpers.helper_for(obj, stage.key, "mesh")
+        self.assertIs(helper.data, proto.data)
+        self.assertEqual(
+            [material.name if material else None for material in helper.data.materials],
+            ["Wood", "Steel"],
+        )
+        self.assertEqual(
+            [slot.link for slot in proto.material_slots],
+            ["DATA", "DATA"],
+        )
+        bpy.context.view_layer.update()
+        evaluated = obj.evaluated_get(
+            bpy.context.evaluated_depsgraph_get()
+        ).evaluated_geometry()
+        self.assertEqual(
+            [material.name if material else None
+             for material in evaluated.mesh.materials],
+            ["Wood", "Steel"],
+        )
 
     def test_geometry_output_skips_empty_kinds_and_uses_the_staged_name(self):
         obj, _wood, _steel = _scene_two_materials()
