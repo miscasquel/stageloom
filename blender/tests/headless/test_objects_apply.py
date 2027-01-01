@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 from harness import ManualSession
-from stageloom.blender import geometry_io, nodes, object_meta
+from stageloom.blender import geometry_io, helpers, nodes, object_meta
 from stageloom.blender import stack as stack_mod
 from stageloom.blender.engine import ENGINE
 from stageloom.blender.engine import apply as engine_apply
@@ -103,6 +103,49 @@ class ObjectsApplyTests(unittest.TestCase):
         self.assertIs(proto.material_slots[0].material, wood)
         self.assertEqual(proto.data.polygons[1].material_index, 1)
         self.assertIsNone(bpy.data.materials.get("Wood-stage.000"))
+
+    def test_geometry_output_skips_empty_kinds_and_uses_the_staged_name(self):
+        obj, _wood, _steel = _scene_two_materials()
+        stage = _add_stage(obj, "stage.000")
+        with ManualSession([stage.key], caps=["objects/1", "blocks/2"]):
+            result = _prefix(obj, stage)
+            _sections, secmap, attrs, defs, metadata = _frame(result)
+            hdr = object_meta.metadata_header(metadata)
+            engine_apply._apply(
+                obj, stage, secmap, attrs, defs,
+                metadata_header_value=hdr,
+            )
+        helper = helpers.helper_for(obj, stage.key, "mesh")
+        group = bpy.data.node_groups.get(nodes.group_name(stage.key))
+        name_nodes = [
+            node for node in group.nodes
+            if node.bl_idname == "GeometryNodeSetGeometryName"
+        ]
+        self.assertEqual(len(name_nodes), 1)
+        self.assertEqual(
+            name_nodes[0].inputs["Name"].default_value, "Chair-stage.000"
+        )
+        referenced = [
+            node.inputs["Object"].default_value
+            for node in group.nodes
+            if node.bl_idname == "GeometryNodeObjectInfo"
+        ]
+        self.assertEqual(referenced, [helper])
+        self.assertFalse(
+            any(node.inputs["Object"].default_value
+                for node in group.nodes
+                if node.bl_idname == "GeometryNodeObjectInfo"
+                and node.inputs["Object"].default_value is not None
+                and node.inputs["Object"].default_value.type in ("CURVE", "POINTCLOUD"))
+        )
+        bpy.context.view_layer.update()
+        geometry = obj.evaluated_get(
+            bpy.context.evaluated_depsgraph_get()
+        ).evaluated_geometry()
+        self.assertEqual(geometry.name, "Chair-stage.000")
+        self.assertIsNotNone(geometry.mesh)
+        self.assertIsNone(geometry.curves)
+        self.assertIsNone(geometry.pointcloud)
 
     def test_changed_material_is_stage_suffixed_copy_and_style_only_skips_geometry(self):
         obj, wood, steel = _scene_two_materials()

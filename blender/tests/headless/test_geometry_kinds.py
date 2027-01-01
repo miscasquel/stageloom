@@ -727,6 +727,18 @@ class MixedEngineTests(unittest.TestCase):
         point_helper = helpers.ensure_helper(self.obj, self.stage.key, "points")
         self.assertEqual(len(curve_helper.data.splines), 0)
         self.assertEqual(len(point_helper.data.points), 0)
+        # Empty kinds are not joined into the stage output any more.
+        import stageloom.blender.nodes as nodes
+        group = bpy.data.node_groups.get(nodes.group_name(self.stage.key))
+        referenced = {
+            node.inputs["Object"].default_value
+            for node in group.nodes
+            if node.bl_idname == "GeometryNodeObjectInfo"
+            and node.inputs["Object"].default_value is not None
+        }
+        self.assertEqual(
+            referenced, {helpers.helper_for(self.obj, self.stage.key, "mesh")}
+        )
 
     def test_04_subd_flag_selects_subd_sections(self):
         self.stage.subd = True

@@ -21,7 +21,10 @@ OLD_MODIFIER_PREFIX = "GH · "
 # same-hash frame repair a session that has not applied since the format
 # changed. Version 4: the stage output passes through a native Bake node, so
 # the modifier carries native bake data that renders without Grasshopper.
-GROUP_FORMAT = 4
+# Version 5: empty helper kinds are left out of the join (no empty Point Cloud
+# or Curve component in the Spreadsheet) and a Set Geometry Name node labels
+# the resulting geometry with the authored object's staged name.
+GROUP_FORMAT = 5
 
 # While Blender's native bake job steps frames it holds the evaluated node
 # graph. Building, or even inspecting, that graph from `frame_change_post`
@@ -99,10 +102,11 @@ def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
     nested_rows = nested_rows or {}
     definitions = _definitions(stack_obj, stage_key, nested_rows)
     signature = _nested_signature(nested_rows)
+    geometry_name = _stage_geometry_name(stack_obj, stage_key)
     name = group_name(stage_key)
     group = bpy.data.node_groups.get(name)
     if group is not None and _group_matches(
-        group, helpers_map, definitions, signature, nested_rows
+        group, helpers_map, definitions, signature, nested_rows, geometry_name
     ):
         return group
     existed = group is not None
@@ -124,7 +128,8 @@ def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
         group_objects = object_references(group)
     try:
         _build_group(
-            group, helpers_map, definitions, nested_rows, signature, stage_key
+            group, helpers_map, definitions, nested_rows, signature, stage_key,
+            geometry_name,
         )
     except BaseException:
         if not existed:
@@ -144,8 +149,55 @@ def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
     return group
 
 
+def _helper_has_geometry(obj):
+    """Whether a helper object carries geometry worth wiring into the output.
+
+    An empty helper still has a datablock after a response clears that kind;
+    joining its Object Info output produces an empty Point Cloud or Curve
+    component in Blender's Spreadsheet. Skipping it keeps the output to the
+    kinds that actually arrived.
+    """
+    data = getattr(obj, "data", None)
+    if data is None:
+        return False
+    if obj.type == "MESH":
+        return bool(len(data.vertices) or len(data.polygons))
+    if obj.type == "CURVE":
+        return bool(len(data.splines))
+    if obj.type == "POINTCLOUD":
+        return bool(len(data.points))
+    return False
+
+
+def _stage_geometry_name(stack_obj, stage_key):
+    """The authored name the Spreadsheet should show for this stage's output.
+
+    Objects/1 stages have one named prototype per authored object; the base
+    object's prototype is the staged object users see (``Cube-stage.000``).
+    Legacy frames without object metadata keep no name node so their geometry
+    keeps its previous helper-derived name.
+    """
+    from . import object_meta
+
+    for prototype in object_meta.owned_prototypes(stack_obj, stage_key):
+        record = object_meta.record_prop(prototype) or {}
+        if (
+            record.get("kind", "geometry") == "geometry"
+            and record.get("geometry") == "base"
+        ):
+            return prototype.name
+    for kind in helpers.KINDS:
+        helper = helpers.helper_for(stack_obj, stage_key, kind)
+        if helper is None:
+            continue
+        value = helper.get(object_meta.MATERIALIZED_AS_PROP)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
 def _build_group(group, helpers_map, definitions, nested_rows, signature,
-                 stage_key):
+                 stage_key, geometry_name=""):
     """Write the stage graph into ``group`` (which may already hold old nodes)."""
     group.nodes.clear()
     group.interface.clear()
@@ -174,9 +226,12 @@ def _build_group(group, helpers_map, definitions, nested_rows, signature,
         return y[0]
 
     for kind in helpers.KINDS:
+        helper = helpers_map[kind]
+        if not _helper_has_geometry(helper):
+            continue
         info = group.nodes.new("GeometryNodeObjectInfo")
         info.location = (-200.0, next_row())
-        info.inputs["Object"].default_value = helpers_map[kind]
+        info.inputs["Object"].default_value = helper
         # The helper data is stack-local; Relative gives wrong coordinates.
         info.transform_space = "ORIGINAL"
         group.links.new(info.outputs["Geometry"], join.inputs["Geometry"])
@@ -218,6 +273,8 @@ def _build_group(group, helpers_map, definitions, nested_rows, signature,
         prototype_by_index[index] = proto
         objects, _cloud, nested = definitions.get(index, ([], None, None))
         for obj in objects:
+            if not _helper_has_geometry(obj):
+                continue
             info = group.nodes.new("GeometryNodeObjectInfo")
             info.location = (-1200.0, next_row())
             info.inputs["Object"].default_value = obj
@@ -270,7 +327,16 @@ def _build_group(group, helpers_map, definitions, nested_rows, signature,
 
         group.links.new(iono.outputs["Instances"], join.inputs["Geometry"])
 
-    group.links.new(join.outputs["Geometry"], bake.inputs["Geometry"])
+    if geometry_name:
+        set_name = group.nodes.new("GeometryNodeSetGeometryName")
+        set_name.name = "Set Geometry Name"
+        set_name.label = "Set Geometry Name"
+        set_name.location = (100.0, -60.0)
+        set_name.inputs["Name"].default_value = geometry_name
+        group.links.new(join.outputs["Geometry"], set_name.inputs["Geometry"])
+        group.links.new(set_name.outputs["Geometry"], bake.inputs["Geometry"])
+    else:
+        group.links.new(join.outputs["Geometry"], bake.inputs["Geometry"])
     group.links.new(bake.outputs["Geometry"], output.inputs["Geometry"])
     group["gh_stack_nested"] = signature
     group["gh_stack_format"] = GROUP_FORMAT
@@ -612,9 +678,11 @@ def _reachable(definitions, wired):
     return reachable
 
 
-def _group_matches(group, helpers_map, definitions, signature="", nested_rows=None):
-    """Whether the group already reads exactly this set of objects, the same
-    nested structure, the current format, and has the stage Bake node."""
+def _group_matches(group, helpers_map, definitions, signature="", nested_rows=None,
+                   geometry_name=None):
+    """Whether the group already reads exactly this set of non-empty objects,
+    the same nested structure, the current format, has the stage Bake node,
+    and names the output with the expected staged geometry name."""
     if group.get("gh_stack_format") != GROUP_FORMAT:
         return False
     bake = next((node for node in group.nodes if node.bl_idname == "GeometryNodeBake"), None)
@@ -623,22 +691,37 @@ def _group_matches(group, helpers_map, definitions, signature="", nested_rows=No
     if group.get("gh_stack_nested") != signature:
         return False
     wired = _wired_edges(definitions, nested_rows)
-    expected = set(helpers_map.values())
+    expected = {
+        helper for helper in helpers_map.values()
+        if helper is not None and _helper_has_geometry(helper)
+    }
     for index in _reachable(definitions, wired):
         objects, cloud, nested = definitions[index]
-        expected.update(objects)
+        expected.update(obj for obj in objects if _helper_has_geometry(obj))
         if cloud is not None:
             expected.add(cloud)
         if nested is not None and wired.get(index):
             expected.add(nested)
     referenced = set()
+    name_nodes = []
     for node in group.nodes:
+        if node.bl_idname == "GeometryNodeSetGeometryName":
+            name_nodes.append(node)
         if node.bl_idname != "GeometryNodeObjectInfo":
             continue
         obj = node.inputs["Object"].default_value
         if obj is not None:
             referenced.add(obj)
-    return referenced == expected
+    if referenced != expected:
+        return False
+    if geometry_name is not None:
+        if geometry_name:
+            return (
+                len(name_nodes) == 1
+                and name_nodes[0].inputs["Name"].default_value == geometry_name
+            )
+        return len(name_nodes) == 0
+    return True
 
 
 def group_reads_stage_helpers(group, stack_obj, stage_key):
@@ -656,7 +739,7 @@ def group_reads_stage_helpers(group, stack_obj, stage_key):
         and node.inputs["Object"].default_value is not None
     }
     return all(
-        helper is not None and helper in referenced
+        helper is None or not _helper_has_geometry(helper) or helper in referenced
         for helper in (
             helpers.helper_for(stack_obj, stage_key, kind) for kind in helpers.KINDS
         )
