@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Rhino.Geometry;
 using Stageloom.Core;
 
 namespace Stageloom
@@ -267,6 +268,24 @@ namespace Stageloom
             if (_baseObjects.Count == 1) return Attachment(_baseObjects[0]);
             if (ordinal < 0 || ordinal >= _baseObjects.Count) return "";
             return Attachment(_baseObjects[ordinal]);
+        }
+
+        /// <summary>The base object's world transform for one base geometry
+        /// ordinal, converted into document units.</summary>
+        public bool BaseTransform(int ordinal, double scale, out Transform transform)
+        {
+            transform = Transform.Identity;
+            if (_baseObjects.Count == 0) return false;
+            int index = _baseObjects.Count == 1 ? _baseObjects[0]
+                : (ordinal >= 0 && ordinal < _baseObjects.Count ? _baseObjects[ordinal] : -1);
+            if (index < 0 || index >= _objects.Count) return false;
+            return StageObjectCarrier.TryTransform(_objects[index], scale, out transform);
+        }
+
+        /// <summary>The root transform shared by top-level geometry and rows.</summary>
+        public bool RootTransform(double scale, out Transform transform)
+        {
+            return BaseTransform(0, scale, out transform);
         }
 
         public string DefinitionAttachment(long definition, int part, int ordinal)

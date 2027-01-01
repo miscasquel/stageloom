@@ -56,10 +56,11 @@ namespace Stageloom
                                 List<WireWarning> warnings,
                                 bool peerSupportsParts,
                                 Dictionary<string, object> counts = null,
-                                RhinoDoc document = null)
+                                RhinoDoc document = null,
+                                Transform? responseInverse = null)
         {
             InstanceEmit.Emit(instances, scale, sections, attributes, definitions, warnings,
-                              peerSupportsParts, counts, document);
+                              peerSupportsParts, counts, document, responseInverse);
         }
     }
 }

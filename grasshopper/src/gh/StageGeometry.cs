@@ -51,7 +51,14 @@ namespace Stageloom
             for (int i = 0; i < geometry.Count; i++)
             {
                 string attachment = metadata == null ? "" : metadata.BaseAttachment(i);
-                IGH_Goo model = StageObjectCarrier.EnsureModel(geometry[i], attachment);
+                Transform baseTransform;
+                if (metadata != null
+                    && metadata.BaseTransform(i, scale, out baseTransform)
+                    && !StageObjectCarrier.IsIdentityTransform(baseTransform))
+                {
+                    ApplyTransform(geometry[i], baseTransform);
+                }
+                IGH_Goo model = StageObjectCarrier.EnsureModel(geometry[i], attachment, scale);
                 if (model != null) geometry[i] = model;
             }
 
@@ -60,6 +67,18 @@ namespace Stageloom
             Instances.Build(frame, scale, attributes, geometry, note, warning, metadata);
 
             return geometry;
+        }
+
+        private static void ApplyTransform(IGH_Goo goo, Transform xform)
+        {
+            GH_Mesh mesh = goo as GH_Mesh;
+            if (mesh != null && mesh.Value != null) { mesh.Value.Transform(xform); return; }
+            GH_SubD subd = goo as GH_SubD;
+            if (subd != null && subd.Value != null) { subd.Value.Transform(xform); return; }
+            GH_Curve curve = goo as GH_Curve;
+            if (curve != null && curve.Value != null) { curve.Value.Transform(xform); return; }
+            GH_PointCloud cloud = goo as GH_PointCloud;
+            if (cloud != null && cloud.Value != null) { cloud.Value.Transform(xform); return; }
         }
 
         public static List<IGH_Goo> BuildPrefix(

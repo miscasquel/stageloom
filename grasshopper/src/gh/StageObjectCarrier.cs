@@ -42,6 +42,100 @@ namespace Stageloom
             return Json.WriteCanonical(packet);
         }
 
+        /// <summary>Read the optional base-object transform (16 wire floats,
+        /// translation in elements 3/7/11) from an object record. The linear
+        /// part is dimensionless; the translation is scaled to document units.</summary>
+        public static bool TryTransform(Dictionary<string, object> record,
+                                        double scale, out Transform transform)
+        {
+            transform = Transform.Identity;
+            if (record == null) return false;
+            object raw = Json.Get(record, "transform");
+            var list = raw as List<object>;
+            if (list == null || list.Count != 16) return false;
+            var values = new float[16];
+            for (int i = 0; i < 16; i++)
+            {
+                double number;
+                object item = list[i];
+                if (item is double) number = (double)item;
+                else if (item is long) number = (double)(long)item;
+                else if (item is int) number = (double)(int)item;
+                else return false;
+                if (double.IsNaN(number) || double.IsInfinity(number)) return false;
+                values[i] = (float)number;
+            }
+            try
+            {
+                transform = Conversion.TransformFromWire(values, scale);
+                return true;
+            }
+            catch (FrameException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>The transform attached to the base geometry object record of
+        /// a frame's objects table, if any.</summary>
+        public static bool TryBaseTransform(List<Dictionary<string, object>> objects,
+                                            double scale, out Transform transform)
+        {
+            transform = Transform.Identity;
+            if (objects == null) return false;
+            foreach (Dictionary<string, object> record in objects)
+            {
+                if (record == null) continue;
+                string kind = Json.GetString(record, "kind") ?? "geometry";
+                if (kind != "geometry") continue;
+                object geometry = Json.Get(record, "geometry");
+                var text = geometry as string;
+                if (geometry != null && text != "base") continue;
+                return TryTransform(record, scale, out transform);
+            }
+            return false;
+        }
+
+        internal static bool IsIdentityTransform(Transform t)
+        {
+            for (int row = 0; row < 4; row++)
+                for (int col = 0; col < 4; col++)
+                {
+                    double expected = row == col ? 1.0 : 0.0;
+                    if (Math.Abs(t[row, col] - expected) > 1e-9) return false;
+                }
+            return true;
+        }
+
+        private static bool TryFrame(Transform t, out Plane frame)
+        {
+            frame = Plane.WorldXY;
+            double x0 = t[0, 0], x1 = t[1, 0], x2 = t[2, 0];
+            double y0 = t[0, 1], y1 = t[1, 1], y2 = t[2, 1];
+            double xLength = Math.Sqrt(x0 * x0 + x1 * x1 + x2 * x2);
+            double yLength = Math.Sqrt(y0 * y0 + y1 * y1 + y2 * y2);
+            if (xLength <= 1e-12 || yLength <= 1e-12) return false;
+            x0 /= xLength; x1 /= xLength; x2 /= xLength;
+            y0 /= yLength; y1 /= yLength; y2 /= yLength;
+            double n0 = x1 * y2 - x2 * y1;
+            double n1 = x2 * y0 - x0 * y2;
+            double n2 = x0 * y1 - x1 * y0;
+            double nLength = Math.Sqrt(n0 * n0 + n1 * n1 + n2 * n2);
+            if (nLength <= 1e-12) return false;
+            n0 /= nLength; n1 /= nLength; n2 /= nLength;
+            double o0 = n1 * x2 - n2 * x1;
+            double o1 = n2 * x0 - n0 * x2;
+            double o2 = n0 * x1 - n1 * x0;
+            double oLength = Math.Sqrt(o0 * o0 + o1 * o1 + o2 * o2);
+            if (oLength <= 1e-12) return false;
+            o0 /= oLength; o1 /= oLength; o2 /= oLength;
+            frame = new Plane(
+                new Point3d(t[0, 3], t[1, 3], t[2, 3]),
+                new Vector3d(x0, x1, x2),
+                new Vector3d(o0, o1, o2));
+            return true;
+        }
+
         public static StageAttachment ParseAttachment(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;
@@ -136,10 +230,12 @@ namespace Stageloom
                 || key == "stageloom.name"
                 || key == "stageloom.path"
                 || key == "stageloom.material_slots"
+                || key == "stageloom.transform"
                 || key.StartsWith("stageloom.id.", StringComparison.Ordinal);
         }
 
-        public static ModelObject Attach(IGH_Goo geometry, string metadata)
+        public static ModelObject Attach(IGH_Goo geometry, string metadata,
+                                         double scale = 1.0)
         {
             if (geometry == null) return null;
             ModelObject existing = geometry as ModelObject;
@@ -182,6 +278,24 @@ namespace Stageloom
                     layerAttributes.Path = string.Join("::", path.ToArray());
                     attributes.Layer = new ModelLayer(layerAttributes);
                 }
+                Transform transform;
+                if (TryTransform(attachment.Record, scale, out transform)
+                    && !IsIdentityTransform(transform))
+                {
+                    try
+                    {
+                        Plane frame;
+                        if (TryFrame(transform, out frame)) attributes.Frame = frame;
+                    }
+                    catch (DllNotFoundException)
+                    {
+                        // Headless console tests have no native Rhino kernel;
+                        // the geometry transform and UserText still round-trip.
+                    }
+                    catch (EntryPointNotFoundException)
+                    {
+                    }
+                }
             }
             return new ModelObject(attributes);
         }
@@ -190,6 +304,10 @@ namespace Stageloom
                                                 StageAttachment attachment)
         {
             pairs.Add(new KeyValuePair<string, string>("stageloom.version", "1"));
+            object rawTransform = Json.Get(attachment.Record, "transform");
+            if (rawTransform != null)
+                pairs.Add(new KeyValuePair<string, string>("stageloom.transform",
+                    Json.WriteCanonical(rawTransform)));
             string kind = Json.GetString(attachment.Record, "kind");
             if (!string.IsNullOrEmpty(kind))
                 pairs.Add(new KeyValuePair<string, string>("stageloom.kind", kind));
@@ -235,12 +353,13 @@ namespace Stageloom
         /// <summary>Ensure Stage In/Out output items are native ModelObjects.
         /// Existing annotated ModelObjects pass through untouched when no new
         /// metadata is supplied.</summary>
-        public static IGH_Goo EnsureModel(IGH_Goo geometry, string metadata)
+        public static IGH_Goo EnsureModel(IGH_Goo geometry, string metadata,
+                                          double scale = 1.0)
         {
             if (geometry == null) return null;
             ModelObject existing = geometry as ModelObject;
             if (existing != null && string.IsNullOrEmpty(metadata)) return existing;
-            ModelObject attached = Attach(geometry, metadata);
+            ModelObject attached = Attach(geometry, metadata, scale);
             return attached != null ? (IGH_Goo)attached : geometry;
         }
 

@@ -369,6 +369,12 @@ namespace Stageloom.Tests.Console
                     { "geometry", new Dictionary<string, object> {
                         { "definition", (long)0 }, { "part", (long)0 } } },
                     { "slots", new List<object> { (long)0, null } },
+                    { "transform", new List<object> {
+                        1.0, 0.0, 0.0, 3.0,
+                        0.0, 1.0, 0.0, 4.0,
+                        0.0, 0.0, 1.0, 5.0,
+                        0.0, 0.0, 0.0, 1.0,
+                    } },
                 },
             };
             header["collections"] = new List<object>
@@ -448,6 +454,23 @@ namespace Stageloom.Tests.Console
             catch (FrameException ex)
             {
                 if (ex.Code != "bad_frame") problems.Add("cycle error code is " + ex.Code);
+            }
+
+            var badTransform = new Dictionary<string, object>(header);
+            var badObject = new Dictionary<string, object>(
+                (Dictionary<string, object>)((List<object>)header["objects"])[0]);
+            badObject["transform"] = new List<object> { 1.0, 2.0, 3.0 };
+            badTransform["objects"] = new List<object> { badObject };
+            try
+            {
+                List<Dictionary<string, object>> objects, collections, materials, indices;
+                ObjectMetadata.Validate(badTransform, definitions, null,
+                    out objects, out collections, out materials, out indices);
+                problems.Add("short transform was accepted");
+            }
+            catch (FrameException ex)
+            {
+                if (ex.Code != "bad_frame") problems.Add("transform error code is " + ex.Code);
             }
 
             string objectsJson, collectionsJson, materialsJson, indicesJson;

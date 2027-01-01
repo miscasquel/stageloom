@@ -77,6 +77,14 @@ def _optional_number(value, where, default=0.0):
     return float(value)
 
 
+def _transform(value, where):
+    if not isinstance(value, (list, tuple)) or len(value) != 16:
+        raise MetadataError("%s must be a list of 16 finite numbers" % where)
+    if not all(_finite(item) for item in value):
+        raise MetadataError("%s must be a list of 16 finite numbers" % where)
+    return [float(item) for item in value]
+
+
 def _index_list(value, limit, where):
     if not isinstance(value, list):
         raise MetadataError("%s must be a list" % where)
@@ -260,6 +268,8 @@ def validate_metadata(header, definitions=None, note=None):
             if not _text(record["materialized_as"]):
                 raise MetadataError("%s.materialized_as must be a string" % where)
         out["name"] = name
+        if "transform" in record and record["transform"] is not None:
+            out["transform"] = _transform(record["transform"], where + ".transform")
         out["collections"] = _index_list(
             record.get("collections", []), len(collections_in), where + ".collections"
         )

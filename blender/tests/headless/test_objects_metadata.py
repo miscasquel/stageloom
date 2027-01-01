@@ -138,6 +138,35 @@ class ObjectsExtractionTests(unittest.TestCase):
             )[1]
             self.assertNotEqual(geom_hash, changed)
 
+    def test_base_object_transform_is_extracted_and_moves_the_hash(self):
+        obj = _quad("Moved")
+        obj.location = (1.5, -2.0, 3.25)
+        obj.rotation_euler = (0.2, 0.3, 0.4)
+        obj.scale = (2.0, 1.0, 0.5)
+        bpy.context.view_layer.update()
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.stageloom.add_stage(label="moved")
+        stage = obj.gh_stack.stages[-1]
+        with ManualSession([stage.key], caps=["objects/1", "blocks/2"]):
+            result = _prefix(obj, stage, stack_mod)
+            _sections, geom_hash, _attrs, _defs, metadata = result
+            header = object_meta.metadata_header(metadata)
+            objs, _colls, _mats, _indices = core_objects.validate_metadata(
+                header, definitions=result[3]
+            )
+            expected = np.asarray(obj.matrix_world, dtype=np.float32).reshape(-1)
+            self.assertEqual(len(objs), 1)
+            self.assertEqual(len(objs[0]["transform"]), 16)
+            np.testing.assert_allclose(objs[0]["transform"], expected, atol=1e-6)
+            self.assertAlmostEqual(objs[0]["transform"][3], 1.5, places=5)
+            self.assertAlmostEqual(objs[0]["transform"][7], -2.0, places=5)
+            self.assertAlmostEqual(objs[0]["transform"][11], 3.25, places=5)
+            obj.location.x += 1.0
+            bpy.context.view_layer.update()
+            changed = _prefix(obj, stage, stack_mod)
+            self.assertNotEqual(geom_hash, changed[1])
+
     def test_legacy_peer_gets_no_metadata_tables(self):
         bpy.ops.mesh.primitive_cube_add(size=2.0)
         obj = bpy.context.object

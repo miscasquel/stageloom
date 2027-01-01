@@ -24,7 +24,8 @@ namespace Stageloom
                                 List<WireWarning> warnings,
                                 bool peerSupportsParts,
                                 Dictionary<string, object> counts = null,
-                                RhinoDoc document = null)
+                                RhinoDoc document = null,
+                                Transform? responseInverse = null)
         {
             if (instances == null || instances.Count == 0) return;
             var writer = new DefinitionWriter(scale, sections, attributes, definitions, warnings,
@@ -46,7 +47,10 @@ namespace Stageloom
                 {
                     if (index < 0) continue;
                     refDef.Add((uint)index);
-                    transforms.AddRange(Conversion.TransformToWire(instance.Value.Xform, scale));
+                    Transform placement = instance.Value.Xform;
+                    if (responseInverse.HasValue)
+                        placement = responseInverse.Value * placement;
+                    transforms.AddRange(Conversion.TransformToWire(placement, scale));
                 }
             }
             if (refDef.Count == 0) return;

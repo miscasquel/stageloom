@@ -30,7 +30,12 @@ Three optional header tables are added:
   (`geometry` or `instance`), `geometry` (`"base"` or
   `{"definition": i, "part": p}`), `instance` (`{"definition": i}`) and
   ordered `slots` (material-table indices or `null` for an empty slot).
-  Unknown keys are preserved.
+  An optional `transform` (16 finite numbers, `inst.transforms` layout) on a
+  base geometry record carries the stack object's world transform in metres;
+  request sections stay stack-local, Stage In places native objects at the
+  document transform, and Stage Out maps top-level geometry and rows back to
+  stack-local without double-transforming definitions. Unknown keys are
+  preserved.
 - `materials`: array of material records.
   `ids`, `name`, `viewport_color` (raw scene-linear RGBA), PBR subset
   `base_color`, `metallic`, `roughness`, `alpha`, `emission_color`,
@@ -111,7 +116,9 @@ type/domain channels, while an empty name or the reserved
 `stageloom.metadata` key reads a canonical attachment package or rebuilds a
 native `ModelObject` with metadata reattached. These optional data nodes carry
 attachments across native Grasshopper operations that strip model-object
-attributes. The
+attributes. Base-object transforms travel as native geometry placement and
+`stageloom.transform` custom data; Stage Out uses the request's field to
+restore stack-local response coordinates. The
 Stage In `Attributes` output is deprecated for one release and removed in 1.0;
 Rhino projection/readback/query utility nodes are removed because native
 Rhino/Grasshopper model-object, bake and selection components cover document

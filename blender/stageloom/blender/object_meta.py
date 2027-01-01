@@ -627,11 +627,19 @@ class ExtractionContext:
         self._collecting_notes = notes if notes is not None else []
         self._mesh_section_count = 0
         self.base_index = None
-        self._register_object(
-            _source_object(stack_obj) or stack_obj,
-            kind="geometry",
-        )
+        base = _source_object(stack_obj) or stack_obj
+        self._register_object(base, kind="geometry")
         self.base_index = len(self.objects) - 1
+        matrix = getattr(base, "matrix_world", None)
+        if matrix is not None:
+            # The prefix geometry is stack-local (protocol §4.3), so the base
+            # object's world transform travels on its object record. Grasshopper
+            # applies it to place native ModelObjects in the Rhino document and
+            # maps the response back to stack-local before it reaches Blender.
+            self.objects[self.base_index]["transform"] = [
+                float(value)
+                for value in np.asarray(matrix, dtype=np.float32).reshape(-1)
+            ]
 
     # ------------------------------------------------------------- sources
 

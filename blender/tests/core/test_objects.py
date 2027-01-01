@@ -96,6 +96,31 @@ class MetadataValidationTests(unittest.TestCase):
         )
         self.assertEqual((objs, colls, mats, indices), ([], [], [], []))
 
+    def test_object_transform_is_validated_and_hash_relevant(self):
+        header = sample_header()
+        transform = [float(v) for v in (
+            1, 0, 0, 3,
+            0, 1, 0, 4,
+            0, 0, 1, 5,
+            0, 0, 0, 1,
+        )]
+        header["objects"][0]["transform"] = transform
+        objs, _colls, _mats, _indices = objects.validate_metadata(
+            header, definitions=header["definitions"]
+        )
+        self.assertEqual(objs[0]["transform"], transform)
+        before = hashing.geometry_hash(dict(objects.metadata_hash_entries(header)))
+        header["objects"][0]["transform"][3] = 6.0
+        after = hashing.geometry_hash(dict(objects.metadata_hash_entries(header)))
+        self.assertNotEqual(before, after)
+        for bad in ([0.0] * 15, [0.0] * 17, ["x"] * 16, [float("nan")] + [0.0] * 15):
+            broken = sample_header()
+            broken["objects"][0]["transform"] = bad
+            with self.assertRaises(objects.MetadataError):
+                objects.validate_metadata(
+                    broken, definitions=broken["definitions"]
+                )
+
 
 class MetadataHashTests(unittest.TestCase):
     def test_metadata_entries_change_geometry_hash(self):

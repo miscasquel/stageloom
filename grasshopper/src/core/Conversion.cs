@@ -1639,6 +1639,15 @@ namespace Stageloom.Core
                 _colors.Add(color);
             }
 
+            /// <summary>Apply a transform to the accumulated points in place.
+            /// Stage Out uses this on its private batch to map graph/world
+            /// geometry back to the stack object's local coordinates.</summary>
+            public void Transform(Transform xform)
+            {
+                for (int i = 0; i < _points.Count; i++)
+                    _points[i] = xform * _points[i];
+            }
+
             /// <summary>Append a Rhino point cloud's points and, when present,
             /// its native per-point colours.</summary>
             public void Add(PointCloud cloud)
@@ -2088,6 +2097,42 @@ namespace Stageloom.Core
             t[1, 3] = t[1, 3] * factor;
             t[2, 3] = t[2, 3] * factor;
             return t;
+        }
+
+        /// <summary>Invert an affine 4x4 transform without calling the native
+        /// Rhino kernel, so Stage Out's stack-local mapping is also testable in
+        /// the headless console suites. Returns false for a singular matrix.</summary>
+        public static bool TryInvertAffine(Transform t, out Transform inverse)
+        {
+            inverse = new Transform(1.0);
+            double a00 = t[0, 0], a01 = t[0, 1], a02 = t[0, 2], b0 = t[0, 3];
+            double a10 = t[1, 0], a11 = t[1, 1], a12 = t[1, 2], b1 = t[1, 3];
+            double a20 = t[2, 0], a21 = t[2, 1], a22 = t[2, 2], b2 = t[2, 3];
+            double det = a00 * (a11 * a22 - a12 * a21)
+                       - a01 * (a10 * a22 - a12 * a20)
+                       + a02 * (a10 * a21 - a11 * a20);
+            if (Math.Abs(det) <= 1e-15) return false;
+            double invDet = 1.0 / det;
+            double i00 = (a11 * a22 - a12 * a21) * invDet;
+            double i01 = (a02 * a21 - a01 * a22) * invDet;
+            double i02 = (a01 * a12 - a02 * a11) * invDet;
+            double i10 = (a12 * a20 - a10 * a22) * invDet;
+            double i11 = (a00 * a22 - a02 * a20) * invDet;
+            double i12 = (a02 * a10 - a00 * a12) * invDet;
+            double i20 = (a10 * a21 - a11 * a20) * invDet;
+            double i21 = (a01 * a20 - a00 * a21) * invDet;
+            double i22 = (a00 * a11 - a01 * a10) * invDet;
+            double[] values =
+            {
+                i00, i01, i02, -(i00 * b0 + i01 * b1 + i02 * b2),
+                i10, i11, i12, -(i10 * b0 + i11 * b1 + i12 * b2),
+                i20, i21, i22, -(i20 * b0 + i21 * b1 + i22 * b2),
+                0.0, 0.0, 0.0, 1.0,
+            };
+            for (int row = 0; row < 4; row++)
+                for (int col = 0; col < 4; col++)
+                    inverse[row, col] = values[row * 4 + col];
+            return true;
         }
 
         /// <summary>The same sections under a definition prefix

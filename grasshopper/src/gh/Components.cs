@@ -290,6 +290,42 @@ namespace Stageloom
                 : GH_RuntimeMessageLevel.Remark;
         }
 
+        private static void TransformBaseGeometry(
+            List<Mesh> meshes, List<Curve> curves, Conversion.PointBatch points,
+            List<SubD> subds, List<Brep> breps, Transform inverse)
+        {
+            for (int i = 0; i < meshes.Count; i++)
+            {
+                if (meshes[i] == null) continue;
+                Mesh copy = meshes[i].DuplicateMesh();
+                copy.Transform(inverse);
+                meshes[i] = copy;
+            }
+            for (int i = 0; i < curves.Count; i++)
+            {
+                if (curves[i] == null) continue;
+                Curve copy = curves[i].DuplicateCurve();
+                copy.Transform(inverse);
+                curves[i] = copy;
+            }
+            if (points != null) points.Transform(inverse);
+            for (int i = 0; i < subds.Count; i++)
+            {
+                if (subds[i] == null) continue;
+                SubD copy = subds[i].Duplicate() as SubD;
+                if (copy == null) continue;
+                copy.Transform(inverse);
+                subds[i] = copy;
+            }
+            for (int i = 0; i < breps.Count; i++)
+            {
+                if (breps[i] == null) continue;
+                Brep copy = breps[i].DuplicateBrep();
+                copy.Transform(inverse);
+                breps[i] = copy;
+            }
+        }
+
         protected override void SolveInstance(IGH_DataAccess da)
         {
             string key = "";
@@ -365,6 +401,25 @@ namespace Stageloom
                     // thread, and use the same scale for every section and
                     // instance row this solve emits.
                     double scale = GhLink.DocumentScale(OnPingDocument());
+                    // Stage In places native ModelObjects in the document's
+                    // world coordinates using the request's base-object
+                    // transform. Map top-level graph geometry and instance
+                    // rows back to the stack object's local coordinates so the
+                    // response keeps protocol §4.3's stack-local space and
+                    // Blender applies it without a double transform.
+                    HeldFrame heldOut = input.Frame;
+                    Transform responseInverse = Transform.Identity;
+                    bool invertResponse = false;
+                    Transform rootTransform;
+                    if (heldOut != null
+                        && StageObjectCarrier.TryBaseTransform(
+                            heldOut.Objects, scale, out rootTransform)
+                        && !StageObjectCarrier.IsIdentityTransform(rootTransform)
+                        && Conversion.TryInvertAffine(rootTransform, out responseInverse))
+                        invertResponse = true;
+                    if (invertResponse)
+                        TransformBaseGeometry(
+                            meshes, curves, points, subds, breps, responseInverse);
                     List<Section> sections = Conversion.SectionsFromGeometry(
                         meshes, curves, points, subds, breps, scale,
                         warnings, out counts);
@@ -387,7 +442,8 @@ namespace Stageloom
                     Instances.Emit(instances, scale, sections, attributes,
                                    definitions, warnings,
                                    GhLink.PeerSupports(GhLink.Blocks2Capability), counts,
-                                   owner == null ? null : owner.RhinoDocument);
+                                   owner == null ? null : owner.RhinoDocument,
+                                   invertResponse ? (Transform?)responseInverse : null);
                     // Present even with no blocks: a reader should not have to
                     // branch on section names to tell a plain response from an
                     // instanced one.
@@ -424,7 +480,6 @@ namespace Stageloom
                         }
                         else
                         {
-                            HeldFrame heldOut = input.Frame;
                             if (heldOut != null && heldOut.MaterialIndices.Count > 0)
                             {
                                 materialIndices = heldOut.MaterialIndices;

@@ -150,16 +150,22 @@ namespace Stageloom
                 return;
             }
 
+            Transform rootTransform = Transform.Identity;
+            bool hasRoot = metadata != null
+                && metadata.RootTransform(scale, out rootTransform)
+                && !StageObjectCarrier.IsIdentityTransform(rootTransform);
             for (int row = 0; row < refDef.Length; row++)
             {
                 ModelInstanceDefinition definition = builder.Definition(refDef[row]);
                 if (definition == null) continue;
+                Transform placement = transforms[row];
+                if (hasRoot) placement = rootTransform * placement;
                 var reference = new InstanceReferenceGeometry(
-                    builder.ReferenceId(refDef[row]), transforms[row]);
+                    builder.ReferenceId(refDef[row]), placement);
                 var goo = new GH_InstanceReference(reference, definition);
                 string attachment = metadata == null ? ""
                     : metadata.PlacementAttachment(row);
-                IGH_Goo outputGoo = StageObjectCarrier.EnsureModel(goo, attachment);
+                IGH_Goo outputGoo = StageObjectCarrier.EnsureModel(goo, attachment, scale);
                 geometry.Add(outputGoo ?? (IGH_Goo)goo);
             }
         }
@@ -398,7 +404,7 @@ namespace Stageloom
                 string attachment = partKey != -1
                     ? _metadata.DefinitionAttachment(definitionIndex, partKey, ordinal)
                     : _metadata.DefinitionPlacementAttachment(definitionIndex, ordinal);
-                IGH_Goo annotated = StageObjectCarrier.EnsureModel(modelObject, attachment);
+                IGH_Goo annotated = StageObjectCarrier.EnsureModel(modelObject, attachment, _scale);
                 if (annotated is ModelObject) modelObject = (ModelObject)annotated;
             }
             objects.Add(modelObject);

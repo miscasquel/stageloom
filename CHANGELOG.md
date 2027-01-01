@@ -31,14 +31,27 @@ Notable changes to this project, following
   1.0. Removed the branch's custom object/material nodes and Rhino
   projection/readback/query utilities.
 - Protocol v1 gains the additive `objects/1` capability, object/collection/
-  material header tables, placement-object rows, per-element material index
-  sections and shared colour-conversion vectors; legacy frames stay unchanged.
+  material header tables, base-object transforms, placement-object rows,
+  per-element material index sections and shared colour-conversion vectors;
+  legacy frames stay unchanged.
+
+### Fixed
+
+- Staged objects keep their Blender transform on Stage In (native geometry
+  placement and `stageloom.transform` custom data) and return to stack-local
+  coordinates on Stage Out.
+- Blender's stage output now labels its geometry with the staged object name
+  and omits empty curve/point components from the Spreadsheet.
+- Staged mesh/curve/point data carries the authored materials directly as
+  well as on object slots, so evaluated Geometry Nodes output renders with
+  its material.
 
 ### Tests
 
 - New golden fixtures (`request-objects`, `response-objects`), metadata
   validation vectors, linear/sRGB vectors, headless extraction/apply/rollback
-  tests and C# component/metadata checks.
+  tests and C# component/metadata checks, including transform round-trip,
+  staged geometry naming/empty-kind pruning and data-material assignment.
 - Refreshed the reference benchmark baseline to `2026-12-31-linux.json` after
   the T8/T12 performance work.
 

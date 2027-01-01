@@ -528,11 +528,25 @@ round trip.
 **Object record** (`objects[i]`):
 `ids` (platform → native ID map; empty for GH-created objects), optional
 `origin` (same map shape: provenance), `name`, optional `materialized_as`
-(the actual Blender datablock name), ordered `collections` (collection-table
-indices), derived `primary_path` (ordered collection display names), `kind`
-(`geometry` or `instance`), `geometry` (`"base"` or
-`{"definition": i, "part": p}`), `instance` (`{"definition": i}`), and
-ordered `slots` (material-table indices, `null` for an empty slot).
+(the actual Blender datablock name), optional `transform` (16 finite numbers,
+same row-major layout as `inst.transforms` with translation in elements 3, 7
+and 11, in metres), ordered `collections` (collection-table indices), derived
+`primary_path` (ordered collection display names), `kind` (`geometry` or
+`instance`), `geometry` (`"base"` or `{"definition": i, "part": p}`),
+`instance` (`{"definition": i}`), and ordered `slots` (material-table indices,
+`null` for an empty slot). A malformed `transform` (not 16 finite numbers) is
+a `bad_frame`.
+
+**Base object transform.** The optional `transform` on a base geometry
+object record carries the Blender stack object's world transform (the wire
+sections themselves remain stack-local, §4.3). Stage In applies it to the
+base `ModelObject` geometry (and its native frame) and composes it onto
+top-level instance rows for document placement; definition member geometry
+and nested rows remain local to their definitions. Stage Out maps top-level
+document-world geometry and top-level instance rows back to stack-local with
+the inverse of the request's base transform before replying. The readable
+attachment also exposes the raw values as `stageloom.transform`. Absent or
+identity means no extra placement.
 
 **Material record** (`materials[i]`):
 `ids`, `name`, `viewport_color` (raw scene-linear RGBA from Blender's

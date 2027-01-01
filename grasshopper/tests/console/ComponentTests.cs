@@ -69,6 +69,7 @@ namespace Stageloom.Tests.Console
                 RunOneWayTests(server);
                 RunRemovedKeyTests(server);
                 RunUnitTransforms();
+                RunBaseTransformTests();
                 RunParamVisibilityTests();
                 RunLifecycleTests(server, stageIn, stageOut);
                 RunDocumentIsolationTests();
@@ -260,6 +261,48 @@ namespace Stageloom.Tests.Console
                 out objectTable, out collectionTable, out materialTable);
             Check("placement-only attachments do not invent object-table records",
                 objectTable.Count == 0, "objects=" + objectTable.Count);
+
+            var movedRecord = new Dictionary<string, object>(minimalRecord);
+            var wire = new List<object>
+            {
+                1.0, 0.0, 0.0, 3.0,
+                0.0, 1.0, 0.0, 4.0,
+                0.0, 0.0, 1.0, 5.0,
+                0.0, 0.0, 0.0, 1.0,
+            };
+            movedRecord["transform"] = wire;
+            string movedJson = StageObjectCarrier.CreateAttachment(
+                movedRecord, new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>());
+            Transform parsed;
+            bool parsedTransform = StageObjectCarrier.TryTransform(movedRecord, 1000.0, out parsed);
+            Check("object transform parses with document-unit translation",
+                parsedTransform && Near(parsed[0, 3], 3000) && Near(parsed[1, 3], 4000)
+                && Near(parsed[2, 3], 5000),
+                parsedTransform ? parsed.ToString() : "not parsed");
+            IGH_Goo movedWrapped = StageObjectCarrier.EnsureModel(mesh, movedJson);
+            ModelObject movedModel = movedWrapped as ModelObject;
+            Check("ModelObject carries readable transform custom data",
+                movedModel != null
+                && HasUserText(movedModel, "stageloom.transform",
+                    Json.WriteCanonical(wire)), "");
+            Check("transformed ModelObject stays constructible in the headless carrier",
+                movedModel != null
+                && StageObjectCarrier.GetMetadata(movedModel) == movedJson
+                && HasUserText(movedModel, "stageloom.transform",
+                    Json.WriteCanonical(wire)), "");
+            var baseObjects = new List<Dictionary<string, object>> { movedRecord };
+            Transform baseTransform;
+            Check("base object transform is found in the objects table",
+                StageObjectCarrier.TryBaseTransform(baseObjects, 1.0, out baseTransform)
+                && Near(baseTransform[0, 3], 3), "");
+            var metadataProvider = new StageMetadataProvider(
+                baseObjects, new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>(), new List<Section>());
+            Transform root;
+            Check("Stage In metadata exposes the base root transform",
+                metadataProvider.RootTransform(1000.0, out root)
+                && Near(root[1, 3], 4000), "");
         }
 
         private static void RunUnifiedAttributeTests()
@@ -1499,6 +1542,40 @@ namespace Stageloom.Tests.Console
         {
             double tolerance = Math.Max(1e-5, Math.Abs(expected) * 1e-5);
             return Math.Abs(value - expected) <= tolerance;
+        }
+
+        /// <summary>The base object's transform moves Stage In geometry into
+        /// the document frame and Stage Out maps it back with a pure managed
+        /// inverse (testable without the Rhino kernel).</summary>
+        private static void RunBaseTransformTests()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("base transform round trip");
+            var m = new float[]
+            {
+                0, -2, 0, 5,
+                2, 0, 0, 4,
+                0, 0, 1, 3,
+                0, 0, 0, 1,
+            };
+            Transform root = Conversion.TransformFromWire(m);
+            Transform inverse;
+            bool inverted = Conversion.TryInvertAffine(root, out inverse);
+            Point3d world = root * new Point3d(1, 0, 0);
+            Point3d back = inverse * world;
+            Check("affine inverse maps a transformed point back",
+                inverted && Near(world.X, 5) && Near(world.Y, 6)
+                && Near(back.X, 1) && Near(back.Y, 0) && Near(back.Z, 0),
+                inverted ? back.ToString() : "singular");
+            Check("identity transform is detected",
+                StageObjectCarrier.IsIdentityTransform(Transform.Identity)
+                && !StageObjectCarrier.IsIdentityTransform(root), "");
+            var singular = new Transform(1.0);
+            singular[0, 0] = 0;
+            singular[1, 1] = 0;
+            Transform ignored;
+            Check("singular transform has no inverse",
+                !Conversion.TryInvertAffine(singular, out ignored), "");
         }
 
         /// <summary>GH_Colour channels are direct 0-1 values with no sRGB

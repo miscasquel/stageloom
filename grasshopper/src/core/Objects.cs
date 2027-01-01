@@ -125,6 +125,23 @@ namespace Stageloom.Core
             }
         }
 
+        private static void CheckTransform(object value, string where)
+        {
+            var list = value as List<object>;
+            if (list == null || list.Count != 16)
+                throw new FrameException("bad_frame",
+                    where + " must be a list of 16 finite numbers");
+            foreach (object item in list)
+            {
+                if (!(item is double) && !(item is long))
+                    throw new FrameException("bad_frame",
+                        where + " must be a list of 16 finite numbers");
+                if (item is double && (double.IsNaN((double)item) || double.IsInfinity((double)item)))
+                    throw new FrameException("bad_frame",
+                        where + " must be a list of 16 finite numbers");
+            }
+        }
+
         /// <summary>Validate the optional metadata tables; returns parsed
         /// collections/objects/materials and the valid material descriptors.
         /// Malformed individual material descriptors are noted and skipped;
@@ -194,6 +211,9 @@ namespace Stageloom.Core
                 if (record.TryGetValue("ids", out ids)) CheckIds(ids, where + ".ids");
                 object origin;
                 if (record.TryGetValue("origin", out origin)) CheckIds(origin, where + ".origin");
+                object transform;
+                if (record.TryGetValue("transform", out transform) && transform != null)
+                    CheckTransform(transform, where + ".transform");
                 IndexList(record, "collections", rawCollections.Count, where);
                 string kind = Json.GetString(record, "kind");
                 if (kind == null) kind = "geometry";
