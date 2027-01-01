@@ -281,6 +281,13 @@ class ObjectsApplyTests(unittest.TestCase):
         self.assertEqual(stage.key, "panels")
         self.assertIn("Chair-panels", bpy.data.objects)
         self.assertIn("Furniture-panels", bpy.data.collections)
+        group = bpy.data.node_groups.get(nodes.group_name(stage.key))
+        name_nodes = [
+            node for node in group.nodes
+            if node.bl_idname == "GeometryNodeSetGeometryName"
+        ]
+        self.assertEqual(len(name_nodes), 1)
+        self.assertEqual(name_nodes[0].inputs["Name"].default_value, "Chair-panels")
         object_meta.remove_stage_objects(obj, "panels")
         self.assertNotIn("Chair-panels", bpy.data.objects)
         self.assertNotIn("Furniture-panels", bpy.data.collections)

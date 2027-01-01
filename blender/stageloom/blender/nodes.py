@@ -58,6 +58,13 @@ def rename_stage_key(stack_obj, stage, old_key, new_key):
         target = group_name(new_key)
         if old_group.name != target:
             old_group.name = target
+        geometry_name = _stage_geometry_name(stack_obj, new_key)
+        if geometry_name:
+            for node in old_group.nodes:
+                if node.bl_idname != "GeometryNodeSetGeometryName":
+                    continue
+                if node.inputs["Name"].default_value != geometry_name:
+                    node.inputs["Name"].default_value = geometry_name
         renamed = True
     modifier = modifier_of(stack_obj, stage)
     if modifier is not None:
