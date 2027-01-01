@@ -83,7 +83,7 @@ def _helper_for_geometry(stack_obj, stage_key, record, parts_by_index):
     ]
 
 
-def _choose_helper(helpers_list, sections):
+def _choose_helper(helpers_list):
     """Prefer a non-empty helper matching the geometry the response carries."""
     if not helpers_list:
         return None
@@ -108,7 +108,7 @@ def _note_collision(notes, kind, desired, actual):
         _note(notes, "%s name %r was taken; materialized as %r" % (kind, desired, actual))
 
 
-def _match_records(records, existing, record_of):
+def _match_records(records, existing, record_of, keys=None):
     """Match incoming records to existing helpers: native ids then local keys."""
     matched = [None] * len(records)
     used = set()
@@ -129,7 +129,8 @@ def _match_records(records, existing, record_of):
                 used.add(position)
                 break
     # Pass 2: stage-local path/name (+ ordinal for unnamed duplicates).
-    keys = _local_keys(records)
+    if keys is None:
+        keys = _local_keys(records)
     remaining = {}
     for position, (obj, _ids, old_key) in enumerate(existing_info):
         if position in used:
@@ -186,10 +187,8 @@ def _match_collections(records, existing):
     return matched, [info[i][0] for i in range(len(info)) if i not in used]
 
 
-def _unlink_object_everywhere(obj, keep_names=()):
+def _unlink_object_everywhere(obj):
     for coll in list(obj.users_collection):
-        if coll.name in keep_names:
-            continue
         try:
             coll.objects.unlink(obj)
         except (ReferenceError, RuntimeError):
@@ -309,11 +308,6 @@ def _stage_material_target(base, record, stack_obj, stage, stack_id, stage_id,
         target.name = desired
         _note_collision(notes, "material", desired, target.name)
     object_meta.apply_material_state(target, record)
-    target[object_meta.MATERIAL_SOURCE_NAME_PROP] = record.get("name") or desired
-    object_meta.stamp_owner(
-        target, object_meta.MATERIAL_OWNER_PROP, stack_obj, stage,
-        stack_id=stack_id, stage_id=stage_id,
-    )
     return target
 
 
@@ -373,13 +367,22 @@ def _resolve_materials(stack_obj, stage, materials, notes):
                 chosen[object_meta.MATERIAL_SOURCE_NAME_PROP] = record.get("name") or desired
                 chosen[object_meta.MATERIAL_SOURCE_KEY_PROP] = source_key
                 chosen[object_meta.RECORD_PROP] = _canonical(record)
-            if chosen.get(object_meta.MATERIAL_OWNER_PROP):
-                used_stage.add(chosen.as_pointer())
         if chosen.get(object_meta.MATERIAL_OWNER_PROP):
             used_stage.add(chosen.as_pointer())
         source_by_key[source_key] = chosen
         resolved.append(chosen)
     return resolved, used_stage
+
+
+def _mesh_helper_for_descriptor(stack_obj, stage_key, definition, part):
+    if definition is None:
+        return helpers.helper_for(stack_obj, stage_key, "mesh")
+    # A single-part definition descriptor omits part; multi-part carries it.
+    return bpy.data.objects.get(
+        helpers.definition_name(
+            stack_obj, stage_key, int(definition), "mesh", part=part,
+        )
+    )
 
 
 def _write_material_indices(stack_obj, stage, material_indices, sections, notes):
@@ -393,19 +396,10 @@ def _write_material_indices(stack_obj, stage, material_indices, sections, notes)
         values = sections.get(section_name)
         if values is None:
             continue
-        definition = descriptor.get("definition")
-        part = descriptor.get("part")
-        if definition is None:
-            helper = helpers.helper_for(stack_obj, stage.key, "mesh")
-        else:
-            # A single-part definition descriptor omits part; multi-part carries
-            # it. The helper for part p is looked up by its internal name.
-            part_arg = part
-            helper = bpy.data.objects.get(
-                helpers.definition_name(
-                    stack_obj, stage.key, int(definition), "mesh", part=part_arg,
-                )
-            )
+        helper = _mesh_helper_for_descriptor(
+            stack_obj, stage.key,
+            descriptor.get("definition"), descriptor.get("part"),
+        )
         if helper is None or not isinstance(helper.data, bpy.types.Mesh):
             continue
         mesh = helper.data
@@ -499,11 +493,12 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
 
     # 3. Prototypes: match by native identity then stage-local key.
     existing_prototypes = object_meta.owned_prototypes(stack_obj, stage.key)
-    prototype_matches, obsolete_prototypes = _match_records(
-        objects, existing_prototypes, object_meta.record_prop
-    )
     keys = _local_keys(objects)
+    prototype_matches, obsolete_prototypes = _match_records(
+        objects, existing_prototypes, object_meta.record_prop, keys=keys
+    )
     prototypes = []
+    helper_lists = []
     for index, obj_record in enumerate(objects):
         internal = []
         kind = obj_record.get("kind", "geometry")
@@ -514,9 +509,10 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
             internal = _helper_for_geometry(
                 stack_obj, stage.key, obj_record, parts_by_index
             )
-            helper = _choose_helper(internal, sections)
+            helper = _choose_helper(internal)
             desired_data = getattr(helper, "data", None) if helper is not None else None
             desired_type = helper.type if helper is not None else "EMPTY"
+        helper_lists.append(internal)
         prototype = prototype_matches[index]
         desired_name = _desired_prototype_name(obj_record, stage.key, index)
         if prototype is not None and prototype.type != desired_type:
@@ -584,9 +580,9 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
         except (ReferenceError, RuntimeError):
             pass
 
-    # 4. Material slots: assign per-object materials on prototypes and on the
-    # internal helpers the node group reads, using OBJECT-linked slots so
-    # shared geometry data can carry different styles per object.
+    # 4. Material slots: write the common materials onto shared geometry data
+    # and use OBJECT-linked overrides when objects sharing one datablock need
+    # different styles.
     data_groups = {}
 
     def add_slot_target(obj, record_materials, order):
@@ -608,10 +604,7 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
             for slot in (obj_record.get("slots") or ())
         ]
         add_slot_target(prototypes[index], slot_mats, index * 2)
-        internal = _helper_for_geometry(
-            stack_obj, stage.key, obj_record, parts_by_index
-        )
-        for position, helper in enumerate(internal):
+        for position, helper in enumerate(helper_lists[index]):
             add_slot_target(helper, slot_mats, index * 2 + position + 1)
     for entry in data_groups.values():
         targets = sorted(entry["targets"], key=lambda target: target[1])
@@ -693,16 +686,10 @@ def style_data_targets(stack_obj, stage, metadata):
     for descriptor in (metadata or {}).get("material_indices") or []:
         if descriptor.get("group") not in ("mesh", "subd"):
             continue
-        definition = descriptor.get("definition")
-        part = descriptor.get("part")
-        if definition is None:
-            helper = helpers.helper_for(stack_obj, stage.key, "mesh")
-        else:
-            helper = bpy.data.objects.get(
-                helpers.definition_name(
-                    stack_obj, stage.key, int(definition), "mesh", part=part,
-                )
-            )
+        helper = _mesh_helper_for_descriptor(
+            stack_obj, stage.key,
+            descriptor.get("definition"), descriptor.get("part"),
+        )
         if helper is not None and helper.name not in names:
             names.append(helper.name)
     return names

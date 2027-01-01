@@ -1,9 +1,10 @@
 """Node groups and modifier wiring.
 
-Each stage owns a node group: one Object Info per helper kind feeding a Join
-Geometry and the group output. The group is rebuilt only when its shape changes,
-never per tick. Modifier inputs are never set from Python; wiring is through
-node values inside the group.
+Each stage owns a node group built from the non-empty helper kinds, its block
+definition prototypes and top-level placements, ending in the Bake node and a
+staged geometry name. The group is rebuilt only when its shape changes, never
+per tick. Modifier inputs are never set from Python; wiring is through node
+values inside the group.
 """
 
 import bpy
@@ -105,8 +106,9 @@ def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
     nested_rows = nested_rows or {}
     definitions = _definitions(stack_obj, stage_key, nested_rows)
     signature = _nested_signature(nested_rows)
-    geometry_name = _stage_geometry_name(stack_obj, stage_key)
-    definition_names = _definition_geometry_names(stack_obj, stage_key)
+    geometry_name, definition_names = _prototype_geometry_names(
+        stack_obj, stage_key
+    )
     name = group_name(stage_key)
     group = bpy.data.node_groups.get(name)
     if group is not None and _group_matches(
@@ -174,49 +176,28 @@ def _helper_has_geometry(obj):
     return False
 
 
-def _stage_geometry_name(stack_obj, stage_key):
-    """The authored name the Spreadsheet should show for this stage's output.
+def _prototype_geometry_names(stack_obj, stage_key):
+    """``(base_name, {definition_index: name})`` from one prototype scan.
 
     Objects/1 stages have one named prototype per authored object; the base
-    object's prototype is the staged object users see (``Cube-stage.000``).
-    Legacy frames without object metadata keep no name node so their geometry
-    keeps its previous helper-derived name.
+    object's prototype labels the top-level Spreadsheet output
+    (``Cube-stage.000``) and a definition's first authored member labels its
+    instance children instead of the internal helper datablock. Legacy frames
+    without object metadata keep no name nodes.
     """
     from . import object_meta
 
-    for prototype in object_meta.owned_prototypes(stack_obj, stage_key):
-        record = object_meta.record_prop(prototype) or {}
-        if (
-            record.get("kind", "geometry") == "geometry"
-            and record.get("geometry") == "base"
-        ):
-            return prototype.name
-    for kind in helpers.KINDS:
-        helper = helpers.helper_for(stack_obj, stage_key, kind)
-        if helper is None:
-            continue
-        value = helper.get(object_meta.MATERIALIZED_AS_PROP)
-        if isinstance(value, str) and value:
-            return value
-    return ""
-
-
-def _definition_geometry_names(stack_obj, stage_key):
-    """Authored prototype names for each block definition index.
-
-    A definition member is one or more object records whose geometry points at
-    that definition. Naming the definition prototype after its first authored
-    member keeps the native Spreadsheet child labelled with the staged object
-    name (``Sphere-stage.000``) instead of the internal helper datablock.
-    """
-    from . import object_meta
-
+    base_name = ""
     found = []
     for prototype in object_meta.owned_prototypes(stack_obj, stage_key):
         record = object_meta.record_prop(prototype) or {}
         if record.get("kind", "geometry") != "geometry":
             continue
         geometry = record.get("geometry")
+        if geometry == "base":
+            if not base_name:
+                base_name = prototype.name
+            continue
         if not isinstance(geometry, dict):
             continue
         definition = geometry.get("definition")
@@ -226,21 +207,28 @@ def _definition_geometry_names(stack_obj, stage_key):
         if not isinstance(part, int) or isinstance(part, bool):
             part = 0
         found.append(((definition, part, prototype.name), prototype.name))
-    result = {}
+    definition_names = {}
     for (definition, _part, _name), prototype_name in sorted(found):
-        result.setdefault(definition, prototype_name)
-    return result
+        definition_names.setdefault(definition, prototype_name)
+    if not base_name:
+        for kind in helpers.KINDS:
+            helper = helpers.helper_for(stack_obj, stage_key, kind)
+            if helper is None:
+                continue
+            value = helper.get(object_meta.MATERIALIZED_AS_PROP)
+            if isinstance(value, str) and value:
+                base_name = value
+                break
+    return base_name, definition_names
 
 
-def _expected_geometry_names(stack_obj, stage_key, geometry_name=None,
-                             definition_names=None):
+def _expected_geometry_names(stack_obj, stage_key):
+    geometry_name, definition_names = _prototype_geometry_names(
+        stack_obj, stage_key
+    )
     expected = {}
-    if geometry_name is None:
-        geometry_name = _stage_geometry_name(stack_obj, stage_key)
     if geometry_name:
         expected["Set Geometry Name"] = geometry_name
-    if definition_names is None:
-        definition_names = _definition_geometry_names(stack_obj, stage_key)
     for index, name in definition_names.items():
         if name:
             expected["Set Geometry Name def%d" % index] = name
@@ -801,28 +789,6 @@ def _group_matches(group, helpers_map, definitions, signature="", nested_rows=No
         if actual_names != expected_names:
             return False
     return True
-
-
-def group_reads_stage_helpers(group, stack_obj, stage_key):
-    """Whether ``group`` references every base helper object of a stage.
-
-    Definition prototypes and row clouds are not inspected here; this is the
-    minimal "is the existing survivor group still wired to its helpers" check.
-    """
-    if group is None:
-        return False
-    referenced = {
-        node.inputs["Object"].default_value
-        for node in group.nodes
-        if node.bl_idname == "GeometryNodeObjectInfo"
-        and node.inputs["Object"].default_value is not None
-    }
-    return all(
-        helper is None or not _helper_has_geometry(helper) or helper in referenced
-        for helper in (
-            helpers.helper_for(stack_obj, stage_key, kind) for kind in helpers.KINDS
-        )
-    )
 
 
 def ensure_modifier(stack_obj, stage):

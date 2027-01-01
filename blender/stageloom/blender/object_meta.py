@@ -715,7 +715,9 @@ class ExtractionContext:
         original = getattr(coll, "original", None)
         if isinstance(original, bpy.types.Collection):
             coll = original
-        self._collection_objs.setdefault(coll.as_pointer(), coll)
+        if coll.as_pointer() in self._collection_objs:
+            return
+        self._collection_objs[coll.as_pointer()] = coll
         for child in coll.children:
             self._add_collection(child)
 
@@ -731,14 +733,14 @@ class ExtractionContext:
         for coll in bpy.data.collections:
             for child in coll.children:
                 by_child.setdefault(child.as_pointer(), []).append(coll)
-        changed = True
-        while changed:
-            changed = False
-            for pointer, coll in list(self._collection_objs.items()):
-                for parent in by_child.get(pointer, ()):
-                    if parent.as_pointer() not in self._collection_objs:
-                        self._collection_objs[parent.as_pointer()] = parent
-                        changed = True
+        stack = list(self._collection_objs.values())
+        while stack:
+            child = stack.pop()
+            for parent in by_child.get(child.as_pointer(), ()):
+                pointer = parent.as_pointer()
+                if pointer not in self._collection_objs:
+                    self._collection_objs[pointer] = parent
+                    stack.append(parent)
 
     # ------------------------------------------------------------- materials
 
@@ -907,14 +909,6 @@ class ExtractionContext:
             descriptor["part"] = int(part)
         self.material_indices.append(descriptor)
 
-    def mesh_materials(self, mesh):
-        if mesh is None:
-            return []
-        slots = []
-        for material in getattr(mesh, "materials", ()) or ():
-            slots.append(self._material_index(material))
-        return slots
-
     # ------------------------------------------------------------- finalize
 
     def finalize(self):
@@ -957,15 +951,17 @@ class ExtractionContext:
                 child_index = by_pointer.get(child.as_pointer())
                 if child_index is not None and child_index not in record["children"]:
                     record["children"].append(child_index)
-        for index, coll in enumerate(ordered):
-            for parent in bpy.data.collections:
-                parent_index = by_pointer.get(parent.as_pointer())
-                if parent_index is None:
+        for parent in bpy.data.collections:
+            parent_index = by_pointer.get(parent.as_pointer())
+            if parent_index is None:
+                continue
+            for child in parent.children:
+                child_index = by_pointer.get(child.as_pointer())
+                if child_index is None:
                     continue
-                if any(child.as_pointer() == coll.as_pointer()
-                       for child in parent.children):
-                    if parent_index not in self.collections[index]["parents"]:
-                        self.collections[index]["parents"].append(parent_index)
+                parents = self.collections[child_index]["parents"]
+                if parent_index not in parents:
+                    parents.append(parent_index)
         for index, record in enumerate(self.objects):
             memberships = []
             for pointer in self._object_collections.get(index, ()):

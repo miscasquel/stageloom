@@ -89,8 +89,10 @@ boundary is explicit (`core/colors.py`, `core/ColorSpace.cs`) and pinned by
 Blender stage-created datablocks are named `<display name>-<stage key>` with
 Blender's normal `.001` collision fallback. Upstream helpers normalize their
 provenance to the original authored identity on Stage In. Rhino projection
-uses layers as a projection of the primary collection path, explicit material
-colour when a material exists and `ByLayer` when none does; material-less
+uses layers for the primary collection path; material records and slots travel
+in the object attachment and readable UserText for Stage Out to restore.
+Native Rhino render-material assignment and reading native Rhino material
+edits back remain a first-cut edge (see `KNOWN_ISSUES.md`), while material-less
 objects never gain synthetic materials on readback.
 
 ## Consequences
@@ -103,8 +105,9 @@ golden fixtures, validation vectors and the canonical hash rules above.
 
 Stage In exposes one geometry output of native Grasshopper `ModelObject`s.
 Stageloom metadata travels as a namespaced `stageloom.metadata` UserText
-attachment on each native object; native layers, names, geometry and primary
-materials stay native Rhino values. Nested block definitions keep member
+attachment on each native object; native layers, names and geometry stay native
+Rhino values, while material records and slot references travel in that
+attachment and readable UserText. Nested block definitions keep member
 `ModelObject`s with their own metadata and placements keep their own identity.
 Stage Out consumes native `ModelObject`s/geometry and reconstructs the wire
 tables from their attachments. There is no custom `StageObject` or

@@ -17,7 +17,6 @@ namespace Stageloom
         public Dictionary<string, object> Record;
         public List<Dictionary<string, object>> Collections;
         public List<Dictionary<string, object>> Materials;
-        public string MetadataJson;
         public bool PlacementOnly;
     }
 
@@ -148,7 +147,6 @@ namespace Stageloom
                 var record = Json.Get(packet, "object") as Dictionary<string, object>;
                 if (record == null) return null;
                 var attachment = new StageAttachment();
-                attachment.MetadataJson = text;
                 attachment.Record = record;
                 attachment.Collections = RecordList(Json.Get(packet, "collections"));
                 attachment.Materials = RecordList(Json.Get(packet, "materials"));

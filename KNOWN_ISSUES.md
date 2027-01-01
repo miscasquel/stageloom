@@ -117,7 +117,7 @@ missing gated or ungated metrics, unknown/duplicate metric keys (duplicate JSON
 keys are rejected on load), non-finite or non-positive stored values, and
 stored p50/p95/per-run statistics or optional min/max/mean/median fields that do
 not match the samples under the shared type-7 percentile definition. The
-the 2026-12-31 stored reference baseline validates; the older 2026-11-16
+2026-12-31 stored reference baseline validates; the older 2026-11-16
 historical file is rejected as a legacy median-run baseline. Focused coverage is
 in `blender/tests/core/test_bench_baseline.py`, and
 `scripts/test-bench-baseline` now builds its synthetic baseline from three runs
@@ -346,17 +346,21 @@ compact decode.
 
 - **Native Grasshopper operations strip ModelObject metadata.** Use the
   optional `Get Attribute` (leave Name empty or use `stageloom.metadata`) →
-  native operation → `Store Attribute` wire, or rebuild the native objects;
-  plain unannotated geometry falls back to the stage/default object record with
-  a warning.
+  native operation → `Store Attribute` wire, or rebuild the native objects.
+  Stage Out does not infer a fallback object record for plain unannotated
+  geometry; metadata-dependent names, layers, materials and hierarchy are
+  omitted when attachments are not restored.
 - **Material image textures are not transferred.** The material wire subset is
   viewport colour plus base/metallic/roughness/alpha/emission; image nodes warn
   on Blender extraction and use the fallback colour. Blender-only fields stay
   in `passthrough`.
-- **Rhino uses the primary native material.** Extra material slots and
-  per-element slot indices survive in custom data and round-trip on the wire,
-  with visible warnings; multi-material Rhino projection is not in the first
-  cut.
+- **Rhino native material projection is metadata-carried in this cut.**
+  Material records and ordered slot references travel in the object attachment
+  and readable `stageloom.material_slots` UserText; Stage Out restores the
+  Blender material table from that metadata. Assigning a native Rhino render
+  material (and reading native Rhino material edits back as primary-slot edits)
+  is not implemented yet; extra slots and per-element indices still survive on
+  the wire.
 - **Blender names are the persisted identity.** Reopening a file after renaming
   an object looks like a new identity; within one live session the prototype
   and helper names follow renames. Unnamed GH-created duplicate siblings use

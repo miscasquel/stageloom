@@ -1,8 +1,9 @@
 // The unified Stage In geometry: one frame, one list of goos.
 //
 // Everything leaves through `Geometry`, in a fixed order — mesh, SubD cage,
-// curves, points. The kind is decided by the protocol sections (`mesh.*`,
-// `subd.*`, `crv.*`, `pts.*`); absent and empty groups contribute nothing.
+// curves, points, then block instances. The kind is decided by the protocol
+// sections (`mesh.*`, `subd.*`, `crv.*`, `pts.*`, `inst.*`); absent and empty
+// groups contribute nothing.
 //
 // This lives outside Conversion.cs because it builds Grasshopper goos; the core
 // conversions stay RhinoCommon-only for the console tests.

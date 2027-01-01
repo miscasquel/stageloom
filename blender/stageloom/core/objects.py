@@ -465,26 +465,3 @@ def metadata_hash_entries(header):
             continue
         entries.append((name, canonical_json(value).encode("utf-8")))
     return entries
-
-
-def placement_object_sections(sections):
-    """``{scope_prefix: object_section}`` for optional inst.object sections.
-
-    ``scope_prefix`` is ``""`` for the frame-level pair or ``"idef.<i>."`` for
-    a definition's nested pair.
-    """
-    found = {}
-    for name in sections:
-        if name == "inst.object":
-            found[""] = name
-        elif name.startswith("idef."):
-            index, part, rest = _split_definition(name)
-            if index is not None and part is None and rest == "inst.object":
-                found["idef.%d." % index] = name
-    return found
-
-
-def _split_definition(name):
-    from ..core import validation
-
-    return validation.split_definition_name(name)

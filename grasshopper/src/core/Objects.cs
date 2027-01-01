@@ -22,13 +22,6 @@ namespace Stageloom.Core
                 { "pts", "POINT" },
             };
 
-        public static bool HasMetadata(Dictionary<string, object> header)
-        {
-            if (header == null) return false;
-            return header.ContainsKey("objects") || header.ContainsKey("collections")
-                || header.ContainsKey("materials");
-        }
-
         private static List<object> ListOf(Dictionary<string, object> header, string key,
                                            bool required)
         {
