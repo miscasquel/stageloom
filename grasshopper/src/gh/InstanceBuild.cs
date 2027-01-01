@@ -281,7 +281,7 @@ namespace Stageloom
                             ReferenceId(childIndex), nestedTransforms[row]));
                         nestedGoo.InstanceDefinition = child;
                         AddObject(objects, nestedGoo, "definition " + index + " nested block",
-                            index, -1, row);
+                            index, -1, row, true);
                     }
                 }
 
@@ -380,7 +380,8 @@ namespace Stageloom
         }
 
         private bool AddObject(List<ModelObject> objects, IGH_Goo goo, string label,
-                               long definitionIndex, int partKey = -1, int ordinal = 0)
+                               long definitionIndex, int partKey = -1, int ordinal = 0,
+                               bool placement = false)
         {
             ModelObject modelObject = ModelObject.Cast(goo);
             if (modelObject == null)
@@ -401,9 +402,17 @@ namespace Stageloom
             }
             if (_metadata != null)
             {
-                string attachment = partKey != -1
-                    ? _metadata.DefinitionAttachment(definitionIndex, partKey, ordinal)
-                    : _metadata.DefinitionPlacementAttachment(definitionIndex, ordinal);
+                string attachment;
+                if (placement)
+                {
+                    attachment = _metadata.DefinitionPlacementAttachment(
+                        definitionIndex, ordinal);
+                }
+                else
+                {
+                    attachment = _metadata.DefinitionAttachment(
+                        definitionIndex, partKey < 0 ? 0 : partKey, ordinal);
+                }
                 IGH_Goo annotated = StageObjectCarrier.EnsureModel(modelObject, attachment, _scale);
                 if (annotated is ModelObject) modelObject = (ModelObject)annotated;
             }

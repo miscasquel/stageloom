@@ -24,7 +24,9 @@ OLD_MODIFIER_PREFIX = "GH · "
 # Version 5: empty helper kinds are left out of the join (no empty Point Cloud
 # or Curve component in the Spreadsheet) and a Set Geometry Name node labels
 # the resulting geometry with the authored object's staged name.
-GROUP_FORMAT = 5
+# Version 6: each block definition prototype is named with its authored member
+# prototype too, so Spreadsheet instance children carry that name and material.
+GROUP_FORMAT = 6
 
 # While Blender's native bake job steps frames it holds the evaluated node
 # graph. Building, or even inspecting, that graph from `frame_change_post`
@@ -58,13 +60,7 @@ def rename_stage_key(stack_obj, stage, old_key, new_key):
         target = group_name(new_key)
         if old_group.name != target:
             old_group.name = target
-        geometry_name = _stage_geometry_name(stack_obj, new_key)
-        if geometry_name:
-            for node in old_group.nodes:
-                if node.bl_idname != "GeometryNodeSetGeometryName":
-                    continue
-                if node.inputs["Name"].default_value != geometry_name:
-                    node.inputs["Name"].default_value = geometry_name
+        _sync_geometry_names(stack_obj, new_key, old_group)
         renamed = True
     modifier = modifier_of(stack_obj, stage)
     if modifier is not None:
@@ -110,10 +106,12 @@ def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
     definitions = _definitions(stack_obj, stage_key, nested_rows)
     signature = _nested_signature(nested_rows)
     geometry_name = _stage_geometry_name(stack_obj, stage_key)
+    definition_names = _definition_geometry_names(stack_obj, stage_key)
     name = group_name(stage_key)
     group = bpy.data.node_groups.get(name)
     if group is not None and _group_matches(
-        group, helpers_map, definitions, signature, nested_rows, geometry_name
+        group, helpers_map, definitions, signature, nested_rows,
+        geometry_name, definition_names,
     ):
         return group
     existed = group is not None
@@ -136,7 +134,7 @@ def ensure_group(stack_obj, stage_key, nested_rows=None, rollback=None):
     try:
         _build_group(
             group, helpers_map, definitions, nested_rows, signature, stage_key,
-            geometry_name,
+            geometry_name, definition_names,
         )
     except BaseException:
         if not existed:
@@ -203,8 +201,65 @@ def _stage_geometry_name(stack_obj, stage_key):
     return ""
 
 
+def _definition_geometry_names(stack_obj, stage_key):
+    """Authored prototype names for each block definition index.
+
+    A definition member is one or more object records whose geometry points at
+    that definition. Naming the definition prototype after its first authored
+    member keeps the native Spreadsheet child labelled with the staged object
+    name (``Sphere-stage.000``) instead of the internal helper datablock.
+    """
+    from . import object_meta
+
+    found = []
+    for prototype in object_meta.owned_prototypes(stack_obj, stage_key):
+        record = object_meta.record_prop(prototype) or {}
+        if record.get("kind", "geometry") != "geometry":
+            continue
+        geometry = record.get("geometry")
+        if not isinstance(geometry, dict):
+            continue
+        definition = geometry.get("definition")
+        part = geometry.get("part", 0)
+        if not isinstance(definition, int) or isinstance(definition, bool):
+            continue
+        if not isinstance(part, int) or isinstance(part, bool):
+            part = 0
+        found.append(((definition, part, prototype.name), prototype.name))
+    result = {}
+    for (definition, _part, _name), prototype_name in sorted(found):
+        result.setdefault(definition, prototype_name)
+    return result
+
+
+def _expected_geometry_names(stack_obj, stage_key, geometry_name=None,
+                             definition_names=None):
+    expected = {}
+    if geometry_name is None:
+        geometry_name = _stage_geometry_name(stack_obj, stage_key)
+    if geometry_name:
+        expected["Set Geometry Name"] = geometry_name
+    if definition_names is None:
+        definition_names = _definition_geometry_names(stack_obj, stage_key)
+    for index, name in definition_names.items():
+        if name:
+            expected["Set Geometry Name def%d" % index] = name
+    return expected
+
+
+def _sync_geometry_names(stack_obj, stage_key, group):
+    """Update existing Set Geometry Name nodes in place after a stage rename."""
+    expected = _expected_geometry_names(stack_obj, stage_key)
+    for node in group.nodes:
+        if node.bl_idname != "GeometryNodeSetGeometryName":
+            continue
+        name = expected.get(node.name)
+        if name and node.inputs["Name"].default_value != name:
+            node.inputs["Name"].default_value = name
+
+
 def _build_group(group, helpers_map, definitions, nested_rows, signature,
-                 stage_key, geometry_name=""):
+                 stage_key, geometry_name="", definition_names=None):
     """Write the stage graph into ``group`` (which may already hold old nodes)."""
     group.nodes.clear()
     group.interface.clear()
@@ -266,6 +321,8 @@ def _build_group(group, helpers_map, definitions, nested_rows, signature,
 
     prototype_by_index = {}
 
+    definition_names = definition_names or {}
+
     def prototype_join(index):
         """The node chain for one definition's content: its own per-kind
         objects joined with one Instance-on-Points per wired child, each fed by
@@ -312,6 +369,16 @@ def _build_group(group, helpers_map, definitions, nested_rows, signature,
             group.links.new(selector.outputs["Result"], iono.inputs["Selection"])
             rotation_scale(iono)
             group.links.new(iono.outputs["Instances"], proto.inputs["Geometry"])
+        name = definition_names.get(index, "")
+        if name:
+            set_name = group.nodes.new("GeometryNodeSetGeometryName")
+            set_name.name = "Set Geometry Name def%d" % index
+            set_name.label = "Set Geometry Name"
+            set_name.location = (-600.0, next_row())
+            set_name.inputs["Name"].default_value = name
+            group.links.new(proto.outputs["Geometry"], set_name.inputs["Geometry"])
+            prototype_by_index[index] = set_name
+            return set_name
         return proto
 
     for index in sorted(definitions):
@@ -686,7 +753,7 @@ def _reachable(definitions, wired):
 
 
 def _group_matches(group, helpers_map, definitions, signature="", nested_rows=None,
-                   geometry_name=None):
+                   geometry_name=None, definition_names=None):
     """Whether the group already reads exactly this set of non-empty objects,
     the same nested structure, the current format, has the stage Bake node,
     and names the output with the expected staged geometry name."""
@@ -721,13 +788,18 @@ def _group_matches(group, helpers_map, definitions, signature="", nested_rows=No
             referenced.add(obj)
     if referenced != expected:
         return False
-    if geometry_name is not None:
+    if geometry_name is not None or definition_names is not None:
+        expected_names = {}
         if geometry_name:
-            return (
-                len(name_nodes) == 1
-                and name_nodes[0].inputs["Name"].default_value == geometry_name
-            )
-        return len(name_nodes) == 0
+            expected_names["Set Geometry Name"] = geometry_name
+        for index, name in (definition_names or {}).items():
+            if name:
+                expected_names["Set Geometry Name def%d" % index] = name
+        actual_names = {
+            node.name: node.inputs["Name"].default_value for node in name_nodes
+        }
+        if actual_names != expected_names:
+            return False
     return True
 
 

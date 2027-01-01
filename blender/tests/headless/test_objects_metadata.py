@@ -226,6 +226,62 @@ class ObjectsExtractionTests(unittest.TestCase):
                 if int(value) != object_meta.NO_OBJECT:
                     self.assertLess(int(value), len(objs))
 
+    def test_object_info_instance_keeps_source_identity_material_and_name(self):
+        source = _quad("Source")
+        paint = bpy.data.materials.new("Paint")
+        paint.diffuse_color = (0.8, 0.2, 0.1, 1.0)
+        source.data.materials.append(paint)
+        points = _points("InstancePoints", [(0, 0, 0), (2, 0, 0)])
+        group = bpy.data.node_groups.new("ObjectInfoInstance", "GeometryNodeTree")
+        group.interface.new_socket(
+            "Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry"
+        )
+        output = group.nodes.new("NodeGroupOutput")
+        iono = group.nodes.new("GeometryNodeInstanceOnPoints")
+        source_info = group.nodes.new("GeometryNodeObjectInfo")
+        source_info.inputs["Object"].default_value = source
+        source_info.transform_space = "ORIGINAL"
+        points_info = group.nodes.new("GeometryNodeObjectInfo")
+        points_info.inputs["Object"].default_value = points
+        points_info.transform_space = "ORIGINAL"
+        group.links.new(source_info.outputs["Geometry"], iono.inputs["Instance"])
+        group.links.new(points_info.outputs["Geometry"], iono.inputs["Points"])
+        group.links.new(iono.outputs["Instances"], output.inputs["Geometry"])
+        holder = _quad("Holder")
+        holder.modifiers.new("GN", "NODES").node_group = group
+        bpy.context.view_layer.update()
+        geometry = holder.evaluated_get(
+            bpy.context.evaluated_depsgraph_get()
+        ).evaluated_geometry()
+        context = object_meta.ExtractionContext(holder, "stage.000")
+        sections, _attributes, definitions = geometry_io.geometry_set_to_sections(
+            geometry, metadata=context
+        )
+        meta = context.finalize()
+        header = object_meta.metadata_header(meta)
+        objs, _colls, mats, _indices = core_objects.validate_metadata(
+            header, definitions=definitions
+        )
+        self.assertEqual(definitions, [{"name": "Source"}])
+        by_name = {record["name"]: record for record in objs}
+        self.assertIn("Holder", by_name)
+        self.assertIn("Source", by_name)
+        source_record = by_name["Source"]
+        self.assertEqual(source_record["ids"], {"blender": "OBJECT:Source"})
+        self.assertEqual(source_record["kind"], "geometry")
+        self.assertEqual(source_record["geometry"], {"definition": 0, "part": 0})
+        self.assertEqual(
+            [mats[index]["name"] for index in source_record["slots"]], ["Paint"]
+        )
+        self.assertFalse(
+            any(not record["name"] and record["kind"] == "instance" for record in objs)
+        )
+        source_index = objs.index(source_record)
+        row_objects = next(
+            values for name, _dtype, values in sections if name == "inst.object"
+        )
+        self.assertEqual(list(row_objects), [source_index, source_index])
+
     def test_helper_provenance_normalizes_to_original_identity(self):
         _quad("Chair")
         helper = _quad("Chair-stage.000")

@@ -212,6 +212,45 @@ namespace Stageloom.Tests.Console
                 new List<Section> { Section.U32("idef.0.inst.object", new uint[] { 1 }) });
             Check("nested placement rows map to their object attachment",
                 !string.IsNullOrEmpty(provider.DefinitionPlacementAttachment(0, 0)), "");
+            StageAttachment definitionAttachment = StageObjectCarrier.ParseAttachment(
+                provider.DefinitionAttachment(0, 0, 0));
+            Check("definition geometry rows map to their member attachment",
+                definitionAttachment != null
+                && Json.GetString(definitionAttachment.Record, "name") == "Nested", "");
+            StageAttachment normalizedAttachment = StageObjectCarrier.ParseAttachment(
+                provider.DefinitionAttachment(0, -1, 0));
+            Check("single-part definition part key normalizes to part zero",
+                normalizedAttachment != null
+                && Json.GetString(normalizedAttachment.Record, "name") == "Nested", "");
+            var definitionRowProvider = new StageMetadataProvider(
+                new List<Dictionary<string, object>>
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "ids", new Dictionary<string, object> { { "blender", "OBJECT:Source" } } },
+                        { "name", "Source" }, { "kind", "geometry" },
+                        { "geometry", new Dictionary<string, object> { { "definition", 0L } } },
+                        { "collections", new List<object>() },
+                        { "primary_path", new List<object>() },
+                        { "slots", new List<object>() },
+                    },
+                },
+                new List<Dictionary<string, object>>(),
+                new List<Dictionary<string, object>>(),
+                new List<Section>
+                {
+                    Section.U32("inst.ref_def", new uint[] { 0 }),
+                    Section.U32("inst.object", new uint[] { 0 }),
+                },
+                new List<object> { new Dictionary<string, object> { { "name", "Source" } } });
+            StageAttachment memberAttachment = StageObjectCarrier.ParseAttachment(
+                definitionRowProvider.DefinitionAttachment(0, 0, 0));
+            StageAttachment rowAttachment = StageObjectCarrier.ParseAttachment(
+                definitionRowProvider.PlacementAttachment(0));
+            Check("single-part definition member and its row share the authored record",
+                memberAttachment != null && rowAttachment != null
+                && Json.GetString(memberAttachment.Record, "name") == "Source"
+                && Json.GetString(rowAttachment.Record, "name") == "Source", "");
 
             // Bare collection placements carry NO_OBJECT (0xFFFFFFFF) in the
             // wire protocol. Stage In still wraps them in native ModelObjects

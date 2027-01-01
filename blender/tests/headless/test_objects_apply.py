@@ -292,6 +292,99 @@ class ObjectsApplyTests(unittest.TestCase):
         self.assertNotIn("Chair-panels", bpy.data.objects)
         self.assertNotIn("Furniture-panels", bpy.data.collections)
 
+    def test_object_info_instance_member_keeps_name_data_and_material(self):
+        bpy.ops.mesh.primitive_cube_add(size=1.0)
+        source = bpy.context.object
+        source.name = "Source"
+        paint = bpy.data.materials.new("Paint")
+        paint.diffuse_color = (0.8, 0.2, 0.1, 1.0)
+        source.data.materials.append(paint)
+        cloud = bpy.data.pointclouds.new("InstancePoints")
+        cloud.resize(2)
+        cloud.points.foreach_set(
+            "co", np.asarray([0, 0, 0, 2, 0, 0], dtype=np.float32)
+        )
+        cloud.points.update()
+        points_obj = bpy.data.objects.new("InstancePoints", cloud)
+        bpy.context.scene.collection.objects.link(points_obj)
+        group = bpy.data.node_groups.new("ObjectInfoInstance", "GeometryNodeTree")
+        group.interface.new_socket(
+            "Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry"
+        )
+        output = group.nodes.new("NodeGroupOutput")
+        iono = group.nodes.new("GeometryNodeInstanceOnPoints")
+        source_info = group.nodes.new("GeometryNodeObjectInfo")
+        source_info.inputs["Object"].default_value = source
+        source_info.transform_space = "ORIGINAL"
+        points_info = group.nodes.new("GeometryNodeObjectInfo")
+        points_info.inputs["Object"].default_value = points_obj
+        points_info.transform_space = "ORIGINAL"
+        group.links.new(source_info.outputs["Geometry"], iono.inputs["Instance"])
+        group.links.new(points_info.outputs["Geometry"], iono.inputs["Points"])
+        group.links.new(iono.outputs["Instances"], output.inputs["Geometry"])
+        bpy.ops.mesh.primitive_cube_add(size=2.0)
+        holder = bpy.context.object
+        holder.name = "Holder"
+        holder.modifiers.new("GN", "NODES").node_group = group
+        bpy.context.view_layer.objects.active = holder
+        holder.select_set(True)
+        stage = _add_stage(holder, "stage.000")
+        with ManualSession([stage.key], caps=["objects/1", "blocks/2"]):
+            result = _prefix(holder, stage)
+            _sections, secmap, attrs, defs, metadata = _frame(result)
+            self.assertEqual(
+                {record["name"] for record in metadata["objects"]},
+                {"Holder", "Source"},
+            )
+            hdr = object_meta.metadata_header(metadata)
+            engine_apply._apply(
+                holder, stage, secmap, attrs, defs,
+                metadata_header_value=hdr,
+            )
+        prototypes = {
+            proto.name: proto
+            for proto in object_meta.owned_prototypes(holder, stage.key)
+        }
+        self.assertEqual(set(prototypes), {"Holder-stage.000", "Source-stage.000"})
+        source_proto = prototypes["Source-stage.000"]
+        self.assertEqual(
+            [slot.material.name if slot.material else None
+             for slot in source_proto.material_slots],
+            ["Paint"],
+        )
+        self.assertEqual(
+            [material.name if material else None
+             for material in source_proto.data.materials],
+            ["Paint"],
+        )
+        definition_helper = bpy.data.objects[
+            helpers.definition_name(holder, stage.key, 0, "mesh")
+        ]
+        self.assertIs(definition_helper.data, source_proto.data)
+        self.assertIs(source_proto.data.materials[0], paint)
+        group_node = bpy.data.node_groups[nodes.group_name(stage.key)]
+        definition_names = {
+            node.name: node.inputs["Name"].default_value
+            for node in group_node.nodes
+            if node.bl_idname == "GeometryNodeSetGeometryName"
+        }
+        self.assertEqual(
+            definition_names.get("Set Geometry Name def0"), "Source-stage.000"
+        )
+        bpy.context.view_layer.update()
+        geometry = holder.evaluated_get(
+            bpy.context.evaluated_depsgraph_get()
+        ).evaluated_geometry()
+        self.assertEqual(geometry.name, "Holder-stage.000")
+        references = list(geometry.instance_references())
+        self.assertEqual(len(references), 1)
+        self.assertEqual(references[0].name, "Source-stage.000")
+        self.assertEqual(
+            [material.name if material else None
+             for material in references[0].mesh.materials],
+            ["Paint"],
+        )
+
     def test_shared_definition_two_objects_keep_distinct_ids_names_and_styles(self):
         # Build a frame with two object records referencing the same geometry
         # definition part but different one-slot materials.

@@ -654,6 +654,59 @@ class ExtractionContext:
             return source
         return _source_object(reference)
 
+    @staticmethod
+    def _reference_has_components(reference):
+        for member in ("mesh", "curves", "pointcloud"):
+            component = getattr(reference, member, None)
+            if component is None:
+                continue
+            count = (
+                len(component.vertices) if member == "mesh"
+                else len(component.points) if member in ("curves", "pointcloud")
+                else 0
+            )
+            if count:
+                return True
+        return False
+
+    def reference_object(self, reference, depth=0):
+        """The authored Object a GeometrySet reference stands for, if any.
+
+        A node group's Object Info output is a componentless GeometrySet
+        wrapper around one Object reference. Resolving it keeps the instanced
+        object's identity, name and materials on its definition and placement
+        records instead of manufacturing an empty synthetic record.
+        """
+        if reference is None or depth >= 8:
+            return None
+        source = self.source_for(reference)
+        if isinstance(source, bpy.types.Object):
+            return source
+        if isinstance(reference, bpy.types.Object):
+            return _source_object(reference)
+        if isinstance(reference, bpy.types.Collection):
+            return None
+        name = getattr(reference, "name", "")
+        if isinstance(name, str) and name:
+            candidate = bpy.data.objects.get(name)
+            if (
+                isinstance(candidate, bpy.types.Object)
+                and not candidate.get(HELPER_OWNER_PROP)
+                and not candidate.get(PROTOTYPE_PROP)
+            ):
+                return _source_object(candidate)
+        if not hasattr(reference, "instance_references"):
+            return None
+        if self._reference_has_components(reference):
+            return None
+        try:
+            refs = list(reference.instance_references())
+        except (AttributeError, ReferenceError, RuntimeError):
+            return None
+        if len(refs) != 1:
+            return None
+        return self.reference_object(refs[0], depth + 1)
+
     # ---------------------------------------------------------- collections
 
     def _add_collection(self, coll):
@@ -781,6 +834,8 @@ class ExtractionContext:
         if isinstance(reference, bpy.types.Collection) and source is None:
             self._add_collection(reference)
             return _NO_OBJECT
+        if source is None and not isinstance(reference, bpy.types.Collection):
+            source = self.reference_object(reference)
         if source is not None:
             original = getattr(source, "original", None) or source
             kind = None
@@ -798,20 +853,11 @@ class ExtractionContext:
             )
         # Node-generated GeometrySet: no native identity; its stage-local key
         # is derived later from the primary path and display name.
-        has_components = False
-        for member in ("mesh", "curves", "pointcloud"):
-            component = getattr(reference, member, None)
-            if component is None:
-                continue
-            count = (
-                len(component.vertices) if member == "mesh"
-                else len(component.points) if member in ("curves", "pointcloud")
-                else 0
-            )
-            if count:
-                has_components = True
-                break
-        kind = "geometry" if has_components or definition is None else "instance"
+        kind = (
+            "geometry"
+            if self._reference_has_components(reference) or definition is None
+            else "instance"
+        )
         return self._register_object(
             None, definition=definition, part=part, kind=kind,
             synthetic_key=id(reference),

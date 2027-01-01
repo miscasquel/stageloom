@@ -505,6 +505,7 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
     keys = _local_keys(objects)
     prototypes = []
     for index, obj_record in enumerate(objects):
+        internal = []
         kind = obj_record.get("kind", "geometry")
         if kind == "instance":
             desired_data = None
@@ -513,26 +514,7 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
             internal = _helper_for_geometry(
                 stack_obj, stage.key, obj_record, parts_by_index
             )
-            # definitions parts are looked up by part argument; find by helper
-            # name directly for geometry dictionaries.
-            geometry = obj_record.get("geometry")
-            if isinstance(geometry, dict):
-                definition = int(geometry.get("definition", 0))
-                part = int(geometry.get("part", 0))
-                helper = None
-                for candidate_part in (part, None):
-                    helper = bpy.data.objects.get(
-                        helpers.definition_name(
-                            stack_obj, stage.key, definition, "mesh",
-                            part=candidate_part,
-                        )
-                    )
-                    if helper is not None:
-                        break
-                if helper is None:
-                    helper = _choose_helper(internal, sections)
-            else:
-                helper = _choose_helper(internal, sections)
+            helper = _choose_helper(internal, sections)
             desired_data = getattr(helper, "data", None) if helper is not None else None
             desired_type = helper.type if helper is not None else "EMPTY"
         prototype = prototype_matches[index]
@@ -629,21 +611,7 @@ def apply_metadata(stack_obj, stage, metadata, sections, notes=None):
         internal = _helper_for_geometry(
             stack_obj, stage.key, obj_record, parts_by_index
         )
-        if isinstance(obj_record.get("geometry"), dict):
-            geometry = obj_record["geometry"]
-            definition = int(geometry.get("definition", 0))
-            part = int(geometry.get("part", 0))
-            parts = parts_by_index.get(definition, 1)
-            part_arg = part if parts > 1 else None
-            helper = bpy.data.objects.get(
-                helpers.definition_name(
-                    stack_obj, stage.key, definition, "mesh", part=part_arg,
-                )
-            )
-            chosen = [helper] if helper is not None else []
-        else:
-            chosen = internal
-        for position, helper in enumerate(chosen):
+        for position, helper in enumerate(internal):
             add_slot_target(helper, slot_mats, index * 2 + position + 1)
     for entry in data_groups.values():
         targets = sorted(entry["targets"], key=lambda target: target[1])

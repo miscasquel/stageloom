@@ -45,13 +45,18 @@ Notable changes to this project, following
 - Staged mesh/curve/point data carries the authored materials directly as
   well as on object slots, so evaluated Geometry Nodes output renders with
   its material.
+- Instanced objects keep their authored identity, staged member name and
+  material slots/data across Stage In and Stage Out; Spreadsheet instance
+  components show the authoring prototype name instead of the internal
+  definition helper.
 
 ### Tests
 
 - New golden fixtures (`request-objects`, `response-objects`), metadata
   validation vectors, linear/sRGB vectors, headless extraction/apply/rollback
   tests and C# component/metadata checks, including transform round-trip,
-  staged geometry naming/empty-kind pruning and data-material assignment.
+  staged geometry naming/empty-kind pruning, data-material assignment and
+  Object Info instance member identity/material round-trips.
 - Refreshed the reference benchmark baseline to `2026-12-31-linux.json` after
   the T8/T12 performance work.
 
