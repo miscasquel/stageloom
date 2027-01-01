@@ -640,6 +640,9 @@ class DuplicateLifecycleTests(unittest.TestCase):
         for obj, stage in ((self.obj, self.stage), (self.dup, self.dup_stage)):
             self.helpers.ensure_definition_parts(obj, stage.key, 0, 2)
             self.helpers.ensure_instance_cloud(obj, stage.key, 0)
+            helpers_map = self.helpers.ensure_helpers(obj, stage.key)
+            add_triangle(helpers_map["mesh"].data)
+            self.nodes.ensure_group(obj, stage.key)
 
     def tearDown(self):
         bpy.ops.preferences.addon_disable(module="stageloom")
@@ -672,7 +675,10 @@ class DuplicateLifecycleTests(unittest.TestCase):
         self.assertNotEqual(original_prefix, dup_prefix)
         self.assertEqual(
             _group_objects(self.nodes.modifier_of(self.obj, self.stage).node_group),
-            {self.helpers.helper_name(self.obj, self.stage.key, kind) for kind in self.helpers.KINDS},
+            {
+                self.helpers.helper_name(self.obj, self.stage.key, "mesh"),
+                self.helpers.instance_name(self.obj, self.stage.key, 0),
+            },
         )
 
     def test_02_deleting_the_duplicate_keeps_the_original_and_removes_its_plumbing(self):
