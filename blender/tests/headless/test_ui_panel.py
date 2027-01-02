@@ -459,6 +459,78 @@ class PanelParameterTests(unittest.TestCase):
         self.obj[name] = 0
 
 
+class AllStagesButtonTests(unittest.TestCase):
+    """The file-wide Play/Pause button appears when nothing is selected."""
+
+    @classmethod
+    def setUpClass(cls):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.preferences.addon_enable(module="stageloom")
+        from stageloom.blender import ui
+
+        cls.ui = ui
+        FakeLayout.icon_names = ui._ICON_NAMES
+
+        bpy.ops.mesh.primitive_cube_add(size=2.0)
+        cls.obj = bpy.context.object
+        cls.obj.name = "AllStagesButton"
+        bpy.context.view_layer.objects.active = cls.obj
+        cls.obj.select_set(True)
+        bpy.ops.stageloom.add_stage(label="AllStagesButton")
+        cls.stage = cls.obj.gh_stack.stages[0]
+
+    @classmethod
+    def tearDownClass(cls):
+        bpy.ops.preferences.addon_disable(module="stageloom")
+
+    def tearDown(self):
+        self.stage.frozen = False
+        self.stage.paused_by_all = False
+
+    def _draw(self, context):
+        layout = FakeLayout()
+        PanelHarness(layout, self.ui.STAGELOOM_PT_panel).draw(context)
+        return layout
+
+    def _operator_texts(self, layout):
+        return [
+            text
+            for idname, text in layout.operators
+            if idname == "stageloom.toggle_all_stages"
+        ]
+
+    def test_01_nothing_selected_draws_the_global_pause_button(self):
+        layout = self._draw(
+            types.SimpleNamespace(object=self.obj, selected_objects=[])
+        )
+        self.assertEqual(
+            self._operator_texts(layout),
+            ["Pause all stages"],
+        )
+        self.assertIn(self.ui._PAUSE_ICON, layout.icons)
+        self.assertEqual(
+            layout.props,
+            [],
+            "a stale active object's stage card was drawn without a selection",
+        )
+
+    def test_02_paused_state_switches_the_button_to_play(self):
+        self.stage.frozen = True
+        self.stage.paused_by_all = True
+        layout = self._draw(
+            types.SimpleNamespace(object=self.obj, selected_objects=[])
+        )
+        self.assertEqual(self._operator_texts(layout), ["Play all stages"])
+        self.assertIn(self.ui._PLAY_ICON, layout.icons)
+
+    def test_03_all_stages_already_held_shows_no_global_button(self):
+        self.stage.frozen = True
+        layout = self._draw(
+            types.SimpleNamespace(object=self.obj, selected_objects=[])
+        )
+        self.assertEqual(self._operator_texts(layout), [])
+
+
 class StageNameTests(unittest.TestCase):
     """The stage name is the Grasshopper key; defaults are Blender-style."""
 
@@ -725,6 +797,7 @@ class OperatorAffordanceTests(unittest.TestCase):
             self.ops.STAGELOOM_OT_pull,
             self.ops.STAGELOOM_OT_push,
             self.ops.STAGELOOM_OT_freeze,
+            self.ops.STAGELOOM_OT_toggle_all_stages,
         ):
             self.assertNotIn(
                 "UNDO",

@@ -70,6 +70,10 @@ def release_token(token, skip_baked=True):
         stage.frozen_by_bake = ""
         if skip_baked and stage.baked:
             continue
+        if stage.paused_by_all:
+            # The file-wide pause still owns this hold; releasing the bake
+            # marker keeps the stage frozen instead of warming it up.
+            continue
         if not stage.frozen:
             continue
         stage.frozen = False
@@ -83,6 +87,8 @@ def freeze_stage(obj, stage, token=None, mark=True):
     stage.frozen = True
     if mark:
         stage.frozen_by_bake = token or ""
+    # Keep paused_by_all: a stage the file-wide pause held returns to that hold
+    # when the bake freezes are released.
     freeze(obj, stage)
 
 

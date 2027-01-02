@@ -1,5 +1,5 @@
-"""Operators: Add Stage, Push, Pull, Resolve duplicate key, Freeze, Key all,
-Purge orphans, server control.
+"""Operators: Add Stage, Push, Pull, Resolve duplicate key, Freeze, Play/Pause
+all, Key all, Purge orphans, server control.
 
 Stage removal and enable/disable are native: deleting the stage's modifier
 removes the stage, and the modifier's own visibility toggles are the switch. The add-on never writes those toggles after creation.
@@ -11,7 +11,7 @@ import bpy
 from bpy.props import IntProperty, StringProperty
 
 from . import bridge, helpers, nodes, props, stack as stack_mod
-from .engine import ENGINE
+from .engine import ENGINE, all_stages, pause_all_stages, resume_all_stages
 from .engine import bake as bake_mod
 from .engine.dependencies import stage_closure
 from .registration import register_classes, unregister_classes
@@ -236,12 +236,41 @@ class STAGELOOM_OT_freeze(EditableStageOperatorMixin, bpy.types.Operator):
             return {"CANCELLED"}
         if stage.frozen:
             stage.frozen = False
+            stage.paused_by_all = False
             ENGINE.unfreeze(obj, stage)
             self.report({"INFO"}, "Unfroze %s" % stage.key)
         else:
             stage.frozen = True
+            stage.paused_by_all = False
             ENGINE.freeze(obj, stage)
             self.report({"INFO"}, "Froze %s" % stage.key)
+        return {"FINISHED"}
+
+
+class STAGELOOM_OT_toggle_all_stages(bpy.types.Operator):
+    bl_idname = "stageloom.toggle_all_stages"
+    bl_label = "Play/Pause All Stages"
+    bl_description = (
+        "Pause every Stageloom stage in this file (stop requests and keep the "
+        "last output), or resume only the stages this button paused"
+    )
+    # The holds park engine session state that undo cannot restore.
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        stages = [stage for _obj, _record, stage in all_stages()]
+        if not stages:
+            self.report({"WARNING"}, "No Stageloom stages in this file")
+            return {"CANCELLED"}
+        if any(stage.paused_by_all for stage in stages):
+            resumed = resume_all_stages()
+            self.report({"INFO"}, "Resumed %d Stageloom stage(s)" % resumed)
+            return {"FINISHED"}
+        paused = pause_all_stages()
+        if paused:
+            self.report({"INFO"}, "Paused %d Stageloom stage(s)" % paused)
+        else:
+            self.report({"INFO"}, "Every Stageloom stage is already frozen")
         return {"FINISHED"}
 
 
@@ -805,17 +834,30 @@ class STAGELOOM_OT_clear_bake(EditableStageOperatorMixin, bpy.types.Operator):
         stage.baked = False
         stage.bake_token = ""
         # A stage the user froze by hand has no marker and no bake: this action
-        # must not quietly thaw it. A stage with bake data heats up again, and
-        # only this action's own freeze markers are released below.
+        # must not quietly thaw it. A stage with bake data heats up again unless
+        # the file-wide pause still owns it, and only this action's own freeze
+        # markers are released below.
+        resumed_live = False
         if had_bake:
-            stage.frozen = False
-            ENGINE.unfreeze(obj, stage)
+            if stage.paused_by_all:
+                stage.frozen = True
+                ENGINE.freeze(obj, stage)
+            else:
+                stage.frozen = False
+                ENGINE.unfreeze(obj, stage)
+                resumed_live = True
         unfrozen = _unfreeze_bake_token(token)
+        outcome = (
+            "stage resumed live"
+            if resumed_live
+            else "the file-wide pause kept the stage held"
+            if had_bake
+            else "no stage freeze changed"
+        )
         self.report(
             {"INFO"},
-            "Cleared the stage bake; %s%d stage(s) tagged by this bake unfrozen; "
-            "live Grasshopper resumed; save the .blend to keep the cleared state"
-            % ("stage resumed live and " if had_bake else "", unfrozen),
+            "Cleared the stage bake; %s and %d stage(s) tagged by this bake unfrozen; "
+            "save the .blend to keep the cleared state" % (outcome, unfrozen),
         )
         return {"FINISHED"}
 
@@ -871,6 +913,7 @@ _OPERATOR_CLASSES = (
     STAGELOOM_OT_pull,
     STAGELOOM_OT_resolve_duplicate_key,
     STAGELOOM_OT_freeze,
+    STAGELOOM_OT_toggle_all_stages,
     STAGELOOM_OT_bake,
     STAGELOOM_OT_clear_bake,
     STAGELOOM_OT_key_all,

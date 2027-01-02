@@ -10,7 +10,7 @@ themselves, and the standard property decorators.
 import bpy
 
 from . import bridge, ops, prefs, props, server as server_mod, stack as stack_mod
-from .engine import ENGINE
+from .engine import ENGINE, all_stages
 from .registration import safe_unregister
 
 # IMPORT_EXPORT (the two-way glyph) landed after Blender 5.2. Keep the N-panel
@@ -29,6 +29,9 @@ _GENERATOR_ICON = "GEOMETRY_NODES" if "GEOMETRY_NODES" in _ICON_NAMES else "NODE
 _DUPLICATE_ICON = "DUPLICATE" if "DUPLICATE" in _ICON_NAMES else "ERROR"
 # Blender's own Subdivision Surface modifier glyph for the per-stage SubD toggle.
 _SUBD_ICON = "MOD_SUBSURF" if "MOD_SUBSURF" in _ICON_NAMES else "MESH_GRID"
+# The file-wide Play/Pause button uses the transport glyphs, with a floor.
+_PLAY_ICON = "PLAY"
+_PAUSE_ICON = "PAUSE" if "PAUSE" in _ICON_NAMES else "FREEZE"
 
 # One glyph per stage state; kept as data so the headless icon check can cover
 # every one of them without drawing the panel.
@@ -71,6 +74,25 @@ def _clear_draw_failure(stage):
     _draw_failures.pop(_draw_failure_key(stage), None)
 
 
+def _draw_all_stages(layout):
+    """The file-wide Play/Pause button for when no stack object is in view."""
+    stages = [stage for _obj, _record, stage in all_stages()]
+    if not stages:
+        return
+    if any(stage.paused_by_all for stage in stages):
+        layout.operator(
+            "stageloom.toggle_all_stages",
+            text="Play all stages",
+            icon=_PLAY_ICON,
+        )
+    elif any(not stage.frozen for stage in stages):
+        layout.operator(
+            "stageloom.toggle_all_stages",
+            text="Pause all stages",
+            icon=_PAUSE_ICON,
+        )
+
+
 class STAGELOOM_PT_panel(bpy.types.Panel):
     bl_label = "Stageloom"
     bl_idname = "STAGELOOM_PT_panel"
@@ -102,12 +124,18 @@ class STAGELOOM_PT_panel(bpy.types.Panel):
             box.label(text=state["notice"], icon="INFO")
 
         obj = context.object
+        # Deselect-all can leave the previous active object set; the selection
+        # is the truth for "nothing is selected".
+        selected = getattr(context, "selected_objects", None)
+        if selected is not None and not len(selected):
+            obj = None
         record = stack_mod.stack_of(obj) if obj is not None else None
         if obj is not None and obj.type == "SURFACE":
             layout.label(text="Surface objects cannot hold a Stageloom stage", icon="ERROR")
             layout.label(text="Convert it to a mesh first (Object > Convert > Mesh)", icon="INFO")
             return
         if obj is None or obj.type not in ops.STACK_TYPES:
+            _draw_all_stages(layout)
             layout.label(text="Select a mesh, curve or point cloud", icon="INFO")
             return
         if record is None or not record.stages:

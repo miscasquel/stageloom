@@ -18,10 +18,13 @@ from .diagnostics import stage_timings as stage_timings
 from .diagnostics import tick_rate as tick_rate
 from .diagnostics import trigger_health as trigger_health
 from .diagnostics import waiting_seconds as waiting_seconds
+from .lifecycle import all_stages as all_stages
 from .lifecycle import freeze as freeze
+from .lifecycle import pause_all_stages as pause_all_stages
 from .lifecycle import push as push
 from .lifecycle import request_again as request_again
 from .lifecycle import resolve_duplicate_key as resolve_duplicate_key
+from .lifecycle import resume_all_stages as resume_all_stages
 from .lifecycle import start_server as start_server
 from .lifecycle import unfreeze as unfreeze
 from .runtime import ENGINE as ENGINE

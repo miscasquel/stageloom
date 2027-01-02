@@ -36,7 +36,12 @@ solver step is wrong. The cache's complexity outweighed its value.
   stage's current request. An answer for a superseded request is neither applied
   nor stored anywhere; it may only consume the pending entry it names.
 - **Freeze is the manual hold.** Freeze stops requests and keeps the last
-  applied output; Pull asks once while frozen. Unfreezing asks again.
+  applied output; Pull asks once while frozen. Unfreezing asks again. The
+  file-wide **Pause all stages** control freezes every unfrozen stage in the
+  open file and marks only the stages it froze; **Play all stages** releases
+  those marks and resumes only its own holds, leaving manual freezes and bake
+  holds in place. A bake keeps a paused stage's mark, so clearing the bake
+  returns it to the paused hold rather than warming it up.
 - **The native Bake node is the offline path.** Bake stage steps the scene range
   through the same gate, writes the stage's Geometry Nodes Bake node, freezes
   the stage plus its upstream chain, and triggers then freezes each downstream

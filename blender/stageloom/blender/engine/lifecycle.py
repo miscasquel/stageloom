@@ -121,6 +121,20 @@ def _all_live_stages():
             yield obj, record, stage
 
 
+def all_stages():
+    """Every controllable ``(object, record, stage)`` in the file.
+
+    Collected before mutation because unfreezing can rebuild the engine index.
+    Linked-library objects are left out: their stage records are not this
+    file's to write, the same reason the per-stage operators refuse them.
+    """
+    return [
+        entry
+        for entry in _all_live_stages()
+        if getattr(entry[0], "library", None) is None
+    ]
+
+
 def _fresh_temporary_key(occupied):
     """A collision-free short key used only to break rename cycles.
 
@@ -845,6 +859,37 @@ def unfreeze(obj, stage):
     ENGINE.ensure_active()
     ENGINE.dirty.add(obj.name)
     ENGINE.mark_hot()
+
+
+def pause_all_stages():
+    """Freeze every stage not already held, marking the hold as this pause's."""
+    entries = all_stages()
+    paused = 0
+    for obj, _record, stage in entries:
+        if stage.frozen:
+            continue
+        stage.frozen = True
+        stage.paused_by_all = True
+        freeze(obj, stage)
+        paused += 1
+    return paused
+
+
+def resume_all_stages():
+    """Release this button's holds, leaving manual freezes and bakes in place."""
+    entries = all_stages()
+    resumed = 0
+    for obj, _record, stage in entries:
+        if not stage.paused_by_all:
+            continue
+        stage.paused_by_all = False
+        # A bake or manual freeze may have taken over while paused; only the
+        # stage still owned by this hold warms up.
+        if stage.frozen and not stage.baked and not stage.frozen_by_bake:
+            stage.frozen = False
+            unfreeze(obj, stage)
+            resumed += 1
+    return resumed
 
 
 def push(obj=None):

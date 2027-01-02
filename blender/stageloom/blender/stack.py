@@ -261,6 +261,10 @@ class StageloomStage(bpy.types.PropertyGroup):
     # Freeze: no requests — the helpers keep their last output. Pull still
     # refreshes on demand.
     frozen: BoolProperty(name="Frozen", default=False)
+    # Owned by the file-wide Play/Pause button: only stages that button froze
+    # carry it, so Play resumes those stages and leaves manual or bake holds
+    # alone.
+    paused_by_all: BoolProperty(name="Paused by all stages", default=False)
     # What the stage consumes. Hello publishes effective `has_stage_in` (at
     # least one enabled Stage In); an absent field means an older client, whose
     # claim is unknown, so the saved mode stays.

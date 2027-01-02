@@ -105,7 +105,10 @@ loop.
   and reconnect with backoff. `disabled`/`frozen`/`conflict` follow the stage's
   flags and key ownership rather than ad-hoc writes. The stage's modifier is its
   lifecycle: its toggles enable and disable it, deleting it removes the stage,
-  Pull refreshes it once, Freeze parks it. Inspectable from the UI.
+  Pull refreshes it once, Freeze parks it. With nothing selected, the panel
+  offers **Pause all stages** / **Play all stages** for every Stageloom stage in
+  the open file; Play resumes only the stages that button paused, leaving manual
+  freezes and bakes untouched. Inspectable from the UI.
 - **Live stages.** Every delivered request is a solver step: the stage asks
   again whenever its own inputs or the frame move, one request is outstanding at
   a time, and a late answer for a superseded request is dropped. A disconnected

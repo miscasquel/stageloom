@@ -17,6 +17,11 @@ Notable changes to this project, following
 
 ### Added
 
+- **File-wide Play/Pause all stages.** With nothing selected, the Stageloom
+  panel offers a **Pause all stages** / **Play all stages** button that freezes
+  or resumes every Stageloom stage in the open file. Play releases only the
+  stages the button paused; manual freezes, bake holds and disabled stages keep
+  their own state.
 - **Objects, collections, materials and hierarchy (`objects/1`).** Stage In
   emits one native Model Object `Geometry` output carrying readable
   `stageloom.*` UserText custom data and the lossless attachment payload,
