@@ -37,6 +37,9 @@ Notable changes to this project, following
 
 ### Fixed
 
+- Stage In no longer skips block definitions that carry per-face material
+  indices (`mat.*.indices`), so multi-material meshes such as bathroom
+  fixtures, furniture and windows stay in the Grasshopper and Rhino output.
 - Staged objects keep their Blender transform on Stage In (native geometry
   placement and `stageloom.transform` custom data) and return to stack-local
   coordinates on Stage Out.

@@ -209,13 +209,14 @@ namespace Stageloom
         public static bool AllowedSingle(string head)
         {
             return head == "mesh" || head == "subd" || head == "crv"
-                || head == "pts" || head == "attr" || head == "inst";
+                || head == "pts" || head == "attr" || head == "mat"
+                || head == "inst";
         }
 
         public static bool AllowedPart(string head)
         {
             return head == "mesh" || head == "subd" || head == "crv"
-                || head == "pts" || head == "attr";
+                || head == "pts" || head == "attr" || head == "mat";
         }
 
         public static string PartKey(long index, long part)

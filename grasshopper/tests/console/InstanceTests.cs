@@ -39,6 +39,7 @@ namespace Stageloom.Tests.Console
             CheckFixturePlans(root);
             CheckTableValidation();
             CheckNamespaces();
+            CheckMaterialIndexSections();
             CheckRows();
             CheckPreflight();
             CheckContentHash(root);
@@ -56,6 +57,7 @@ namespace Stageloom.Tests.Console
             if (CanBuildRhinoGeometry())
             {
                 CheckNativeBuild(root);
+                CheckNativeMaterialIndexBlock();
                 CheckNativeInvalidMeshBlock();
                 CheckNativeEmit();
                 CheckLegacyRootKey();
@@ -334,6 +336,32 @@ namespace Stageloom.Tests.Console
             DefinitionPlan plan = builder.Plan(index);
             Check(what, plan == null && HasNote(notes, noteText),
                 (plan == null ? "plan null" : DescribePlan(plan)) + "; notes: " + Notes(notes));
+        }
+
+        private static void CheckMaterialIndexSections()
+        {
+            var notes = new List<string>();
+            var sections = MeshSections("idef.0.");
+            sections.Add(Section.U32("idef.0.mat.0.indices", new uint[] { 1 }));
+            var builder = Builder(
+                Frame(new List<object> { Def("SingleMat") }, sections), notes);
+            DefinitionPlan single = builder.Plan(0);
+            Check("material indices: a single-part definition with mat.*.indices is planned",
+                single != null && single.PartCount == 1 && single.Parts.Count == 1
+                && single.Parts[0].Prefix == "idef.0." && notes.Count == 0,
+                DescribePlan(single) + " notes: " + Notes(notes));
+
+            notes = new List<string>();
+            sections = MeshSections("idef.0.0.");
+            sections.Add(Section.U32("idef.0.0.mat.0.indices", new uint[] { 1 }));
+            builder = Builder(
+                Frame(new List<object> { DefParts("MultiMat", 2L) }, sections), notes);
+            DefinitionPlan multi = builder.Plan(0);
+            Check("material indices: a multi-part definition with mat.*.indices is planned",
+                multi != null && multi.PartCount == 2 && multi.Parts.Count == 2
+                && multi.Parts[0].Prefix == "idef.0.0."
+                && multi.Parts[1].Prefix == "idef.0.1." && notes.Count == 0,
+                DescribePlan(multi) + " notes: " + Notes(notes));
         }
 
         // --------------------------------------------------------------- rows
@@ -1562,6 +1590,37 @@ namespace Stageloom.Tests.Console
                         ? "null objects"
                         : empty.InstanceDefinition.Objects.Count + " objects")
                 + "; notes: " + Notes(notes));
+        }
+
+        private static void CheckNativeMaterialIndexBlock()
+        {
+            System.Console.WriteLine();
+            System.Console.WriteLine("native multi-material block");
+
+            var sections = MeshSections("idef.0.");
+            sections.Add(Section.U32("idef.0.mat.0.indices", new uint[] { 1 }));
+            Rows(sections, "", 0);
+            DecodedFrame frame = Frame(new List<object> { Def("MultiMaterial") }, sections);
+            var geometry = new List<IGH_Goo>();
+            var notes = new List<string>();
+            var warnings = new List<string>();
+            Instances.Build(frame, 1.0, null, geometry,
+                delegate(string text) { notes.Add(text); },
+                delegate(string text) { warnings.Add(text); });
+            var top = geometry.Count == 1 ? geometry[0] as GH_InstanceReference : null;
+            ModelObject child = top != null && top.InstanceDefinition != null
+                && top.InstanceDefinition.Objects != null
+                && top.InstanceDefinition.Objects.Count == 1
+                ? top.InstanceDefinition.Objects[0] : null;
+            Mesh mesh = null;
+            if (child != null) child.CastTo<Mesh>(out mesh);
+            Check("native block: a definition with per-face material indices is emitted",
+                geometry.Count == 1 && top != null && top.IsValid
+                && top.InstanceDefinition.DisplayName == "MultiMaterial"
+                && child != null && mesh != null
+                && notes.Count == 0 && warnings.Count == 0,
+                "geometry=" + geometry.Count + " notes=" + Notes(notes)
+                + " warnings=" + Notes(warnings));
         }
 
         private static void CheckNativeInvalidMeshBlock()
